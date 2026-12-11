@@ -4,52 +4,113 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>CRM SS Capital Prime — Teste</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Montserrat:wght@500;700;800;900&display=swap" rel="stylesheet">
 <style>
-  :root{--bg:#07090f;--panel:#101623;--panel2:#161f33;--gold:#d4af37;--gold2:#f3d27a;--silver:#c9d1e0;--text:#f2f4f8;--muted:#9aa7bd;--green:#2ecc71;--amber:#f5b041;--red:#e74c3c;--border:#26314a}
-  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#1b2a4a 0,var(--bg) 55%);color:var(--text);min-height:100vh}
-  button{cursor:pointer} input,select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--border);background:#0b101d;color:var(--text);font-size:16px}
-  label{font-size:13px;color:var(--muted);display:block;margin:10px 0 4px}
-  .btn{background:linear-gradient(135deg,var(--gold2),var(--gold));color:#141414;border:0;border-radius:10px;padding:12px 18px;font-weight:700;font-size:15px}
-  .btn.ghost{background:transparent;color:var(--gold2);border:1px solid var(--gold)}
-  .btn.small{padding:8px 12px;font-size:13px} .btn.danger{background:transparent;color:#ff9a8a;border:1px solid var(--red)}
-  .btn.green{background:linear-gradient(135deg,#58e39a,var(--green));color:#06280f}
-  header{padding:18px 16px 8px;text-align:center}
-  .logo{font-size:44px;font-weight:900;letter-spacing:1px;background:linear-gradient(90deg,#8a6d1f,var(--gold2),#fff2c4,var(--gold),#8a6d1f);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3s linear infinite}
-  @keyframes shine{to{background-position:200% 0}}
-  .brand{font-size:22px;font-weight:800;letter-spacing:4px}.brand .cap{color:var(--silver)}.brand .prime{color:var(--gold2)}
-  .slogan{color:var(--muted);font-style:italic;margin-top:2px}
-  .testbanner{margin:10px auto 0;max-width:900px;background:#3a2c05;border:1px solid var(--amber);color:#ffe1a3;border-radius:10px;padding:8px 12px;font-size:13px;text-align:center}
-  main{max-width:980px;margin:0 auto;padding:14px 14px 110px}
-  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--border);border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 10px 30px rgba(0,0,0,.35)}
-  .grid{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:1fr 1fr 1fr}}
-  h2{margin:6px 0 12px;font-size:22px} h3{margin:4px 0 8px}
-  .muted{color:var(--muted)} .big{font-size:32px;font-weight:900;color:var(--gold2)}
-  .bar{height:14px;background:#0b101d;border:1px solid var(--border);border-radius:99px;overflow:hidden;margin:8px 0}
-  .bar>div{height:100%;background:linear-gradient(90deg,var(--gold),var(--gold2));border-radius:99px;transition:width .5s}
-  nav{position:fixed;left:0;right:0;bottom:0;z-index:50;background:rgba(8,11,19,.97);border-top:1px solid var(--gold);display:flex;overflow-x:auto;padding:6px env(safe-area-inset-right) calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left)}
-  nav button{flex:1 0 auto;min-width:78px;background:transparent;border:0;color:var(--muted);padding:9px 6px;border-radius:10px;font-size:12px;font-weight:700}
-  nav button.active{background:linear-gradient(135deg,var(--gold2),var(--gold));color:#141414}
-  @media(min-width:760px){nav{position:sticky;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--border);justify-content:center}nav button{flex:0 1 auto;font-size:14px;padding:12px 18px}main{padding-bottom:40px}}
-  .row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-  .badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid var(--border);color:var(--silver)}
-  .badge.aprovada{color:#7dffb0;border-color:var(--green)} .badge.aguardando{color:#ffd27a;border-color:var(--amber)} .badge.devolvida{color:#ff9a8a;border-color:var(--red)}
-  .item{border:1px solid var(--border);border-radius:12px;padding:12px;margin:10px 0;background:rgba(255,255,255,.02)}
-  .podium{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:760px){.podium{grid-template-columns:1fr 1.12fr 1fr;align-items:end}}
-  .place{text-align:center;border:1px solid var(--border);border-radius:16px;padding:18px;background:#0b101d}
-  .place.first{border-color:var(--gold);box-shadow:0 0 24px rgba(212,175,55,.35)}
-  .trophy{font-size:42px}.money{font-size:24px;font-weight:900;color:var(--gold2);word-break:break-word}
-  .hidden{display:none!important}.error{color:#ff9a8a;margin-top:10px}.ok{color:#7dffb0;margin-top:10px}
-  .loginwrap{max-width:430px;margin:20px auto}
-  .session{max-width:980px;margin:10px auto 0;padding:0 14px}
+:root{--navy:#050b1d;--navy2:#0a1736;--gold:#d4af37;--gold2:#f6d878;--gold3:#fff3c4;--silver:#e8edf5;--ink:#101828;--muted:#5b6b82;--green:#159947;--amber:#b7791f;--red:#c0392b;--line:#d9e0ec}
+*{box-sizing:border-box}
+html,body{overflow-x:hidden}
+body{margin:0;font-family:Montserrat,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:var(--ink);min-height:100vh;background:
+ radial-gradient(1100px 520px at 85% -8%,#17315f 0,transparent 55%),
+ radial-gradient(900px 500px at -10% 30%,#10234a 0,transparent 55%),
+ linear-gradient(180deg,#08122b 0,#050b1d 45%,#04081a 100%)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.5;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1440' height='900' viewBox='0 0 1440 900'%3E%3Cg fill='none' stroke='%23d4af37' stroke-opacity='.16'%3E%3Cpath d='M-80 720 C300 560 520 860 900 700 S1380 560 1540 660'/%3E%3Cpath d='M-80 780 C320 620 560 920 940 760 S1400 630 1540 720'/%3E%3Cpath d='M-80 150 C360 60 700 240 1080 130 S1400 70 1540 120'/%3E%3C/g%3E%3C/svg%3E") center/cover no-repeat}
+button{cursor:pointer;font-family:inherit}
+input,select{width:100%;padding:13px 16px;border-radius:99px;border:1.5px solid var(--line);background:#fff;color:var(--ink);font-size:16px;outline:none}
+input:focus,select:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(212,175,55,.25)}
+label{font-size:13px;font-weight:700;color:var(--muted);display:block;margin:12px 4px 5px}
+.btn{background:linear-gradient(135deg,var(--gold2),var(--gold) 60%,#b8912a);color:#1a1405;border:0;border-radius:99px;padding:13px 22px;font-weight:800;font-size:15px;box-shadow:0 6px 16px rgba(212,175,55,.35)}
+.btn:active{transform:translateY(1px)}
+.btn.ghost{background:#fff;color:#8a6d1f;border:1.5px solid var(--gold);box-shadow:none}
+.btn.small{padding:9px 15px;font-size:13px}
+.btn.danger{background:#fff;color:var(--red);border:1.5px solid var(--red);box-shadow:none}
+.btn.green{background:linear-gradient(135deg,#3ed97e,#159947);color:#fff;box-shadow:0 6px 16px rgba(21,153,71,.3)}
+.btn[disabled]{opacity:.55;cursor:default}
+/* ===== Banner premium ===== */
+.banner{position:relative;overflow:hidden;background:linear-gradient(100deg,#02040c 0,#07122e 45%,#0d1f47 75%,#050b1d 100%);border-bottom:3px solid var(--gold)}
+.banner::after{content:"";position:absolute;inset:0;background:radial-gradient(700px 260px at 78% 20%,rgba(90,140,230,.28),transparent 60%),linear-gradient(115deg,transparent 55%,rgba(212,175,55,.14) 72%,transparent 88%)}
+.banner-in{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:26px 20px 22px;display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.ss{font-size:clamp(58px,11vw,96px);font-weight:900;line-height:.95;letter-spacing:-4px;background:linear-gradient(100deg,#8a6d1f 0,var(--gold) 25%,var(--gold3) 50%,var(--gold) 75%,#8a6d1f 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3.2s linear infinite;filter:drop-shadow(0 3px 10px rgba(212,175,55,.35))}
+@keyframes shine{to{background-position:220% 0}}
+.divider{width:2px;align-self:stretch;background:linear-gradient(180deg,transparent,var(--gold),transparent)}
+.brandblock{min-width:0}
+.brand{font-size:clamp(30px,6.4vw,54px);font-weight:900;letter-spacing:2px;line-height:1.05;white-space:nowrap}
+.brand .cap{background:linear-gradient(180deg,#fff,#c7d2e4 60%,#8fa1ba);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand .prime{background:linear-gradient(180deg,var(--gold3),var(--gold) 65%,#a37f22);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tagline{color:#cfd9ea;letter-spacing:6px;font-size:clamp(10px,2vw,14px);font-weight:700;margin-top:6px;white-space:nowrap}
+.slogan{font-family:'Great Vibes',cursive;font-size:clamp(26px,4.6vw,40px);color:var(--gold2);margin-top:2px;text-shadow:0 2px 12px rgba(212,175,55,.4)}
+.testbanner{position:relative;z-index:2;margin:0 auto;max-width:1120px;padding:0 16px}
+.testbanner div{margin-top:14px;background:rgba(58,44,5,.92);border:1.5px solid var(--amber);color:#ffe1a3;border-radius:14px;padding:10px 14px;font-size:13.5px;font-weight:700;text-align:center}
+main{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:8px 16px 118px}
+.card{background:linear-gradient(180deg,#ffffff,#f2f5fb);border:1px solid rgba(255,255,255,.7);border-radius:22px;padding:22px;margin:16px 0;box-shadow:0 16px 38px rgba(0,0,0,.45)}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:1fr 1fr 1fr}}
+h2{margin:4px 0 12px;font-size:23px;font-weight:900}h3{margin:4px 0 8px;font-weight:800}
+.muted{color:var(--muted)} .big{font-size:clamp(28px,6vw,40px);font-weight:900;color:#8a6d1f;overflow-wrap:anywhere}
+.bar{height:15px;background:#e6ebf4;border-radius:99px;overflow:hidden;margin:9px 0}
+.bar>div{height:100%;background:linear-gradient(90deg,#a37f22,var(--gold),var(--gold2));border-radius:99px;transition:width .5s}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.badge{display:inline-block;padding:4px 11px;border-radius:99px;font-size:12px;font-weight:800;border:1.5px solid var(--line);color:#42536b;background:#fff}
+.badge.aprovada{color:var(--green);border-color:var(--green)} .badge.aguardando{color:var(--amber);border-color:var(--amber)} .badge.devolvida{color:var(--red);border-color:var(--red)}
+.item{border:1.5px solid var(--line);border-radius:16px;padding:14px;margin:11px 0;background:#fff}
+.hidden{display:none!important}.error{color:var(--red);margin-top:10px;font-weight:700}.ok{color:var(--green);margin-top:10px;font-weight:700}
+/* sessão */
+.session{position:relative;z-index:1;max-width:1120px;margin:16px auto 0;padding:0 16px}
+.session .card{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin:0;padding:18px 22px}
+.session .who{font-size:clamp(16px,3.4vw,21px);font-weight:900;overflow-wrap:anywhere}
+.session .sub{color:var(--muted);font-size:14px;margin-top:3px}
+.session .actions{display:flex;gap:10px;flex-wrap:wrap}
+/* título da tela */
+.pagehead{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin:20px 2px 2px}
+.pagehead h1{margin:0;color:#fff;font-size:clamp(24px,5vw,34px);font-weight:900;border-left:6px solid var(--gold);padding-left:14px}
+.monthsel{width:auto;background:rgba(255,255,255,.08);color:#fff;border:1.5px solid rgba(212,175,55,.6);font-weight:700;padding:11px 18px}
+.monthsel option{color:var(--ink)}
+/* navegação em cartões */
+nav{position:fixed;left:0;right:0;bottom:0;z-index:60;display:flex;gap:7px;overflow-x:auto;padding:9px 9px calc(9px + env(safe-area-inset-bottom));background:rgba(4,8,22,.96);border-top:2px solid var(--gold);scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:1 0 auto;min-width:82px;background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.14);color:#cfd9ea;padding:13px 8px;border-radius:16px;font-size:12.5px;font-weight:800}
+nav button.active{background:linear-gradient(135deg,var(--gold2),var(--gold) 65%,#b8912a);color:#1a1405;border-color:var(--gold2);box-shadow:0 8px 20px rgba(212,175,55,.45)}
+@media(min-width:900px){
+ nav{position:relative;max-width:1120px;margin:16px auto 0;padding:0 16px;background:transparent;border-top:0;overflow:visible}
+ nav button{flex:1;padding:18px 8px;font-size:15px;border-radius:18px;background:linear-gradient(180deg,#ffffff,#eef2f9);color:var(--ink);border:1px solid rgba(255,255,255,.7);box-shadow:0 12px 28px rgba(0,0,0,.4)}
+ nav button.active{background:linear-gradient(135deg,var(--gold2),var(--gold) 65%,#b8912a);color:#1a1405}
+ main{padding-bottom:36px}
+}
+/* gamificação: cartaz preto */
+.poster{background:radial-gradient(800px 380px at 50% -10%,#1c2f5c 0,transparent 60%),linear-gradient(180deg,#0a1122,#04060f);border:2px solid var(--gold);color:#fff}
+.poster h2{color:#fff;text-align:center;letter-spacing:2px;font-size:clamp(24px,5.4vw,36px)}
+.poster .sub{text-align:center;color:#cfd9ea}
+.podium{display:grid;grid-template-columns:1fr;gap:14px;margin-top:18px}
+.place{text-align:center;border:1.5px solid #33415e;border-radius:20px;padding:20px 16px;background:linear-gradient(180deg,#101a33,#080f22);color:#fff;min-width:0}
+.place.first{border-color:var(--gold);box-shadow:0 0 30px rgba(212,175,55,.45)}
+.place .pos{font-weight:900;letter-spacing:1px;color:var(--silver)}
+.place.first .pos{color:var(--gold2)}
+.place .muted{color:#9fb0ca}.place .bar{background:#1c2947}
+.place .badge{background:transparent;color:var(--silver)}
+.place .badge.aprovada{color:#5eeaa0}.place .badge.aguardando{color:var(--gold2);border-color:var(--gold)}
+.trophy{font-size:48px;line-height:1.1}
+.money{font-size:clamp(20px,4.6vw,27px);font-weight:900;color:var(--gold2);overflow-wrap:anywhere}
+.card .money{color:#8a6d1f}.poster .money{color:var(--gold2)}
+@media(min-width:760px){.podium{grid-template-columns:1fr 1.14fr 1fr;align-items:end}.podium .place.first{transform:translateY(-14px);padding-top:28px;padding-bottom:28px}}
+.loginwrap{position:relative;z-index:1;max-width:470px;margin:8px auto;padding:0 16px}
+footer{position:relative;z-index:1;text-align:center;color:#cfd9ea;font-weight:700;padding:8px 16px 122px}
+footer b{color:var(--gold2)}
+@media(min-width:900px){footer{padding-bottom:34px}}
+@media(prefers-reduced-motion:reduce){.ss{animation:none}}
 </style>
 </head>
 <body>
-<header>
-  <div class="logo">SS</div>
-  <div class="brand"><span class="cap">CAPITAL</span> <span class="prime">PRIME</span></div>
-  <div class="slogan">Realizando sonhos, conquistando você!</div>
-  <div class="testbanner">⚠️ AMBIENTE DE TESTE — use somente dados inventados. Nada de CPF, documento ou cliente real. Os dados podem sumir a qualquer momento.</div>
+<header class="banner">
+  <div class="banner-in">
+    <div class="ss">SS</div>
+    <div class="divider"></div>
+    <div class="brandblock">
+      <div class="brand"><span class="cap">CAPITAL</span> <span class="prime">PRIME</span></div>
+      <div class="tagline">SOLUÇÕES EM CONSÓRCIO</div>
+      <div class="slogan">Realizando sonhos, conquistando você!</div>
+    </div>
+  </div>
 </header>
+<div class="testbanner"><div>⚠️ AMBIENTE DE TESTE — use somente dados inventados. Nada de CPF, documento ou cliente real. Os dados podem sumir a qualquer momento.</div></div>
 
 <div id="loginView" class="loginwrap" style="padding:0 14px">
   <div class="card">
@@ -69,13 +130,19 @@
 </div>
 
 <div id="appView" class="hidden">
-  <div class="session"><div class="card row" style="margin-bottom:0">
-    <div><strong id="whoName"></strong> <span class="badge" id="whoRole"></span><div class="muted" id="whoEmail" style="font-size:13px"></div></div>
+  <div class="session"><div class="card">
+    <div><div class="who">Você entrou como <span id="whoName"></span> <span class="badge" id="whoRole"></span></div>
+    <div class="sub">Confira seu painel, acesse leads e acompanhe seus resultados.</div>
+    <div class="muted" id="whoEmail" style="font-size:13px"></div></div>
+    <div class="actions"><button class="btn ghost small" disabled title="Disponível na versão oficial">Minha senha</button>
+    <button class="btn small" onclick="doLogout()">Sair</button></div>
+  </div></div>
     <button class="btn ghost small" onclick="doLogout()">Sair</button>
   </div></div>
   <nav id="tabs"></nav>
   <main id="content"></main>
 </div>
+<footer><b>SS Capital Prime</b> • Juntos por grandes conquistas!</footer>
 
 <script>
 let token = localStorage.getItem('crmTesteToken') || '';
@@ -124,21 +191,28 @@ function setTab(t){ tab=t; renderTabs(); render(); window.scrollTo(0,0); }
 async function refresh(){ state = await api('/api/state'); showApp(); }
 function applyState(s){ state=s; showApp(); }
 
+const TITLES = {'Painel':'Meu Painel','Gamificação':'Gamificação','Leads':'Leads','Vendas':'Vendas','Administrativo':'Administrativo','Equipe':'Equipe'};
+function pageHead(){
+  const mes = new Date().toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+  const cap = mes.charAt(0).toUpperCase()+mes.slice(1);
+  return '<div class="pagehead"><h1>'+TITLES[tab]+'</h1><select class="monthsel" aria-label="Mês de referência"><option>'+cap+'</option></select></div>';
+}
 function render(){
   const c = $('content');
-  if(tab==='Painel') c.innerHTML = viewPainel();
-  else if(tab==='Gamificação') c.innerHTML = viewGamificacao();
-  else if(tab==='Leads') c.innerHTML = viewLeads();
-  else if(tab==='Vendas') c.innerHTML = viewVendas();
-  else if(tab==='Administrativo') c.innerHTML = viewAdmin();
-  else if(tab==='Equipe') c.innerHTML = viewEquipe();
+  const head = pageHead();
+  if(tab==='Painel') c.innerHTML = head + viewPainel();
+  else if(tab==='Gamificação') c.innerHTML = head + viewGamificacao();
+  else if(tab==='Leads') c.innerHTML = head + viewLeads();
+  else if(tab==='Vendas') c.innerHTML = head + viewVendas();
+  else if(tab==='Administrativo') c.innerHTML = head + viewAdmin();
+  else if(tab==='Equipe') c.innerHTML = head + viewEquipe();
 }
 
 function viewPainel(){
   const p = pct(state.monthTotal, state.companyGoal);
   const pending = state.sales.filter(s=>s.status==='aguardando').length;
   const top = state.ranking[0];
-  return '<div class="card"><h2>Meu Painel — ' + new Date().toLocaleDateString('pt-BR',{month:'long',year:'numeric'}) + '</h2>'
+  return '<div class="card"><h2>Resultado do mês</h2>'
     + '<div class="muted">Total vendido no mês (só vendas aprovadas pelo administrativo)</div>'
     + '<div class="big">'+brl(state.monthTotal)+'</div>'
     + '<div class="bar"><div style="width:'+p+'%"></div></div>'
@@ -166,7 +240,7 @@ function viewGamificacao(){
   const medals = ['🏆','🥈','🥉'];
   const order = [r[1], r[0], r[2]]; // 2º esquerda, 1º centro, 3º direita (notebook)
   const place = (item, pos) => item ? '<div class="place'+(pos===0?' first':'')+'"><div class="trophy">'+medals[pos]+'</div>'
-    + '<h3>'+(pos+1)+'º lugar</h3><strong>'+esc(item.name)+'</strong><div class="muted">'+esc(item.team)+'</div>'
+    + '<div class="pos">'+(pos+1)+'º LUGAR</div><strong>'+esc(item.name)+'</strong><div class="muted">'+esc(item.team)+'</div>'
     + '<div class="money">'+brl(item.total)+'</div>'
     + '<div>'+item.sales+' venda(s) · '+item.cotas+' cota(s)</div>'
     + '<div class="bar"><div style="width:'+pct(item.total,item.goal)+'%"></div></div>'
@@ -174,7 +248,7 @@ function viewGamificacao(){
     + (item.goal>0 && item.total>=item.goal ? '<span class="badge aprovada">Bateu a meta</span>' : '')
     + (pos===0 ? '<div><span class="badge aguardando">Campeão do ciclo</span></div>' : '')
     + '</div>' : '<div class="place muted">—</div>';
-  let html = '<div class="card"><h2>👑 Top 3 do Ciclo</h2><div class="muted">Ranking de vendedores por valor vendido em reais (só vendas aprovadas). '+state.monthCotas+' cota(s) no ciclo.</div>'
+  let html = '<div class="card poster"><h2>👑 TOP 3 DO CICLO</h2><div class="sub">Ranking de vendedores por valor vendido em reais (só vendas aprovadas) · '+state.monthCotas+' cota(s) vendidas no ciclo</div>'
     + '<div class="podium" style="margin-top:14px">' + place(order[0],1) + place(order[1],0) + place(order[2],2) + '</div></div>';
   html += '<div class="card"><h3>Top 5</h3>' + r.slice(0,5).map((item,i)=>{
     const falta = i>=3 && r[2] ? ' · faltam '+brl(Math.max(0,r[2].total-item.total))+' para o pódio' : '';

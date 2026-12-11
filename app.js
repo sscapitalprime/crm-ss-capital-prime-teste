@@ -195,24 +195,33 @@ function trophySvg(metal) {
 /* Coroa detalhada do campeão (e do título do cartaz) */
 function crownSvg(cls) {
   const c = METALS.gold, id = "crown-gold" + (cls ? "-" + cls : "");
-  return `<svg class="crown ${cls || ""}" viewBox="0 0 96 66" aria-hidden="true">${metalDefs(id, c)}
-    <path d="M10 52 L6 18 L30 34 L48 10 L66 34 L90 18 L86 52 Z" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.6" stroke-linejoin="round"/>
-    <path d="M10 52 L6 18 L30 34 L26 52 Z" fill="${c.dark}" opacity=".20"/>
-    <path d="M86 52 L90 18 L66 34 L70 52 Z" fill="${c.dark}" opacity=".20"/>
-    <path d="M48 10 L66 34 L62 52 L48 52 Z" fill="#ffffff" opacity=".20"/>
-    <path d="M18 44 Q48 34 78 44 L77 52 L19 52 Z" fill="#7a1420" opacity=".88"/>
-    <circle cx="6" cy="15" r="5" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
-    <circle cx="48" cy="7" r="6" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
-    <circle cx="90" cy="15" r="5" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
-    <circle cx="4.5" cy="13.5" r="1.6" fill="#ffffff" opacity=".85"/>
-    <circle cx="46" cy="5" r="1.9" fill="#ffffff" opacity=".9"/>
-    <circle cx="88.5" cy="13.5" r="1.6" fill="#ffffff" opacity=".85"/>
-    <path d="M48 38 l5 6 -5 6 -5 -6 z" fill="#d43a3a" stroke="#7a1420" stroke-width="1.2"/>
-    <circle cx="28" cy="45" r="3.4" fill="#2f6fe4" stroke="#123a7a" stroke-width="1.1"/>
-    <circle cx="68" cy="45" r="3.4" fill="#1fa36b" stroke="#0b5c3a" stroke-width="1.1"/>
-    <rect x="8" y="52" width="80" height="10" rx="4" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.4"/>
-    <rect x="12" y="54.5" width="72" height="2.6" rx="1.3" fill="#ffffff" opacity=".5"/>
-    <circle cx="24" cy="57" r="2" fill="${c.dark}"/><circle cx="48" cy="57" r="2.4" fill="${c.dark}"/><circle cx="72" cy="57" r="2" fill="${c.dark}"/>
+  return `<svg class="crown ${cls || ""}" viewBox="0 0 120 84" aria-hidden="true">${metalDefs(id, c)}
+    <path d="M14 66 L8 24 L34 44 L46 16 L60 40 L74 16 L86 44 L112 24 L106 66 Z"
+      fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M14 66 L8 24 L34 44 L30 66 Z" fill="${c.dark}" opacity=".24"/>
+    <path d="M106 66 L112 24 L86 44 L90 66 Z" fill="${c.dark}" opacity=".24"/>
+    <path d="M46 16 L60 40 L58 66 L44 66 Z" fill="#ffffff" opacity=".22"/>
+    <path d="M74 16 L86 44 L82 66 L70 66 Z" fill="#ffffff" opacity=".13"/>
+    <path d="M22 56 Q60 44 98 56 L97 66 L23 66 Z" fill="#5d0f1c" opacity=".92"/>
+    <path d="M26 57 Q60 47 94 57" fill="none" stroke="#a51f33" stroke-width="3" opacity=".8"/>
+    <circle cx="8" cy="20" r="6" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.3"/>
+    <circle cx="46" cy="12" r="6.5" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.3"/>
+    <circle cx="60" cy="34" r="5" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
+    <circle cx="74" cy="12" r="6.5" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.3"/>
+    <circle cx="112" cy="20" r="6" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.3"/>
+    <circle cx="6" cy="18" r="1.8" fill="#ffffff" opacity=".9"/>
+    <circle cx="44" cy="10" r="2" fill="#ffffff" opacity=".95"/>
+    <circle cx="72" cy="10" r="2" fill="#ffffff" opacity=".95"/>
+    <circle cx="110" cy="18" r="1.8" fill="#ffffff" opacity=".9"/>
+    <path d="M60 46 l6 7 -6 7 -6 -7 z" fill="#1746a6" stroke="#0a245c" stroke-width="1.3"/>
+    <circle cx="34" cy="58" r="4" fill="#d43a3a" stroke="#7a1420" stroke-width="1.2"/>
+    <circle cx="86" cy="58" r="4" fill="#1fa36b" stroke="#0b5c3a" stroke-width="1.2"/>
+    <circle cx="47" cy="61" r="2.6" fill="#fff6d5" stroke="${c.dark}" stroke-width=".9"/>
+    <circle cx="73" cy="61" r="2.6" fill="#fff6d5" stroke="${c.dark}" stroke-width=".9"/>
+    <rect x="10" y="66" width="100" height="13" rx="5" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.6"/>
+    <rect x="15" y="68.6" width="90" height="3.2" rx="1.6" fill="#ffffff" opacity=".55"/>
+    <circle cx="28" cy="72.5" r="2.4" fill="${c.dark}"/><circle cx="60" cy="72.5" r="2.8" fill="#1746a6" stroke="${c.dark}"/>
+    <circle cx="92" cy="72.5" r="2.4" fill="${c.dark}"/>
   </svg>`;
 }
 /* Louros desenhados: folhas pontudas com veio, ramos, bagas e laço */
@@ -221,8 +230,8 @@ function laurelSvg(metal) {
   const cx = 60, cy = 58, r = 45;
   const leaf = (x, y, rot, s) =>
     `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(0)}) scale(${s.toFixed(2)})">
-       <path d="M0 0 Q9 -8 22 0 Q9 8 0 0 Z" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width=".9"/>
-       <path d="M2 0 L19 0" stroke="${c.dark}" stroke-width="1" opacity=".55"/>
+       <path d="M0 0 Q11 -10 27 0 Q11 10 0 0 Z" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width=".9"/>
+       <path d="M2 0 L24 0" stroke="${c.dark}" stroke-width="1" opacity=".55"/>
      </g>`;
   let leaves = "", berries = "";
   for (let i = 0; i < 8; i++) {
@@ -1360,7 +1369,8 @@ function viewGamificacao() {
       <div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque">${m.pos}</div></div>
       <div class="laurel-wrap">${crownSvg("mini-crown")}${laurelSvg(m.metal)}<span class="avatar">?</span></div>
       <div class="podium-name">Lugar aberto</div>
-      <div class="podium-team">Aguardando o próximo campeão</div>
+      <div class="podium-phrase">Aguardando o próximo campeão</div>
+      <div class="podium-team">Quem sobe ao pódio?</div>
       <div class="trophy-wrap ghost-trophy">${trophySvg(m.metal)}</div>
       <div class="podium-disc" aria-hidden="true"></div>
     </div>`;
@@ -1370,18 +1380,25 @@ function viewGamificacao() {
     const leaderTotal = ranking[0] ? ranking[0].total || 0 : 0;
     const gapToLeader = m.cls !== "first" && leaderTotal > (r.total || 0) ? leaderTotal - r.total : 0;
     const team = r.teamId ? teamById(r.teamId) : null;
+    const phrase = m.cls === "first" ? "Resultado que inspira o time inteiro!"
+      : m.cls === "second" ? "Constância que constrói legado."
+      : "Sempre mais longe, sempre pra cima!";
     const badges = [
-      m.cls === "first" ? `<span class="badge badge-champion">★ Campeão do ciclo</span>` : "",
+      m.cls === "first" ? `<span class="badge badge-champion">✓ Campeão do ciclo</span>` : "",
       r.testCount ? `<span class="badge badge-test">🧪 inclui venda de teste</span>` : "",
       growthLeader && growthLeader.sellerId === r.sellerId
-        ? `<span class="badge badge-growth">Melhor crescimento ▲ ${fmtPct(r.growthPct)}</span>` : "",
-      r.goal > 0 && r.goalPct >= 100 ? `<span class="badge badge-goal">✓ Bateu a meta</span>` : ""
+        ? `<span class="badge badge-growth">✓ Melhor crescimento ▲ ${fmtPct(r.growthPct)}</span>` : "",
+      r.goal > 0 && r.goalPct >= 100 ? `<span class="badge badge-goal">✓ Bateu a meta</span>` : "",
+      m.cls === "first" && !(r.goal > 0 && r.goalPct >= 100)
+        && !(growthLeader && growthLeader.sellerId === r.sellerId)
+        ? `<span class="badge badge-champion">✓ Liderança do ciclo</span>` : ""
     ].join("");
     return `<article class="podium-card ${m.cls}" aria-label="${m.place}: ${esc(r.name)}">
       <div class="podium-rays" aria-hidden="true"></div>
       <div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque">${m.pos}</div></div>
       <div class="laurel-wrap">${crownSvg("mini-crown")}${laurelSvg(m.metal)}${avatarHtml(seller || { name: r.name })}</div>
       <div class="podium-name">${esc(r.name)}</div>
+      <div class="podium-phrase">${phrase}</div>
       <div class="podium-team">${team ? esc(team.name) : "Sem equipe"} · Nível ${esc(r.level || "Bronze")}</div>
       <div class="podium-badges">${badges}</div>
       <div class="podium-value-label">Valor do ciclo</div>
@@ -1410,8 +1427,8 @@ function viewGamificacao() {
          <span>${plural(totalQuotas, "cota vendida", "cotas vendidas")} no ciclo</span>
          <span>${fmtMoney(totalApproved)} ${Number(totalQuotas) === 1 ? "aprovado" : "aprovados"}</span>
        </div>
-       <div class="podium">${order.map((r, i) => podiumCard(r, orderMedals[i])).join("")}</div>`
-    : `<div class="podium podium-ghost">${ghostOrder.map(ghostCard).join("")}</div>
+       <div class="podium">${order.map((r, i) => podiumCard(r, orderMedals[i])).join("")}<div class="poster-floor" aria-hidden="true"></div></div>`
+    : `<div class="podium podium-ghost">${ghostOrder.map(ghostCard).join("")}<div class="poster-floor" aria-hidden="true"></div></div>
        <div class="poster-empty">
          <strong>${ranking.length ? "O pódio está esperando a primeira venda aprovada" : "O pódio está pronto para a estreia"}</strong>
          <p>${ranking.length

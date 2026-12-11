@@ -1356,16 +1356,19 @@ function viewGamificacao() {
     { cls: "third", metal: "bronze", pos: "3º", place: "3º lugar" }
   ];
   const ghostCard = (m) => `<div class="podium-card ghost ${m.cls}">
-      <div class="podium-plaque">${m.pos}</div>
-      ${m.cls === "first" ? crownSvg() : `<div class="crown-space" aria-hidden="true"></div>`}
-      <div class="laurel-wrap">${laurelSvg(m.metal)}<span class="avatar">?</span></div>
+      <div class="podium-rays" aria-hidden="true"></div>
+      <div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque">${m.pos}</div></div>
+      <div class="laurel-wrap">${crownSvg("mini-crown")}${laurelSvg(m.metal)}<span class="avatar">?</span></div>
       <div class="podium-name">Lugar aberto</div>
       <div class="podium-team">Aguardando o próximo campeão</div>
       <div class="trophy-wrap ghost-trophy">${trophySvg(m.metal)}</div>
+      <div class="podium-disc" aria-hidden="true"></div>
     </div>`;
   const podiumCard = (r, m) => {
     if (!r) return ghostCard(m);
     const seller = sellerById(r.sellerId);
+    const leaderTotal = ranking[0] ? ranking[0].total || 0 : 0;
+    const gapToLeader = m.cls !== "first" && leaderTotal > (r.total || 0) ? leaderTotal - r.total : 0;
     const team = r.teamId ? teamById(r.teamId) : null;
     const badges = [
       m.cls === "first" ? `<span class="badge badge-champion">★ Campeão do ciclo</span>` : "",
@@ -1375,13 +1378,13 @@ function viewGamificacao() {
       r.goal > 0 && r.goalPct >= 100 ? `<span class="badge badge-goal">✓ Bateu a meta</span>` : ""
     ].join("");
     return `<article class="podium-card ${m.cls}" aria-label="${m.place}: ${esc(r.name)}">
-      <div class="podium-plaque">${m.pos}</div>
-      ${m.cls === "first" ? crownSvg() : `<div class="crown-space" aria-hidden="true"></div>`}
-      <div class="laurel-wrap">${laurelSvg(m.metal)}${avatarHtml(seller || { name: r.name })}</div>
+      <div class="podium-rays" aria-hidden="true"></div>
+      <div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque">${m.pos}</div></div>
+      <div class="laurel-wrap">${crownSvg("mini-crown")}${laurelSvg(m.metal)}${avatarHtml(seller || { name: r.name })}</div>
       <div class="podium-name">${esc(r.name)}</div>
       <div class="podium-team">${team ? esc(team.name) : "Sem equipe"} · Nível ${esc(r.level || "Bronze")}</div>
       <div class="podium-badges">${badges}</div>
-      <div class="podium-value-label">Vendido no ciclo</div>
+      <div class="podium-value-label">Valor do ciclo</div>
       <div class="podium-value">${fmtMoney(r.total)}</div>
       <div class="podium-stats">
         <div><strong>${fmtNum(r.count)}</strong><span>${Number(r.count) === 1 ? "venda" : "vendas"}</span></div>
@@ -1392,7 +1395,10 @@ function viewGamificacao() {
         ? `<div class="podium-goal"><span>Meta: <strong>${fmtMoney(r.goal)}</strong></span><strong class="podium-goal-pct">${fmtPct(r.goalPct)}</strong></div>
            <div class="progress podium-progress" role="progressbar" aria-valuenow="${Math.round(pct(r.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Meta de ${esc(r.name)}"><div style="width:${pct(r.goalPct)}%"></div></div>`
         : `<div class="podium-goal podium-goal-none"><span>Meta individual não definida</span></div>`}
+      ${gapToLeader > 0 ? `<div class="podium-gap">Faltam <strong>${fmtMoney(gapToLeader)}</strong> para o 1º lugar</div>`
+        : m.cls === "first" && r.total > 0 ? `<div class="podium-gap podium-gap-leader">★ Liderando o ciclo</div>` : ""}
       <div class="trophy-wrap">${trophySvg(m.metal)}</div>
+      <div class="podium-disc" aria-hidden="true"></div>
     </article>`;
   };
   const order = [ranking[1], ranking[0], ranking[2]];
@@ -1426,10 +1432,11 @@ function viewGamificacao() {
     </div>` : ""}
   ${testSales.length ? `<div class="test-sale-warning" role="alert">⚠ Há ${plural(testSales.length, "venda de teste contando", "vendas de teste contando")} neste ranking. É só teste da Gamificação — exclua na aba Vendas quando terminar, para não confundir com resultado real.</div>` : ""}
   <section class="poster" aria-label="Cartaz Top 3 do Ciclo">
+    <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-kicker">Ranking de vendedores · ${esc(monthLabel(S.month))}</div>
-    ${crownSvg("poster-crown")}
-    <h2>TOP 3 DO CICLO</h2>
-    <div class="poster-sub">Ranking das Premiações</div>
+    <div class="poster-crown-row" aria-hidden="true"><span></span>${crownSvg("poster-crown")}<span></span></div>
+    <h2 aria-label="Top 3 do Ciclo"><span class="poster-title-gold">TOP 3</span> <span class="poster-title-silver">DO</span> <span class="poster-title-gold">CICLO</span></h2>
+    <div class="poster-sub-row" aria-hidden="true"><span></span><div class="poster-sub">Ranking das Premiações</div><span></span></div>
     ${posterBody}
     <p class="poster-phrase">CADA LIGAÇÃO, CADA CONVERSA E CADA VENDA FAZEM A DIFERENÇA!<br><em>PRA CIMA, TIME SS CAPITAL PRIME!</em></p>
   </section>

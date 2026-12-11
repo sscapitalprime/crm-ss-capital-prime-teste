@@ -1428,37 +1428,71 @@ function sendJson(req, res, status, payload) {
 // Estáticos por WHITELIST, pré-carregados em memória no boot (com gzip
 // pré-computado p/ texto). Qualquer outro caminho — data/db.json, server.js,
 // package.json, *.json — é 404, inclusive na publicação achatada na raiz.
+//
+// Cache sem esconder atualização (o navegador do Flavio já ficou com app.js
+// velho por 1 dia): o index.html é sempre `no-cache` (revalida a cada visita)
+// e o servidor injeta nele a versão de cada asset como hash do conteúdo
+// (app.js?v=<hash>). Asset pedido com a versão atual ganha cache longo
+// `immutable`; sem versão ou com versão velha, `no-cache` (revalida pelo
+// ETag). Como a versão é o hash, publicar arquivo novo muda a URL sozinho —
+// ninguém precisa subir número de versão na mão nem dar Ctrl+Shift+R.
 const STATIC_FILES = {
-  '/': { file: 'index.html', type: 'text/html; charset=utf-8', cache: 'no-cache', gzip: true },
-  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8', cache: 'no-cache', gzip: true },
-  '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', cache: 'public, max-age=86400', gzip: true },
-  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', cache: 'public, max-age=86400', gzip: true },
-  '/banner-predio.jpg': { file: 'banner-predio.jpg', type: 'image/jpeg', cache: 'public, max-age=86400', gzip: false },
+  '/': { file: 'index.html', type: 'text/html; charset=utf-8', gzip: true },
+  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8', gzip: true },
+  '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', gzip: true },
+  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', gzip: true },
+  '/banner-predio.jpg': { file: 'banner-predio.jpg', type: 'image/jpeg', gzip: false },
 };
 const staticAssets = new Map();
 function loadStaticAssets() {
-  const byFile = new Map();
-  for (const [routePath, spec] of Object.entries(STATIC_FILES)) {
-    if (!byFile.has(spec.file)) {
-      let content = null;
-      try { content = fs.readFileSync(path.join(PUBLIC_DIR, spec.file)); } catch { content = null; }
-      byFile.set(spec.file, content && {
-        content,
-        gzipped: spec.gzip ? zlib.gzipSync(content, { level: 9 }) : null,
-        etag: `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 32)}"`,
-      });
+  const rawByFile = new Map();
+  for (const spec of Object.values(STATIC_FILES)) {
+    if (rawByFile.has(spec.file)) continue;
+    let content = null;
+    try { content = fs.readFileSync(path.join(PUBLIC_DIR, spec.file)); } catch { content = null; }
+    rawByFile.set(spec.file, content);
+  }
+  const versions = {};
+  for (const [file, content] of rawByFile) {
+    if (content && file !== 'index.html') {
+      versions[file] = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
     }
+  }
+  const byFile = new Map();
+  for (const spec of Object.values(STATIC_FILES)) {
+    if (byFile.has(spec.file)) continue;
+    let content = rawByFile.get(spec.file);
+    if (content && spec.file === 'index.html') {
+      // Referências do index ganham ?v=<hash do asset> (substitui versão
+      // antiga se houver uma escrita no HTML).
+      content = Buffer.from(content.toString('utf8').replace(
+        /((?:href|src)=")(app\.js|styles\.css|banner-predio\.jpg)(?:\?v=[^"]*)?(")/g,
+        (match, pre, file, post) => (versions[file] ? `${pre}${file}?v=${versions[file]}${post}` : match),
+      ), 'utf8');
+    }
+    byFile.set(spec.file, content && {
+      content,
+      gzipped: spec.gzip ? zlib.gzipSync(content, { level: 9 }) : null,
+      etag: `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 32)}"`,
+      version: versions[spec.file] || null,
+    });
+  }
+  for (const [routePath, spec] of Object.entries(STATIC_FILES)) {
     const asset = byFile.get(spec.file);
     if (asset) staticAssets.set(routePath, { ...spec, ...asset });
   }
 }
-function serveStatic(req, res, pathname) {
+function serveStatic(req, res, pathname, searchParams) {
   const asset = staticAssets.get(pathname);
   if (!asset) return sendJson(req, res, 404, { error: 'Página não encontrada.' });
+  const requestedVersion = searchParams ? searchParams.get('v') : null;
+  const cache = asset.file !== 'index.html' && requestedVersion && requestedVersion === asset.version
+    ? 'public, max-age=31536000, immutable'
+    : 'no-cache';
   const headers = {
     ...securityHeaders(req),
     'Content-Type': asset.type,
-    'Cache-Control': asset.cache,
+    'Cache-Control': cache,
     ETag: asset.etag,
     Vary: 'Accept-Encoding',
   };
@@ -1519,7 +1553,7 @@ async function handle(req, res) {
   }
   const isApi = pathname.startsWith('/api/') || pathname === '/health';
   if (!isApi) {
-    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, pathname);
+    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, pathname, url.searchParams);
     return sendJson(req, res, 404, { error: 'Rota não encontrada.' });
   }
   if (dbBlocked) {

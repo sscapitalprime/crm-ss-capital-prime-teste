@@ -1,0 +1,1 @@
+{"description":"CRM SS Capital Prime - versao de TESTE standalone (Node puro, sem dependencias). Somente dados inventados.","engines":{"node":">=18"},"main":"server.js","name":"crm-ss-capital-prime-teste","scripts":{"start":"node server.js"},"version":"1.0.0"}

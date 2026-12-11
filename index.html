@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CRM SS Capital Prime — Teste</title>
+<style>
+  :root{--bg:#07090f;--panel:#101623;--panel2:#161f33;--gold:#d4af37;--gold2:#f3d27a;--silver:#c9d1e0;--text:#f2f4f8;--muted:#9aa7bd;--green:#2ecc71;--amber:#f5b041;--red:#e74c3c;--border:#26314a}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#1b2a4a 0,var(--bg) 55%);color:var(--text);min-height:100vh}
+  button{cursor:pointer} input,select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--border);background:#0b101d;color:var(--text);font-size:16px}
+  label{font-size:13px;color:var(--muted);display:block;margin:10px 0 4px}
+  .btn{background:linear-gradient(135deg,var(--gold2),var(--gold));color:#141414;border:0;border-radius:10px;padding:12px 18px;font-weight:700;font-size:15px}
+  .btn.ghost{background:transparent;color:var(--gold2);border:1px solid var(--gold)}
+  .btn.small{padding:8px 12px;font-size:13px} .btn.danger{background:transparent;color:#ff9a8a;border:1px solid var(--red)}
+  .btn.green{background:linear-gradient(135deg,#58e39a,var(--green));color:#06280f}
+  header{padding:18px 16px 8px;text-align:center}
+  .logo{font-size:44px;font-weight:900;letter-spacing:1px;background:linear-gradient(90deg,#8a6d1f,var(--gold2),#fff2c4,var(--gold),#8a6d1f);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3s linear infinite}
+  @keyframes shine{to{background-position:200% 0}}
+  .brand{font-size:22px;font-weight:800;letter-spacing:4px}.brand .cap{color:var(--silver)}.brand .prime{color:var(--gold2)}
+  .slogan{color:var(--muted);font-style:italic;margin-top:2px}
+  .testbanner{margin:10px auto 0;max-width:900px;background:#3a2c05;border:1px solid var(--amber);color:#ffe1a3;border-radius:10px;padding:8px 12px;font-size:13px;text-align:center}
+  main{max-width:980px;margin:0 auto;padding:14px 14px 110px}
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--border);border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  .grid{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:1fr 1fr 1fr}}
+  h2{margin:6px 0 12px;font-size:22px} h3{margin:4px 0 8px}
+  .muted{color:var(--muted)} .big{font-size:32px;font-weight:900;color:var(--gold2)}
+  .bar{height:14px;background:#0b101d;border:1px solid var(--border);border-radius:99px;overflow:hidden;margin:8px 0}
+  .bar>div{height:100%;background:linear-gradient(90deg,var(--gold),var(--gold2));border-radius:99px;transition:width .5s}
+  nav{position:fixed;left:0;right:0;bottom:0;z-index:50;background:rgba(8,11,19,.97);border-top:1px solid var(--gold);display:flex;overflow-x:auto;padding:6px env(safe-area-inset-right) calc(6px + env(safe-area-inset-bottom)) env(safe-area-inset-left)}
+  nav button{flex:1 0 auto;min-width:78px;background:transparent;border:0;color:var(--muted);padding:9px 6px;border-radius:10px;font-size:12px;font-weight:700}
+  nav button.active{background:linear-gradient(135deg,var(--gold2),var(--gold));color:#141414}
+  @media(min-width:760px){nav{position:sticky;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--border);justify-content:center}nav button{flex:0 1 auto;font-size:14px;padding:12px 18px}main{padding-bottom:40px}}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid var(--border);color:var(--silver)}
+  .badge.aprovada{color:#7dffb0;border-color:var(--green)} .badge.aguardando{color:#ffd27a;border-color:var(--amber)} .badge.devolvida{color:#ff9a8a;border-color:var(--red)}
+  .item{border:1px solid var(--border);border-radius:12px;padding:12px;margin:10px 0;background:rgba(255,255,255,.02)}
+  .podium{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:760px){.podium{grid-template-columns:1fr 1.12fr 1fr;align-items:end}}
+  .place{text-align:center;border:1px solid var(--border);border-radius:16px;padding:18px;background:#0b101d}
+  .place.first{border-color:var(--gold);box-shadow:0 0 24px rgba(212,175,55,.35)}
+  .trophy{font-size:42px}.money{font-size:24px;font-weight:900;color:var(--gold2);word-break:break-word}
+  .hidden{display:none!important}.error{color:#ff9a8a;margin-top:10px}.ok{color:#7dffb0;margin-top:10px}
+  .loginwrap{max-width:430px;margin:20px auto}
+  .session{max-width:980px;margin:10px auto 0;padding:0 14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">SS</div>
+  <div class="brand"><span class="cap">CAPITAL</span> <span class="prime">PRIME</span></div>
+  <div class="slogan">Realizando sonhos, conquistando você!</div>
+  <div class="testbanner">⚠️ AMBIENTE DE TESTE — use somente dados inventados. Nada de CPF, documento ou cliente real. Os dados podem sumir a qualquer momento.</div>
+</header>
+
+<div id="loginView" class="loginwrap" style="padding:0 14px">
+  <div class="card">
+    <h2>Entrar no CRM (teste)</h2>
+    <label>E-mail</label><input id="loginEmail" type="email" autocomplete="username" placeholder="gestor@sscapitalprime.teste">
+    <label>Senha</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••">
+    <div style="height:14px"></div>
+    <button class="btn" style="width:100%" onclick="doLogin()">Entrar</button>
+    <div id="loginError" class="error"></div>
+    <p class="muted" style="font-size:13px;line-height:1.7">
+      Logins de teste:<br>
+      Gestor — gestor@sscapitalprime.teste / gestor123<br>
+      Administrativo — admin@sscapitalprime.teste / admin123<br>
+      Vendedor — vendedor@sscapitalprime.teste / vendedor123
+    </p>
+  </div>
+</div>
+
+<div id="appView" class="hidden">
+  <div class="session"><div class="card row" style="margin-bottom:0">
+    <div><strong id="whoName"></strong> <span class="badge" id="whoRole"></span><div class="muted" id="whoEmail" style="font-size:13px"></div></div>
+    <button class="btn ghost small" onclick="doLogout()">Sair</button>
+  </div></div>
+  <nav id="tabs"></nav>
+  <main id="content"></main>
+</div>
+
+<script>
+let token = localStorage.getItem('crmTesteToken') || '';
+let state = null;
+let tab = 'Painel';
+const TABS = ['Painel','Gamificação','Leads','Vendas','Administrativo','Equipe'];
+const STAGES = ['Novo','Qualificado','Em negociação','Fechado (ganho)','Perdido'];
+const SEGMENTS = ['Imóveis','Veículos','Veículos Pesados','Crédito Rural','Outros'];
+const SOURCES = ['Instagram','Facebook','TikTok','Tráfego pago','Indicação','Captação própria','WhatsApp'];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const brl = (v) => 'R$ ' + Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+function parseBR(s){ if(typeof s==='number') return s; s=String(s||'').replace(/[^\d,.-]/g,''); if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.'); return parseFloat(s)||0; }
+function maskMoney(el){ const digits = el.value.replace(/\D/g,''); if(!digits){el.value='';return;} const v = parseInt(digits,10)/100; el.value = v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+const sellerName = (id) => (state.sellers.find(s=>s.id===id)||{}).name || '—';
+const pct = (a,b) => b>0 ? Math.min(100, Math.round(a/b*100)) : 0;
+
+async function api(path, method='GET', body){
+  const r = await fetch(path,{method,headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:body?JSON.stringify(body):undefined});
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error || 'Erro inesperado.');
+  return data;
+}
+async function doLogin(){
+  $('loginError').textContent='';
+  try{
+    const data = await api('/api/login','POST',{email:$('loginEmail').value,password:$('loginPass').value});
+    token = data.token; localStorage.setItem('crmTesteToken',token); state = data.state; showApp();
+  }catch(e){ $('loginError').textContent = e.message; }
+}
+async function doLogout(){ try{ await api('/api/logout','POST',{}); }catch(_){} token=''; state=null; localStorage.removeItem('crmTesteToken'); $('appView').classList.add('hidden'); $('loginView').classList.remove('hidden'); }
+function showApp(){
+  $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden');
+  $('whoName').textContent = state.user.name; $('whoEmail').textContent = state.user.email;
+  $('whoRole').textContent = {gestor:'Gestor',administrativo:'Administrativo',vendedor:'Vendedor'}[state.user.role] || state.user.role;
+  renderTabs(); render();
+}
+function renderTabs(){
+  $('tabs').innerHTML = TABS.map(t=>{
+    const badge = t==='Administrativo' && state.pendingCount ? ' ('+state.pendingCount+')' : '';
+    return '<button class="'+(tab===t?'active':'')+'" onclick="setTab(\''+t+'\')">'+t+badge+'</button>';
+  }).join('');
+}
+function setTab(t){ tab=t; renderTabs(); render(); window.scrollTo(0,0); }
+async function refresh(){ state = await api('/api/state'); showApp(); }
+function applyState(s){ state=s; showApp(); }
+
+function render(){
+  const c = $('content');
+  if(tab==='Painel') c.innerHTML = viewPainel();
+  else if(tab==='Gamificação') c.innerHTML = viewGamificacao();
+  else if(tab==='Leads') c.innerHTML = viewLeads();
+  else if(tab==='Vendas') c.innerHTML = viewVendas();
+  else if(tab==='Administrativo') c.innerHTML = viewAdmin();
+  else if(tab==='Equipe') c.innerHTML = viewEquipe();
+}
+
+function viewPainel(){
+  const p = pct(state.monthTotal, state.companyGoal);
+  const pending = state.sales.filter(s=>s.status==='aguardando').length;
+  const top = state.ranking[0];
+  return '<div class="card"><h2>Meu Painel — ' + new Date().toLocaleDateString('pt-BR',{month:'long',year:'numeric'}) + '</h2>'
+    + '<div class="muted">Total vendido no mês (só vendas aprovadas pelo administrativo)</div>'
+    + '<div class="big">'+brl(state.monthTotal)+'</div>'
+    + '<div class="bar"><div style="width:'+p+'%"></div></div>'
+    + '<div class="row"><span>Meta da empresa: <strong>'+brl(state.companyGoal)+'</strong></span><span class="badge">'+p+'% da meta</span></div>'
+    + (state.user.role==='gestor' ? '<div style="margin-top:12px"><button class="btn ghost small" onclick="editCompanyGoal()">Alterar meta da empresa</button></div>' : '')
+    + '</div>'
+    + '<div class="grid grid3">'
+    + '<div class="card"><h3>Cotas vendidas no mês</h3><div class="big">'+state.monthCotas+'</div><div class="muted">Cada contrato fechado = 1 cota</div></div>'
+    + '<div class="card"><h3>Aguardando administrativo</h3><div class="big">'+pending+'</div><div class="muted">Vendas na fila de conferência</div></div>'
+    + '<div class="card"><h3>Líder do mês</h3><div class="big" style="font-size:22px">'+esc(top?top.name:'—')+'</div><div class="muted">'+(top?brl(top.total):'')+'</div></div>'
+    + '</div>'
+    + '<div class="card"><h3>Leads por etapa</h3>' + STAGES.map(st=>{
+        const n = state.leads.filter(l=>l.stage===st).length;
+        return '<div class="row item"><span>'+st+'</span><strong>'+n+'</strong></div>';
+      }).join('') + '</div>';
+}
+async function editCompanyGoal(){
+  const v = prompt('Nova meta da empresa (ex.: 5.000.000,00):', state.companyGoal.toLocaleString('pt-BR',{minimumFractionDigits:2}));
+  if(v===null) return;
+  try{ applyState((await api('/api/settings','PATCH',{companyGoal:parseBR(v)})).state); }catch(e){ alert(e.message); }
+}
+
+function viewGamificacao(){
+  const r = state.ranking;
+  const medals = ['🏆','🥈','🥉'];
+  const order = [r[1], r[0], r[2]]; // 2º esquerda, 1º centro, 3º direita (notebook)
+  const place = (item, pos) => item ? '<div class="place'+(pos===0?' first':'')+'"><div class="trophy">'+medals[pos]+'</div>'
+    + '<h3>'+(pos+1)+'º lugar</h3><strong>'+esc(item.name)+'</strong><div class="muted">'+esc(item.team)+'</div>'
+    + '<div class="money">'+brl(item.total)+'</div>'
+    + '<div>'+item.sales+' venda(s) · '+item.cotas+' cota(s)</div>'
+    + '<div class="bar"><div style="width:'+pct(item.total,item.goal)+'%"></div></div>'
+    + '<div class="muted">Meta: '+brl(item.goal)+' · '+pct(item.total,item.goal)+'%</div>'
+    + (item.goal>0 && item.total>=item.goal ? '<span class="badge aprovada">Bateu a meta</span>' : '')
+    + (pos===0 ? '<div><span class="badge aguardando">Campeão do ciclo</span></div>' : '')
+    + '</div>' : '<div class="place muted">—</div>';
+  let html = '<div class="card"><h2>👑 Top 3 do Ciclo</h2><div class="muted">Ranking de vendedores por valor vendido em reais (só vendas aprovadas). '+state.monthCotas+' cota(s) no ciclo.</div>'
+    + '<div class="podium" style="margin-top:14px">' + place(order[0],1) + place(order[1],0) + place(order[2],2) + '</div></div>';
+  html += '<div class="card"><h3>Top 5</h3>' + r.slice(0,5).map((item,i)=>{
+    const falta = i>=3 && r[2] ? ' · faltam '+brl(Math.max(0,r[2].total-item.total))+' para o pódio' : '';
+    return '<div class="row item"><span><strong>'+(i+1)+'º</strong> '+esc(item.name)+' <span class="muted">('+item.cotas+' cota(s)'+falta+')</span></span><strong>'+brl(item.total)+'</strong></div>';
+  }).join('') + '</div>';
+  return html;
+}
+
+function viewLeads(){
+  const sellerOptions = state.sellers.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join('');
+  let html = '<div class="card"><h2>Leads</h2>'
+    + '<label>Nome do cliente (inventado)</label><input id="leadName" placeholder="Ex.: Cliente Inventado">'
+    + '<label>WhatsApp</label><input id="leadPhone" placeholder="(94) 90000-0000">'
+    + '<div class="grid"><div><label>Segmento</label><select id="leadSegment">'+SEGMENTS.map(s=>'<option>'+s+'</option>').join('')+'</select></div>'
+    + '<div><label>Crédito desejado (R$)</label><input id="leadCredit" inputmode="numeric" placeholder="300.000,00" oninput="maskMoney(this)"></div></div>'
+    + '<div class="grid"><div><label>Captação</label><select id="leadSource">'+SOURCES.map(s=>'<option>'+s+'</option>').join('')+'</select></div>'
+    + (state.user.role!=='vendedor' ? '<div><label>Vendedor responsável</label><select id="leadSeller">'+sellerOptions+'</select></div>' : '')
+    + '</div><div style="height:14px"></div><button class="btn" onclick="createLead()">+ Novo lead</button><div id="leadMsg"></div></div>';
+  html += '<div class="card"><h3>'+state.leads.length+' lead(s)</h3>' + (state.leads.map(l=>
+    '<div class="item"><div class="row"><strong>'+esc(l.name)+'</strong><span class="badge">'+esc(l.stage)+'</span></div>'
+    + '<div class="muted">'+esc(l.segment)+' · Crédito '+brl(l.credit)+' · '+esc(l.source)+' · '+esc(sellerName(l.sellerId))+(l.phone?' · '+esc(l.phone):'')+'</div>'
+    + '<label>Etapa</label><select onchange="changeStage(\''+l.id+'\',this.value)">'
+    + STAGES.map(st=>'<option '+(st===l.stage?'selected':'')+'>'+st+'</option>').join('') + '</select></div>'
+  ).join('') || '<p class="muted">Nenhum lead ainda.</p>') + '</div>';
+  return html;
+}
+async function createLead(){
+  try{
+    const body = {name:$('leadName').value,phone:$('leadPhone').value,segment:$('leadSegment').value,credit:parseBR($('leadCredit').value),source:$('leadSource').value,sellerId:$('leadSeller')?$('leadSeller').value:undefined};
+    applyState((await api('/api/leads','POST',body)).state);
+  }catch(e){ $('leadMsg').innerHTML='<div class="error">'+esc(e.message)+'</div>'; }
+}
+async function changeStage(id, stage){
+  try{ applyState((await api('/api/leads/'+id,'PATCH',{stage})).state); }catch(e){ alert(e.message); refresh(); }
+}
+
+function viewVendas(){
+  const leadOptions = state.leads.map(l=>'<option value="'+l.id+'">'+esc(l.name)+' — '+esc(l.segment)+' — '+brl(l.credit)+'</option>').join('');
+  let html = '<div class="card"><h2>Registrar venda</h2><p class="muted">A venda nasce <strong>aguardando o administrativo</strong> e só entra no ranking depois de aprovada.</p>'
+    + '<label>Cliente (lead)</label><select id="saleLead">'+leadOptions+'</select>'
+    + '<label>Valor da venda / crédito (R$)</label><input id="saleValue" inputmode="numeric" placeholder="300.000,00" oninput="maskMoney(this)">'
+    + '<div style="height:14px"></div><button class="btn" onclick="createSale()">Registrar venda e enviar ao administrativo</button><div id="saleMsg"></div></div>';
+  html += '<div class="card"><h3>Vendas ('+state.sales.length+')</h3>' + (state.sales.map(s=>
+    '<div class="item"><div class="row"><strong>'+esc(s.clientName)+'</strong><span class="badge '+s.status+'">'+({aprovada:'Aprovada',aguardando:'Aguardando administrativo',devolvida:'Devolvida'}[s.status]||s.status)+'</span></div>'
+    + '<div class="muted">'+esc(s.segment)+' · '+esc(sellerName(s.sellerId))+' · 1 cota · '+new Date(s.date).toLocaleDateString('pt-BR')+'</div>'
+    + '<div class="money" style="font-size:20px">'+brl(s.value)+'</div>'
+    + (s.status==='devolvida' ? '<div class="error">Motivo: '+esc(s.reviewReason)+'</div><button class="btn ghost small" onclick="resubmitSale(\''+s.id+'\')">Corrigi, reenviar ao administrativo</button>' : '')
+    + '</div>'
+  ).join('') || '<p class="muted">Nenhuma venda ainda.</p>') + '</div>';
+  return html;
+}
+async function createSale(){
+  try{
+    const data = await api('/api/sales','POST',{leadId:$('saleLead').value,value:parseBR($('saleValue').value)});
+    applyState(data.state); setTab('Vendas');
+    alert('Venda registrada! Ela está aguardando a conferência do administrativo.');
+  }catch(e){ $('saleMsg').innerHTML='<div class="error">'+esc(e.message)+'</div>'; }
+}
+async function resubmitSale(id){
+  try{ applyState((await api('/api/sales/'+id+'/resubmit','POST',{})).state); }catch(e){ alert(e.message); }
+}
+
+function viewAdmin(){
+  if(!['gestor','administrativo'].includes(state.user.role)){
+    return '<div class="card"><h2>Administrativo</h2><p class="muted">Esta fila é só para gestor e administrativo. Suas vendas aguardando conferência aparecem na aba Vendas.</p></div>';
+  }
+  const queue = state.sales.filter(s=>s.status==='aguardando');
+  const done = state.sales.filter(s=>s.status!=='aguardando');
+  let html = '<div class="card"><h2>Administrativo — fila de conferência</h2>'
+    + '<p class="muted">Confira documentação, pré-checagem, pagamento e comprovante (no teste, é só aprovar/devolver). Só a venda aprovada entra na Gamificação.</p>'
+    + (queue.map(s=>'<div class="item"><div class="row"><strong>'+esc(s.clientName)+'</strong><span class="badge aguardando">Aguardando</span></div>'
+      + '<div class="muted">'+esc(s.segment)+' · Vendedor: '+esc(sellerName(s.sellerId))+' · 1 cota</div>'
+      + '<div class="money" style="font-size:20px">'+brl(s.value)+'</div>'
+      + '<div class="row" style="justify-content:flex-start;margin-top:10px">'
+      + '<button class="btn green small" onclick="reviewSale(\''+s.id+'\',\'aprovar\')">✓ Aprovar venda</button>'
+      + '<button class="btn danger small" onclick="reviewSale(\''+s.id+'\',\'devolver\')">Devolver ao vendedor</button></div></div>').join('')
+      || '<p class="ok">Fila vazia. Nenhuma venda aguardando. 🎉</p>')
+    + '</div>';
+  html += '<div class="card"><h3>Já conferidas</h3>' + (done.map(s=>'<div class="row item"><span>'+esc(s.clientName)+' <span class="muted">('+esc(sellerName(s.sellerId))+')</span></span><span><strong>'+brl(s.value)+'</strong> <span class="badge '+s.status+'">'+s.status+'</span></span></div>').join('') || '<p class="muted">Nada ainda.</p>') + '</div>';
+  return html;
+}
+async function reviewSale(id, action){
+  let reason = '';
+  if(action==='devolver'){ reason = prompt('Motivo da devolução para o vendedor corrigir:','Falta documentação/comprovante.'); if(reason===null) return; }
+  try{
+    applyState((await api('/api/sales/'+id+'/review','POST',{action,reason})).state);
+    if(action==='aprovar') alert('🎉 Venda aprovada! Já entrou no ranking da Gamificação.');
+  }catch(e){ alert(e.message); }
+}
+
+function viewEquipe(){
+  let html = '<div class="card"><h2>Equipe</h2>' + state.sellers.map(s=>{
+    const r = state.ranking.find(x=>x.sellerId===s.id) || {total:0,cotas:0};
+    return '<div class="item"><div class="row"><strong>'+esc(s.name)+'</strong><span class="badge">'+esc(s.team)+'</span></div>'
+      + '<div class="muted">Meta: '+brl(s.goal)+' · Vendido (aprovado): '+brl(r.total)+' · '+r.cotas+' cota(s) · '+pct(r.total,s.goal)+'% da meta</div>'
+      + '<div class="bar"><div style="width:'+pct(r.total,s.goal)+'%"></div></div>'
+      + (state.user.role==='gestor' ? '<button class="btn ghost small" onclick="editSellerGoal(\''+s.id+'\')">Alterar meta</button>' : '')
+      + '</div>';
+  }).join('') + '</div>';
+  if(state.user.role==='gestor'){
+    html += '<div class="card"><h3>Novo vendedor (teste)</h3>'
+      + '<label>Nome</label><input id="sellerName" placeholder="Vendedor Teste 4">'
+      + '<label>Equipe</label><input id="sellerTeam" placeholder="Equipe Alpha">'
+      + '<label>Meta do mês (R$)</label><input id="sellerGoal" inputmode="numeric" placeholder="500.000,00" oninput="maskMoney(this)">'
+      + '<div style="height:14px"></div><button class="btn" onclick="createSeller()">Adicionar vendedor</button><div id="sellerMsg"></div></div>';
+  }
+  return html;
+}
+async function createSeller(){
+  try{ applyState((await api('/api/sellers','POST',{name:$('sellerName').value,team:$('sellerTeam').value,goal:parseBR($('sellerGoal').value)})).state); }
+  catch(e){ $('sellerMsg').innerHTML='<div class="error">'+esc(e.message)+'</div>'; }
+}
+async function editSellerGoal(id){
+  const s = state.sellers.find(x=>x.id===id);
+  const v = prompt('Nova meta de '+s.name+' (ex.: 500.000,00):', s.goal.toLocaleString('pt-BR',{minimumFractionDigits:2}));
+  if(v===null) return;
+  try{ applyState((await api('/api/sellers/'+id,'PATCH',{goal:parseBR(v)})).state); }catch(e){ alert(e.message); }
+}
+
+if(token){ refresh().catch(()=>{ token=''; localStorage.removeItem('crmTesteToken'); }); }
+document.addEventListener('keydown', e=>{ if(e.key==='Enter' && !$('loginView').classList.contains('hidden')) doLogin(); });
+</script>
+</body>
+</html>

@@ -229,100 +229,36 @@ function laurelSvg(metal) {
     <circle cx="60" cy="104" r="5" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.2"/>
   </svg>`;
 }
-/* Prédio de vidro ao entardecer, desenhado em SVG (sem imagem externa).
-   Cena determinística (seed fixa): céu laranja→azul, sol com halo,
-   torres com face lateral em perspectiva, reflexo de vidro e janelas acesas. */
-function buildingsSvg() {
-  let seed = 20261211;
-  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  const litCols = ["#ffd97a", "#ffe9a8", "#ffb35c", "#9fd0ff", "#cfe8ff", "#fff3c4"];
-  const BASE = 220;
-  /* [x, topo, largura da face frontal, profundidade da face lateral, tom] */
-  const towers = [
-    [292, 92, 52, 16, 0], [356, 44, 66, 20, 1], [438, 76, 48, 15, 0],
-    [500, 26, 72, 22, 1], [588, 64, 56, 17, 0], [656, 104, 40, 13, 1]
-  ];
-  let defs = "", body = "", windows = "", sideWindows = "", reflections = "", topGlows = "";
-  towers.forEach(([x, y, w, d, tone], i) => {
-    const lift = Math.round(d * 0.55); /* quanto a face lateral sobe (perspectiva) */
-    defs += `<clipPath id="tower-clip-${i}"><rect x="${x}" y="${y}" width="${w}" height="${BASE - y}"/></clipPath>`;
-    /* face lateral (mais escura) e topo (mais claro) */
-    body += `<polygon points="${x + w},${y} ${x + w + d},${y - lift} ${x + w + d},${BASE} ${x + w},${BASE}" fill="${tone ? "#10264d" : "#0b1c3c"}"/>`;
-    body += `<polygon points="${x},${y} ${x + d},${y - lift} ${x + w + d},${y - lift} ${x + w},${y}" fill="${tone ? "#7ea6d8" : "#5d84b8"}" opacity=".85"/>`;
-    /* face frontal de vidro */
-    body += `<rect x="${x}" y="${y}" width="${w}" height="${BASE - y}" fill="url(#glass${tone})"/>`;
-    /* brilho dourado no topo da torre */
-    topGlows += `<rect x="${x - 2}" y="${y - 3}" width="${w + d + 4}" height="7" rx="3.5" fill="#ffd97a" opacity=".28"/>`
-      + `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y}" stroke="#ffe9a8" stroke-width="2.4" opacity=".95"/>`
-      + `<line x1="${x + w}" y1="${y}" x2="${x + w + d}" y2="${y - lift}" stroke="#ffd97a" stroke-width="1.8" opacity=".8"/>`;
-    if (i % 2 === 1) topGlows += `<line x1="${x + w / 2}" y1="${y}" x2="${x + w / 2}" y2="${y - 16}" stroke="#cfe8ff" stroke-width="2" opacity=".8"/>`
-      + `<circle cx="${x + w / 2}" cy="${y - 18}" r="3" fill="#ff8a5c"><animate attributeName="opacity" values="1;.25;1" dur="2.6s" repeatCount="indefinite"/></circle>`;
-    /* reflexo de vidro: faixas diagonais claras recortadas na face frontal */
-    reflections += `<g clip-path="url(#tower-clip-${i})">`
-      + `<polygon points="${x - 14},${BASE} ${x + w * 0.42},${y - 8} ${x + w * 0.72},${y - 8} ${x + w * 0.18},${BASE}" fill="#ffffff" opacity=".13"/>`
-      + `<polygon points="${x + w * 0.55},${BASE} ${x + w * 0.95},${y - 8} ${x + w * 1.08},${y - 8} ${x + w * 0.72},${BASE}" fill="#ffe9a8" opacity=".10"/>`
-      + `<rect x="${x}" y="${y}" width="${w}" height="${Math.round((BASE - y) * 0.34)}" fill="#ffb35c" opacity=".12"/></g>`;
-    /* janelas da face frontal: acesas (douradas/azuis) e apagadas */
-    for (let wy = y + 11; wy < BASE - 10; wy += 14)
-      for (let wx = x + 6; wx < x + w - 8; wx += 12) {
-        const r = rnd();
-        if (r > 0.40) windows += `<rect x="${wx}" y="${wy}" width="7" height="9" rx="1.2" fill="${litCols[Math.floor(rnd() * litCols.length)]}" opacity="${(0.5 + rnd() * 0.5).toFixed(2)}"/>`;
-        else if (r > 0.22) windows += `<rect x="${wx}" y="${wy}" width="7" height="9" rx="1.2" fill="#0a1830" opacity=".55"/>`;
-      }
-    /* janelinhas inclinadas na face lateral */
-    for (let wy = y + 16; wy < BASE - 12; wy += 17) {
-      if (rnd() > 0.45)
-        sideWindows += `<polygon points="${x + w + 3},${wy} ${x + w + d - 3},${wy - lift + 2} ${x + w + d - 3},${wy - lift + 10} ${x + w + 3},${wy + 8}" fill="${litCols[Math.floor(rnd() * litCols.length)]}" opacity="${(0.35 + rnd() * 0.45).toFixed(2)}"/>`;
-    }
-  });
-  /* silhueta de prédios distantes + estrelinhas no céu */
-  let distant = "", distantWindows = "", stars = "";
-  let dx = 196;
-  while (dx < 716) {
-    const dw = 22 + Math.floor(rnd() * 30), dh = 44 + Math.floor(rnd() * 78);
-    distant += `<rect x="${dx}" y="${BASE - dh}" width="${dw}" height="${dh}" fill="#1b2f57" opacity=".62"/>`;
-    for (let k = 0; k < 7; k++)
-      if (rnd() > 0.45) distantWindows += `<rect x="${dx + 3 + rnd() * (dw - 7)}" y="${BASE - dh + 6 + rnd() * (dh - 14)}" width="2.6" height="3.4" fill="#ffd97a" opacity="${(0.35 + rnd() * 0.5).toFixed(2)}"/>`;
-    dx += dw + 4 + Math.floor(rnd() * 10);
-  }
-  for (let k = 0; k < 26; k++)
-    stars += `<circle cx="${(230 + rnd() * 480).toFixed(1)}" cy="${(4 + rnd() * 62).toFixed(1)}" r="${(0.8 + rnd() * 1.1).toFixed(1)}" fill="#ffffff" opacity="${(0.25 + rnd() * 0.6).toFixed(2)}"/>`;
-  return `<svg class="banner-buildings" width="720" height="220" viewBox="0 0 720 220" aria-hidden="true" preserveAspectRatio="xMaxYMax slice">
+/* Banner no modelo do Flavio: foto real do prédio de vidro ao
+   entardecer (banner-predio.jpg, recortada do modelo) na metade
+   direita, arco dourado luminoso separando e ondas douradas no
+   canto inferior esquerdo. O asset é referenciado pelo nome simples
+   para funcionar em public/ local e na raiz publicada achatada. */
+function bannerArtHtml() {
+  return `<div class="banner-photo" aria-hidden="true"><img src="banner-predio.jpg" alt="" decoding="async"></div>
+  <svg class="banner-arc" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
     <defs>
-      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#16305e" stop-opacity=".92"/>
-        <stop offset=".42" stop-color="#5a4a7a" stop-opacity=".88"/>
-        <stop offset=".72" stop-color="#e56b3c" stop-opacity=".9"/>
-        <stop offset="1" stop-color="#f7a54b" stop-opacity=".95"/></linearGradient>
-      <linearGradient id="sky-fade" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0" stop-color="#fff" stop-opacity="0"/>
-        <stop offset=".34" stop-color="#fff" stop-opacity=".55"/>
-        <stop offset=".58" stop-color="#fff" stop-opacity="1"/></linearGradient>
-      <mask id="sky-mask"><rect x="150" y="0" width="570" height="220" fill="url(#sky-fade)"/></mask>
-      <radialGradient id="sun-core" cx=".5" cy=".5" r=".5">
-        <stop offset="0" stop-color="#fff3c4"/><stop offset=".62" stop-color="#ffd97a"/>
-        <stop offset="1" stop-color="#ff9a3c"/></radialGradient>
-      <linearGradient id="glass0" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#4a7cc0"/><stop offset=".45" stop-color="#21457c"/>
-        <stop offset="1" stop-color="#0d2147"/></linearGradient>
-      <linearGradient id="glass1" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#5d8ccb"/><stop offset=".5" stop-color="#2a5291"/>
-        <stop offset="1" stop-color="#122a55"/></linearGradient>
-      ${defs}
+      <linearGradient id="banner-arc-gold" x1="0" y1="1" x2="1" y2="0">
+        <stop offset="0" stop-color="#8a6d1c"/><stop offset=".45" stop-color="#f6dd8a"/>
+        <stop offset=".72" stop-color="#fff3c4"/><stop offset="1" stop-color="#d4af37"/>
+      </linearGradient>
+      <linearGradient id="banner-wave-gold" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#6e5510"/><stop offset=".5" stop-color="#d4af37"/>
+        <stop offset="1" stop-color="#f6dd8a" stop-opacity="0"/>
+      </linearGradient>
     </defs>
-    <g mask="url(#sky-mask)">
-      <rect x="150" y="0" width="570" height="220" fill="url(#sky)"/>
-      ${stars}
-      <circle cx="632" cy="128" r="66" fill="#ffb35c" opacity=".16"/>
-      <circle cx="632" cy="128" r="46" fill="#ffb35c" opacity=".24"/>
-      <circle cx="632" cy="128" r="29" fill="url(#sun-core)" opacity=".96"/>
-      ${distant}${distantWindows}
-    </g>
-    ${body}${reflections}${windows}${sideWindows}${topGlows}
-    <rect x="150" y="212" width="570" height="8" fill="#050b18" opacity=".85"/>
-    <rect x="150" y="210" width="570" height="2.4" fill="#ffd97a" opacity=".35"/>
+    <path class="banner-arc-glow" d="M585 312 C640 190 760 78 905 -12" fill="none" stroke="#f2cf5c" stroke-width="16" stroke-linecap="round" opacity=".28"/>
+    <path d="M585 312 C640 190 760 78 905 -12" fill="none" stroke="url(#banner-arc-gold)" stroke-width="5" stroke-linecap="round"/>
+    <path d="M596 312 C650 196 766 88 902 -6" fill="none" stroke="#fff8dc" stroke-width="1.6" stroke-linecap="round" opacity=".85"/>
+    <path d="M-10 262 C120 232 210 258 330 300 L-10 300 Z" fill="url(#banner-wave-gold)" opacity=".55"/>
+    <path d="M-10 282 C110 256 230 276 360 300 L-10 300 Z" fill="#0a1428" opacity=".45"/>
+    <path d="M-10 258 C130 226 225 254 345 300" fill="none" stroke="url(#banner-wave-gold)" stroke-width="3" opacity=".9"/>
+    <path d="M-10 276 C120 250 245 272 375 300" fill="none" stroke="#f2cf5c" stroke-width="1.6" opacity=".55"/>
   </svg>`;
 }
+const MOON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 14.2A8.8 8.8 0 1 1 9.8 3.4a7.2 7.2 0 1 0 10.8 10.8z" fill="#f2cf5c"/></svg>`;
+const SUN_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#f2cf5c" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2" fill="#f2cf5c" stroke="none"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.8 1.8M17.2 17.2L19 19M19 5l-1.8 1.8M6.8 17.2L5 19"/></svg>`;
+const PERSON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="#fff"/><path d="M4.5 20.5c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4z" fill="#fff"/></svg>`;
 
 /* ---------- API ---------- */
 async function api(path, opts) {
@@ -444,17 +380,20 @@ async function refresh(keepTab) {
 function bannerHtml(user) {
   applyTheme();
   const dark = isDarkTheme(), sound = isSoundOn();
-  return `<header class="banner${user ? "" : " banner-auth"}">${buildingsSvg()}
+  return `<header class="banner${user ? "" : " banner-auth"}">${bannerArtHtml()}
     <div class="banner-topbar">
       <div class="banner-chips">
-        <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "Modo claro" : "Modo escuro"}</button>
-        ${user ? `<button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${sound}" title="Alternar o som de comemoração">${sound ? "Som ligado" : "Som desligado"}</button>` : `<span class="banner-chip banner-chip-static">Sem login</span>`}
+        <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "Modo claro" : "Modo escuro"} ${dark ? SUN_ICON : MOON_ICON}</button>
+        <span class="banner-top-div" aria-hidden="true"></span>
+        ${user ? `<button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${sound}" title="Alternar o som de comemoração">${sound ? "Som ligado" : "Som desligado"}</button>
+        <span class="banner-top-div" aria-hidden="true"></span>
+        <div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: user.photo })}</div>`
+        : `<span class="banner-chip banner-chip-static">Sem login ${PERSON_ICON}</span>`}
       </div>
-      ${user ? `<div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: user.photo })}</div>` : ""}
     </div>
     <div class="banner-inner">
       <div class="logo-lockup">
-        <div class="logo-ss-wrap" aria-hidden="true"><div class="logo-ss">SS</div><svg class="logo-swoosh" viewBox="0 0 140 44" preserveAspectRatio="none"><path d="M3 36 Q58 2 137 16" fill="none" stroke="#f2cf5c" stroke-width="3.2" stroke-linecap="round"/><path d="M10 40 Q64 12 128 22" fill="none" stroke="#d4af37" stroke-width="1.6" stroke-linecap="round" opacity=".75"/><path d="M112 4 l2.2 5.4 5.4 2.2 -5.4 2.2 -2.2 5.4 -2.2 -5.4 -5.4 -2.2 5.4 -2.2z" fill="#ffeeb0"/></svg></div>
+        <div class="logo-ss-wrap" aria-hidden="true"><div class="logo-ss">SS</div><svg class="logo-swoosh" viewBox="0 0 140 44" preserveAspectRatio="none"><path d="M3 38 Q58 4 137 14" fill="none" stroke="#e8edf5" stroke-width="2.6" stroke-linecap="round"/><path d="M8 42 Q62 14 130 22" fill="none" stroke="#f2cf5c" stroke-width="1.5" stroke-linecap="round" opacity=".8"/><path d="M112 2 l2.2 5.4 5.4 2.2 -5.4 2.2 -2.2 5.4 -2.2 -5.4 -5.4 -2.2 5.4 -2.2z" fill="#ffeeb0"/></svg></div>
         <div class="logo-div" aria-hidden="true"></div>
         <div class="logo-words">
           <div class="logo-capital">CAPITAL</div>
@@ -463,7 +402,7 @@ function bannerHtml(user) {
         </div>
       </div>
       <div class="banner-right">
-        <div class="slogan"><span class="slogan-white">Realizando<br><span class="slogan-indent">sonhos,</span></span><span class="script">conquistando<br>você!</span></div>
+        <div class="slogan"><span class="slogan-white">Realizando sonhos,</span><span class="script">conquistando você!</span><span class="slogan-rule" aria-hidden="true"></span></div>
       </div>
     </div>
   </header>`;

@@ -1118,6 +1118,11 @@ function serveStatic(req, res, pathname) {
   }
   fs.readFile(filePath, (err, content) => {
     if (err) {
+      // Asset com extensão conhecida que não existe é 404 de verdade
+      // (ex.: banner-predio.jpg), nunca o index disfarçado de imagem.
+      if (MIME[path.extname(relative).toLowerCase()]) {
+        return sendJson(res, 404, { error: 'Arquivo não encontrado.' });
+      }
       // Rota desconhecida do frontend: entrega o index (SPA), se existir.
       const index = path.join(PUBLIC_DIR, 'index.html');
       if (relative !== 'index.html' && fs.existsSync(index)) {

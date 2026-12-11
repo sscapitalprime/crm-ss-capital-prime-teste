@@ -825,3 +825,69 @@ body.dark .avatar.session-avatar{border-color:var(--gold2);
   .session-actions{justify-content:stretch}
   .session-actions .btn{flex:1 1 42%}
 }
+
+/* ---------- Banner no modelo do Flavio: foto do prédio + arco dourado ---------- */
+.banner{background:linear-gradient(100deg,#04070f 0%,#060d1d 42%,#0a1830 72%,#0d2147 100%);
+  border-radius:24px;border-color:#1d335c}
+.banner-photo{position:absolute;top:0;right:0;bottom:0;z-index:0;width:min(53%,660px);
+  pointer-events:none;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.55) 10%,#000 24%);
+  mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.55) 10%,#000 24%)}
+.banner-photo img{width:100%;height:100%;object-fit:cover;object-position:center;display:block}
+.banner-arc{position:absolute;inset:0;z-index:1;width:100%;height:100%;pointer-events:none}
+.banner-topbar{position:relative;z-index:4;padding:18px 30px 0}
+.banner-chips{gap:20px}
+.banner-chip{display:inline-flex;align-items:center;gap:9px;font-size:14px}
+.banner-chip svg{width:19px;height:19px}
+.banner-top-div{width:1px;height:22px;background:rgba(255,255,255,.45);flex:0 0 auto}
+.banner-inner{min-height:198px;padding:10px 34px 34px;grid-template-columns:minmax(0,1.08fr) minmax(270px,.92fr)}
+.logo-lockup{gap:24px}
+.logo-ss{font-size:clamp(72px,8.6vw,112px)}
+.logo-div{background:linear-gradient(180deg,transparent,#d4af37 18%,#f6dd8a 50%,#d4af37 82%,transparent)}
+.logo-capital{font-size:clamp(34px,4.6vw,56px);letter-spacing:.10em}
+.logo-prime{font-size:clamp(25px,3.6vw,42px)}
+.logo-sub{font-size:clamp(10px,1.35vw,14.5px);letter-spacing:.40em;margin-top:10px}
+.banner-right{padding-right:26px;align-self:end;padding-bottom:8px}
+.slogan{font-size:clamp(34px,4vw,50px);line-height:1.14;text-align:right;white-space:nowrap}
+.slogan-white{display:block}
+.slogan .script{display:block;font-size:1em;color:var(--gold2)}
+.slogan-rule{display:block;width:64%;height:4px;margin:8px 0 0 auto;border-radius:999px;
+  background:linear-gradient(90deg,transparent,#d4af37 30%,#f6dd8a);transform:rotate(-2deg)}
+/* Login igual ao modelo: prédio bem visível, sem véu */
+.banner-auth .banner-photo{opacity:1;filter:none}
+.banner-auth .banner-inner{min-height:198px;padding-bottom:34px}
+@media (max-width:1100px){
+  .banner-photo{width:min(52%,560px)}
+  .banner-inner{padding-inline:26px;grid-template-columns:minmax(0,1.05fr) minmax(240px,.95fr)}
+  .logo-ss{font-size:clamp(62px,7.8vw,90px)}
+  .logo-capital{font-size:clamp(29px,4vw,44px)}
+  .logo-prime{font-size:clamp(22px,3.2vw,34px)}
+  .slogan{font-size:clamp(29px,3.8vw,40px)}
+  .banner-right{padding-right:10px}
+}
+@media (max-width:900px){
+  .banner-photo{width:100%;opacity:.62;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 34%,#000 72%);
+    mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 34%,#000 72%)}
+  .banner-arc{opacity:.75}
+  .banner-topbar{padding:14px 18px 0}
+  .banner-inner{min-height:0;padding:12px 22px 28px}
+  .banner-auth .banner-inner{min-height:0;padding-bottom:28px}
+  .banner-right{align-self:auto;padding-right:0;padding-bottom:0}
+  .slogan{text-align:left;font-size:clamp(28px,6.8vw,36px);white-space:normal}
+  .slogan-rule{margin-left:6px}
+}
+@media (max-width:480px){
+  .banner-topbar{gap:12px}
+  .banner-chips{gap:12px}
+  .banner-chip{font-size:12.5px;gap:6px}
+  .banner-chip svg{width:16px;height:16px}
+  .banner-top-div{height:18px}
+  .banner-inner{padding:10px 16px 24px}
+  .logo-lockup{gap:13px}
+  .logo-ss{font-size:54px}
+  .logo-capital{font-size:25px;letter-spacing:.07em}
+  .logo-prime{font-size:20px}
+  .logo-sub{font-size:8.5px;letter-spacing:.20em}
+  .slogan{font-size:27px}
+}

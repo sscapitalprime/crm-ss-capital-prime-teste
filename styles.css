@@ -519,8 +519,9 @@ body.dark .form-note{background:#16294d;color:#bcd2f7}
 .toast{background:var(--navy);color:#fff;border:1px solid var(--gold);border-radius:14px;padding:13px 19px;
   font-weight:600;box-shadow:0 14px 34px rgba(0,0,0,.35);text-align:center;animation:rise .25s ease;max-width:100%}
 .toast.error{background:#5c130e;border-color:#f0c4c1}
-.confetti{position:fixed;top:-14px;z-index:95;width:10px;height:16px;border-radius:2px;pointer-events:none;animation:fall linear forwards}
-@keyframes fall{to{transform:translateY(108vh) rotate(720deg);opacity:.15}}
+/* Fogos + confetes em canvas (app.js): por cima do cartão, sem bloquear
+   o toque/clique no botão de continuar. */
+.celebration-fx{position:fixed;inset:0;z-index:97;width:100%;height:100%;pointer-events:none}
 
 
 /* ---------- Modo escuro (body.dark) ---------- */
@@ -985,7 +986,10 @@ body.dark .badge-test{color:#3a2c02}
   letter-spacing:.14em;text-transform:uppercase;color:#f2cf5c;font-weight:700}
 .celebration-test-note{border:1.5px dashed #d4af37;border-radius:12px;padding:10px 14px;color:#ffe9a8;
   font-size:14px;line-height:1.5;margin:0 0 20px}
-@media (prefers-reduced-motion:reduce){.celebration-card{animation:none}}
+.celebration-card{position:relative;z-index:1;animation:celebration-pop .45s cubic-bezier(.2,1.6,.4,1) both,celebration-glow 2.4s ease-in-out .5s infinite alternate}
+@keyframes celebration-glow{from{box-shadow:0 24px 70px rgba(0,0,0,.55),0 0 0 6px rgba(212,175,55,.15),0 0 44px rgba(212,175,55,.28)}
+  to{box-shadow:0 24px 70px rgba(0,0,0,.55),0 0 0 6px rgba(212,175,55,.22),0 0 78px rgba(212,175,55,.5)}}
+@media (prefers-reduced-motion:reduce){.celebration-card{animation:none}.celebration-fx{display:none}}
 
 /* ---------- Ficha cadastral (guia junto à administradora) ---------- */
 .ficha-hero{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;

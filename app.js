@@ -397,20 +397,184 @@ function stopCelebrationSound() {
     if (audio) { try { audio.pause(); audio.currentTime = 0; } catch (e) { /* idem */ } }
   }
 }
+/* [celebration-fx:start] Fogos + chuva de confetes da comemoração.
+   Canvas único, sem biblioteca: foguetes sobem e explodem em sequência
+   (esfera, anel e salgueiro dourado) enquanto confetes dourados e
+   coloridos caem girando. Venda ~8 s; meta/1º lugar/equipe ~12 s.
+   Teto de partículas menor no celular e DPR limitado p/ não travar;
+   fechar o cartão (botão, Esc ou clique fora) para tudo na hora. */
+const CELEBRATION_FX = {
+  saleMs: 8000,
+  bigMs: 12000,
+  colors: ["#d4af37", "#f2cf5c", "#ffe9a8", "#ffffff", "#2f6bff", "#1faa55", "#ff5a76", "#b07fe8"]
+};
+function celebrationFxPlan(big, width) {
+  const mobile = Number(width) > 0 && Number(width) < 640;
+  return {
+    durationMs: big ? CELEBRATION_FX.bigMs : CELEBRATION_FX.saleMs,
+    maxConfetti: mobile ? (big ? 170 : 120) : (big ? 300 : 210),
+    maxSparks: mobile ? (big ? 420 : 300) : (big ? 750 : 520),
+    rocketEveryMs: mobile ? (big ? 620 : 780) : (big ? 480 : 640),
+    dprCap: mobile ? 1.5 : 2
+  };
+}
+/* [celebration-fx:end] */
+let stopActiveCelebrationFx = null;
 function celebrate(big) {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const colors = ["#d4af37", "#f2cf5c", "#1447c8", "#ffffff", "#1faa55"];
-  const total = big ? 170 : 80;
-  for (let i = 0; i < total; i++) {
-    const c = document.createElement("div");
-    c.className = "confetti";
-    c.style.left = Math.random() * 100 + "vw";
-    c.style.background = colors[i % colors.length];
-    c.style.animationDuration = 1.8 + Math.random() * 1.6 + "s";
-    c.style.animationDelay = Math.random() * (big ? 0.9 : 0.35) + "s";
-    document.body.appendChild(c);
-    setTimeout(() => c.remove(), big ? 5600 : 4200);
+  if (stopActiveCelebrationFx) stopActiveCelebrationFx();
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {};
+  const plan = celebrationFxPlan(big, window.innerWidth);
+  const canvas = document.createElement("canvas");
+  canvas.className = "celebration-fx";
+  canvas.setAttribute("aria-hidden", "true");
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) { canvas.remove(); return () => {}; }
+  let W = 0, H = 0;
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, plan.dprCap);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener("resize", resize);
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = () => CELEBRATION_FX.colors[Math.floor(Math.random() * CELEBRATION_FX.colors.length)];
+  const rockets = [], sparks = [], confetti = [];
+  let elapsed = 0, last = performance.now(), nextRocket = 0, confettiAcc = 0, raf = 0, stopped = false;
+
+  function launchRocket() {
+    const x = rand(W * 0.08, W * 0.92);
+    rockets.push({
+      x, y: H + 8, vx: rand(-26, 26),
+      vy: -Math.sqrt(2 * 520 * rand(H * 0.52, H * 0.86)),
+      targetY: rand(H * 0.12, H * 0.46),
+      color: pick(), hueTrail: Math.random() < 0.55
+    });
   }
+  function explode(r) {
+    const style = Math.random();
+    const count = Math.round(rand(46, big ? 86 : 68));
+    const baseSpeed = rand(150, big ? 300 : 250);
+    for (let i = 0; i < count && sparks.length < plan.maxSparks; i++) {
+      const angle = (i / count) * Math.PI * 2 + rand(-0.05, 0.05);
+      const speed = style < 0.3
+        ? baseSpeed * rand(0.92, 1.02) /* anel */
+        : baseSpeed * Math.sqrt(Math.random()); /* esfera */
+      sparks.push({
+        x: r.x, y: r.y,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        life: 0, ttl: style >= 0.78 ? rand(1900, 2900) : rand(1100, 2000), /* salgueiro dura mais */
+        size: rand(1.4, 2.8), color: Math.random() < 0.72 ? r.color : pick(),
+        gravity: style >= 0.78 ? 62 : 118, twinkle: rand(0, Math.PI * 2)
+      });
+    }
+    sparks.push({ x: r.x, y: r.y, vx: 0, vy: 0, life: 0, ttl: 260, size: rand(26, 40),
+      color: r.color, gravity: 0, twinkle: 0, flash: true });
+  }
+  function spawnConfetti(burst) {
+    if (confetti.length >= plan.maxConfetti) return;
+    confetti.push({
+      x: rand(-10, W + 10), y: burst ? rand(-H * 0.35, -12) : -14,
+      vx: rand(-26, 26), vy: rand(58, 132),
+      w: rand(6, 11), h: rand(9, 17),
+      rot: rand(0, Math.PI * 2), vr: rand(-4.4, 4.4),
+      sway: rand(0, Math.PI * 2), swaySpeed: rand(1.4, 3.2),
+      shape: Math.random(), color: pick(), life: 0
+    });
+  }
+  /* Chuva inicial já presente na abertura do cartão. */
+  const initial = Math.round(plan.maxConfetti * 0.55);
+  for (let i = 0; i < initial; i++) spawnConfetti(true);
+  launchRocket(); setTimeout(() => { if (!stopped) launchRocket(); }, 260);
+
+  function frame(now) {
+    if (stopped) return;
+    const dtMs = Math.min(now - last, 50); /* aba oculta não vira salto */
+    last = now;
+    elapsed += dtMs;
+    const dt = dtMs / 1000;
+    const raining = elapsed < plan.durationMs - 2200;
+    if (raining) {
+      confettiAcc += dt * (big ? 46 : 34);
+      while (confettiAcc >= 1) { confettiAcc -= 1; spawnConfetti(false); }
+    }
+    if (elapsed >= nextRocket && elapsed < plan.durationMs - 1800) {
+      launchRocket();
+      if (big && Math.random() < 0.42) launchRocket(); /* salva dupla na festa grande */
+      nextRocket = elapsed + plan.rocketEveryMs * rand(0.72, 1.3);
+    }
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = rockets.length - 1; i >= 0; i--) {
+      const r = rockets[i];
+      r.x += r.vx * dt; r.vy += 520 * dt; r.y += r.vy * dt;
+      ctx.strokeStyle = r.hueTrail ? "#f2cf5c" : "#ffffff";
+      ctx.globalAlpha = 0.9; ctx.lineWidth = 2.4; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(r.x, r.y + 16); ctx.lineTo(r.x, r.y); ctx.stroke();
+      if (r.vy >= -40 || r.y <= r.targetY) { rockets.splice(i, 1); explode(r); }
+    }
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const s = sparks[i];
+      s.life += dtMs;
+      if (s.life >= s.ttl) { sparks.splice(i, 1); continue; }
+      const fade = 1 - s.life / s.ttl;
+      if (s.flash) {
+        const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.size);
+        g.addColorStop(0, "rgba(255,246,213," + (0.55 * fade).toFixed(3) + ")");
+        g.addColorStop(1, "rgba(255,246,213,0)");
+        ctx.globalAlpha = 1; ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill();
+        continue;
+      }
+      const px = s.x, py = s.y;
+      const drag = Math.pow(0.32, dt);
+      s.vx *= drag; s.vy = s.vy * drag + s.gravity * dt;
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      s.twinkle += dt * 16;
+      ctx.globalAlpha = Math.max(0, fade * (0.72 + 0.28 * Math.sin(s.twinkle)));
+      ctx.strokeStyle = s.color; ctx.lineWidth = s.size; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(s.x, s.y); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = "source-over";
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const c = confetti[i];
+      c.life += dtMs;
+      c.sway += c.swaySpeed * dt;
+      c.x += (c.vx + Math.sin(c.sway) * 44) * dt;
+      c.y += c.vy * dt;
+      c.rot += c.vr * dt;
+      if (c.y > H + 24 || c.x < -40 || c.x > W + 40) { confetti.splice(i, 1); continue; }
+      const flip = Math.cos(c.rot); /* giro 3D do papelzinho */
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(Math.sin(c.rot) * 0.65);
+      ctx.scale(Math.max(0.14, Math.abs(flip)), 1);
+      ctx.globalAlpha = elapsed > plan.durationMs - 900
+        ? Math.max(0, (plan.durationMs - elapsed) / 900) : 0.96;
+      ctx.fillStyle = c.color;
+      if (c.shape < 0.16) { ctx.beginPath(); ctx.arc(0, 0, c.w / 2, 0, Math.PI * 2); ctx.fill(); }
+      else if (c.shape < 0.3) ctx.fillRect(-c.w / 3, -c.h, c.w / 1.5, c.h * 2); /* fita */
+      else ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    if (elapsed >= plan.durationMs && !rockets.length && !sparks.length) { stop(); return; }
+    raf = requestAnimationFrame(frame);
+  }
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(raf);
+    window.removeEventListener("resize", resize);
+    canvas.remove();
+    if (stopActiveCelebrationFx === stop) stopActiveCelebrationFx = null;
+  }
+  stopActiveCelebrationFx = stop;
+  raf = requestAnimationFrame(frame);
+  return stop;
 }
 /* [celebration-messages:start] Mensagens motivacionais rotativas da
    comemoração: a cada venda fechada, uma mensagem diferente de força e
@@ -491,7 +655,7 @@ function celebrationCard(opts) {
     team: "🏆 EQUIPE NO 1º LUGAR!"
   };
   const old = document.querySelector(".celebration-overlay");
-  if (old) old.remove();
+  if (old) { if (stopActiveCelebrationFx) stopActiveCelebrationFx(); old.remove(); }
   const msg = nextCelebrationMessage();
   const firstName = String(opts.sellerName || "Vendedor").trim().split(/\s+/)[0] || "Vendedor";
   const msgText = msg.text.replace("{nome}", firstName);
@@ -512,13 +676,13 @@ function celebrationCard(opts) {
     <button class="btn btn-gold" data-celebration-close>Continuar vendendo</button>
   </div>`;
   document.body.appendChild(overlay);
-  celebrate(kind !== "sale");
+  const stopCelebrationFx = celebrate(kind !== "sale");
   playCelebrationSound(kind);
   let remaining = kind === "sale" ? 9000 : 12000, started = Date.now(), timer = null, hovering = false;
   const close = () => {
     if (timer) clearTimeout(timer);
     document.removeEventListener("keydown", onCelebrationKey, true);
-    stopCelebrationSound(); overlay.remove();
+    stopCelebrationSound(); stopCelebrationFx(); overlay.remove();
     if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === "function")
       returnFocus.focus({ preventScroll: true });
   };

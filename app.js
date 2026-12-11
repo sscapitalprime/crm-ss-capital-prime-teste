@@ -384,8 +384,9 @@ function celebrate(big) {
 }
 /* [celebration-messages:start] Mensagens motivacionais rotativas da
    comemoração: a cada venda fechada, uma mensagem diferente de força e
-   parabéns — incluindo versículos de fé e coragem — para estimular o
-   vendedor a vender ainda mais. {nome} vira o primeiro nome do vendedor. */
+   parabéns — incluindo as 20 frases enviadas pelo Flavio e versículos de
+   fé e coragem — para estimular o vendedor a vender ainda mais.
+   {nome} vira o primeiro nome do vendedor. */
 const CELEBRATION_MESSAGES = [
   { type: "motivacional", text: "Parabéns, {nome}! Você está no caminho certo para alcançar seus objetivos e seus sonhos." },
   { type: "motivacional", text: "Mais uma conquista, {nome}! Quem planta com fé, colhe com vitória." },
@@ -397,6 +398,26 @@ const CELEBRATION_MESSAGES = [
   { type: "motivacional", text: "Mais um cliente realizado graças a você, {nome}! Continue realizando sonhos." },
   { type: "motivacional", text: "Acredite, {nome}: você nasceu para vencer. Essa venda é só o começo." },
   { type: "motivacional", text: "Foco, fé e ação, {nome}! É assim que se bate meta e se muda de vida." },
+  { type: "motivacional", text: "Cada venda é um passo mais perto do seu sonho." },
+  { type: "motivacional", text: "Não venda apenas por dinheiro, venda pela vida que deseja construir." },
+  { type: "motivacional", text: "Seu próximo objetivo começa com a atitude de hoje." },
+  { type: "motivacional", text: "Aquele carro que você deseja começa com uma decisão." },
+  { type: "motivacional", text: "Sua casa própria começa com dedicação e persistência." },
+  { type: "motivacional", text: "Quem tem propósito não desiste diante dos obstáculos." },
+  { type: "motivacional", text: "Grandes conquistas são construídas com pequenas vitórias diárias." },
+  { type: "motivacional", text: "Seu esforço de hoje será motivo de orgulho amanhã." },
+  { type: "motivacional", text: "Não espere a oportunidade aparecer. Seja a oportunidade!" },
+  { type: "motivacional", text: "Você nasceu para conquistar, não para desistir." },
+  { type: "motivacional", text: "Cada cliente atendido pode representar uma nova conquista." },
+  { type: "motivacional", text: "Trabalhe em silêncio e deixe seus resultados falarem." },
+  { type: "motivacional", text: "Sua família merece conhecer o resultado da sua dedicação." },
+  { type: "motivacional", text: "O sonho é seu, a responsabilidade de realizá-lo também." },
+  { type: "motivacional", text: "Acredite no seu potencial e faça acontecer." },
+  { type: "motivacional", text: "Não existe conquista extraordinária sem esforço extraordinário." },
+  { type: "motivacional", text: "Sua meta não é apenas um número, é um sonho esperando para acontecer." },
+  { type: "motivacional", text: "Transforme comissão em patrimônio e trabalho em liberdade." },
+  { type: "motivacional", text: "Deus abençoa o trabalho feito com dedicação e honestidade." },
+  { type: "motivacional", text: "A próxima venda pode mudar o rumo da sua história!" },
   { type: "versiculo", text: "Sê forte e corajoso; não temas, nem te espantes, porque o Senhor, teu Deus, é contigo por onde quer que andares.", ref: "Josué 1:9" },
   { type: "versiculo", text: "Tudo posso naquele que me fortalece.", ref: "Filipenses 4:13" },
   { type: "versiculo", text: "Não temas, porque eu sou contigo; não te assombres, porque eu sou teu Deus; eu te fortaleço, e te ajudo, e te sustento com a destra da minha justiça.", ref: "Isaías 41:10" },
@@ -449,13 +470,13 @@ function celebrationCard(opts) {
   overlay.innerHTML = `<div class="celebration-card ${kind !== "sale" ? "big" : ""}" role="alertdialog" aria-label="Comemoração de venda">
     ${opts.isTest ? `<span class="badge badge-test">🧪 VENDA DE TESTE</span>` : ""}
     <div class="celebration-title">${titles[kind] || titles.sale}</div>
-    <p class="celebration-text"><strong>${esc(opts.sellerName || "Vendedor")}</strong>, você fechou uma venda de
-      <strong class="celebration-value">${fmtMoney(opts.value)}</strong>${opts.clientName ? ` para <strong>${esc(opts.clientName)}</strong>` : ""}!</p>
-    ${opts.detail ? `<p class="celebration-detail">${esc(opts.detail)}</p>` : ""}
     <blockquote class="celebration-message${msg.type === "versiculo" ? " verse" : ""}">
       <p>${msg.type === "versiculo" ? `“${esc(msgText)}”` : esc(msgText)}</p>
       ${msg.ref ? `<cite>— ${esc(msg.ref)}</cite>` : ""}
     </blockquote>
+    <p class="celebration-text"><strong>${esc(opts.sellerName || "Vendedor")}</strong>, você fechou uma venda de
+      <strong class="celebration-value">${fmtMoney(opts.value)}</strong>${opts.clientName ? ` para <strong>${esc(opts.clientName)}</strong>` : ""}!</p>
+    ${opts.detail ? `<p class="celebration-detail">${esc(opts.detail)}</p>` : ""}
     ${opts.isTest ? `<p class="celebration-test-note">Isto é só um teste da Gamificação. Exclua a venda de teste depois, na aba Vendas.</p>` : ""}
     <button class="btn btn-gold" data-celebration-close>Continuar vendendo</button>
   </div>`;

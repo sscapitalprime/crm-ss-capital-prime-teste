@@ -138,31 +138,99 @@ function laurelSvg(color) {
   }
   return `<svg class="laurel" viewBox="0 0 100 100" aria-hidden="true">${left}${right}</svg>`;
 }
-/* Prédio de vidro ao entardecer, desenhado em SVG (sem imagem externa). */
+/* Prédio de vidro ao entardecer, desenhado em SVG (sem imagem externa).
+   Cena determinística (seed fixa): céu laranja→azul, sol com halo,
+   torres com face lateral em perspectiva, reflexo de vidro e janelas acesas. */
 function buildingsSvg() {
-  let windows = "";
-  const cols = ["#ffd97a", "#ffeeb0", "#9fd0ff", "#ffb35c"];
-  let seed = 7;
-  const rnd = () => { seed = (seed * 37 + 11) % 97; return seed / 97; };
-  [[318, 26, 54, 142], [378, 6, 64, 162], [448, 42, 46, 126], [500, 18, 58, 150]].forEach(([x, y, w, h]) => {
-    for (let wy = y + 10; wy < y + h - 8; wy += 13)
-      for (let wx = x + 6; wx < x + w - 8; wx += 11)
-        if (rnd() > 0.42) windows += `<rect x="${wx}" y="${wy}" width="6" height="8" rx="1" fill="${cols[Math.floor(rnd() * 4)]}" opacity="${0.55 + rnd() * 0.45}"/>`;
+  let seed = 20261211;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const litCols = ["#ffd97a", "#ffe9a8", "#ffb35c", "#9fd0ff", "#cfe8ff", "#fff3c4"];
+  const BASE = 220;
+  /* [x, topo, largura da face frontal, profundidade da face lateral, tom] */
+  const towers = [
+    [292, 92, 52, 16, 0], [356, 44, 66, 20, 1], [438, 76, 48, 15, 0],
+    [500, 26, 72, 22, 1], [588, 64, 56, 17, 0], [656, 104, 40, 13, 1]
+  ];
+  let defs = "", body = "", windows = "", sideWindows = "", reflections = "", topGlows = "";
+  towers.forEach(([x, y, w, d, tone], i) => {
+    const lift = Math.round(d * 0.55); /* quanto a face lateral sobe (perspectiva) */
+    defs += `<clipPath id="tower-clip-${i}"><rect x="${x}" y="${y}" width="${w}" height="${BASE - y}"/></clipPath>`;
+    /* face lateral (mais escura) e topo (mais claro) */
+    body += `<polygon points="${x + w},${y} ${x + w + d},${y - lift} ${x + w + d},${BASE} ${x + w},${BASE}" fill="${tone ? "#10264d" : "#0b1c3c"}"/>`;
+    body += `<polygon points="${x},${y} ${x + d},${y - lift} ${x + w + d},${y - lift} ${x + w},${y}" fill="${tone ? "#7ea6d8" : "#5d84b8"}" opacity=".85"/>`;
+    /* face frontal de vidro */
+    body += `<rect x="${x}" y="${y}" width="${w}" height="${BASE - y}" fill="url(#glass${tone})"/>`;
+    /* brilho dourado no topo da torre */
+    topGlows += `<rect x="${x - 2}" y="${y - 3}" width="${w + d + 4}" height="7" rx="3.5" fill="#ffd97a" opacity=".28"/>`
+      + `<line x1="${x}" y1="${y}" x2="${x + w}" y2="${y}" stroke="#ffe9a8" stroke-width="2.4" opacity=".95"/>`
+      + `<line x1="${x + w}" y1="${y}" x2="${x + w + d}" y2="${y - lift}" stroke="#ffd97a" stroke-width="1.8" opacity=".8"/>`;
+    if (i % 2 === 1) topGlows += `<line x1="${x + w / 2}" y1="${y}" x2="${x + w / 2}" y2="${y - 16}" stroke="#cfe8ff" stroke-width="2" opacity=".8"/>`
+      + `<circle cx="${x + w / 2}" cy="${y - 18}" r="3" fill="#ff8a5c"><animate attributeName="opacity" values="1;.25;1" dur="2.6s" repeatCount="indefinite"/></circle>`;
+    /* reflexo de vidro: faixas diagonais claras recortadas na face frontal */
+    reflections += `<g clip-path="url(#tower-clip-${i})">`
+      + `<polygon points="${x - 14},${BASE} ${x + w * 0.42},${y - 8} ${x + w * 0.72},${y - 8} ${x + w * 0.18},${BASE}" fill="#ffffff" opacity=".13"/>`
+      + `<polygon points="${x + w * 0.55},${BASE} ${x + w * 0.95},${y - 8} ${x + w * 1.08},${y - 8} ${x + w * 0.72},${BASE}" fill="#ffe9a8" opacity=".10"/>`
+      + `<rect x="${x}" y="${y}" width="${w}" height="${Math.round((BASE - y) * 0.34)}" fill="#ffb35c" opacity=".12"/></g>`;
+    /* janelas da face frontal: acesas (douradas/azuis) e apagadas */
+    for (let wy = y + 11; wy < BASE - 10; wy += 14)
+      for (let wx = x + 6; wx < x + w - 8; wx += 12) {
+        const r = rnd();
+        if (r > 0.40) windows += `<rect x="${wx}" y="${wy}" width="7" height="9" rx="1.2" fill="${litCols[Math.floor(rnd() * litCols.length)]}" opacity="${(0.5 + rnd() * 0.5).toFixed(2)}"/>`;
+        else if (r > 0.22) windows += `<rect x="${wx}" y="${wy}" width="7" height="9" rx="1.2" fill="#0a1830" opacity=".55"/>`;
+      }
+    /* janelinhas inclinadas na face lateral */
+    for (let wy = y + 16; wy < BASE - 12; wy += 17) {
+      if (rnd() > 0.45)
+        sideWindows += `<polygon points="${x + w + 3},${wy} ${x + w + d - 3},${wy - lift + 2} ${x + w + d - 3},${wy - lift + 10} ${x + w + 3},${wy + 8}" fill="${litCols[Math.floor(rnd() * litCols.length)]}" opacity="${(0.35 + rnd() * 0.45).toFixed(2)}"/>`;
+    }
   });
-  return `<svg class="banner-buildings" width="580" height="176" viewBox="0 0 580 176" aria-hidden="true" preserveAspectRatio="xMaxYMax slice">
-    <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f7a54b" stop-opacity=".0"/><stop offset=".55" stop-color="#f7a54b" stop-opacity=".35"/>
-      <stop offset="1" stop-color="#ff7a3c" stop-opacity=".55"/></linearGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3d6db8"/><stop offset=".5" stop-color="#1c3a6e"/><stop offset="1" stop-color="#0d1f42"/></linearGradient></defs>
-    <rect x="250" y="0" width="330" height="176" fill="url(#sky)"/>
-    <circle cx="512" cy="52" r="26" fill="#ffd97a" opacity=".85"/>
-    <polygon points="318,168 318,26 372,14 372,168" fill="url(#glass)"/>
-    <polygon points="378,168 378,6 442,20 442,168" fill="url(#glass)" opacity=".95"/>
-    <polygon points="448,168 448,42 494,34 494,168" fill="url(#glass)" opacity=".9"/>
-    <polygon points="500,168 500,18 558,30 558,168" fill="url(#glass)"/>
-    ${windows}
-    <rect x="250" y="166" width="330" height="10" fill="#050b18" opacity=".8"/></svg>`;
+  /* silhueta de prédios distantes + estrelinhas no céu */
+  let distant = "", distantWindows = "", stars = "";
+  let dx = 196;
+  while (dx < 716) {
+    const dw = 22 + Math.floor(rnd() * 30), dh = 44 + Math.floor(rnd() * 78);
+    distant += `<rect x="${dx}" y="${BASE - dh}" width="${dw}" height="${dh}" fill="#1b2f57" opacity=".62"/>`;
+    for (let k = 0; k < 7; k++)
+      if (rnd() > 0.45) distantWindows += `<rect x="${dx + 3 + rnd() * (dw - 7)}" y="${BASE - dh + 6 + rnd() * (dh - 14)}" width="2.6" height="3.4" fill="#ffd97a" opacity="${(0.35 + rnd() * 0.5).toFixed(2)}"/>`;
+    dx += dw + 4 + Math.floor(rnd() * 10);
+  }
+  for (let k = 0; k < 26; k++)
+    stars += `<circle cx="${(230 + rnd() * 480).toFixed(1)}" cy="${(4 + rnd() * 62).toFixed(1)}" r="${(0.8 + rnd() * 1.1).toFixed(1)}" fill="#ffffff" opacity="${(0.25 + rnd() * 0.6).toFixed(2)}"/>`;
+  return `<svg class="banner-buildings" width="720" height="220" viewBox="0 0 720 220" aria-hidden="true" preserveAspectRatio="xMaxYMax slice">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#16305e" stop-opacity=".92"/>
+        <stop offset=".42" stop-color="#5a4a7a" stop-opacity=".88"/>
+        <stop offset=".72" stop-color="#e56b3c" stop-opacity=".9"/>
+        <stop offset="1" stop-color="#f7a54b" stop-opacity=".95"/></linearGradient>
+      <linearGradient id="sky-fade" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+        <stop offset=".34" stop-color="#fff" stop-opacity=".55"/>
+        <stop offset=".58" stop-color="#fff" stop-opacity="1"/></linearGradient>
+      <mask id="sky-mask"><rect x="150" y="0" width="570" height="220" fill="url(#sky-fade)"/></mask>
+      <radialGradient id="sun-core" cx=".5" cy=".5" r=".5">
+        <stop offset="0" stop-color="#fff3c4"/><stop offset=".62" stop-color="#ffd97a"/>
+        <stop offset="1" stop-color="#ff9a3c"/></radialGradient>
+      <linearGradient id="glass0" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#4a7cc0"/><stop offset=".45" stop-color="#21457c"/>
+        <stop offset="1" stop-color="#0d2147"/></linearGradient>
+      <linearGradient id="glass1" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#5d8ccb"/><stop offset=".5" stop-color="#2a5291"/>
+        <stop offset="1" stop-color="#122a55"/></linearGradient>
+      ${defs}
+    </defs>
+    <g mask="url(#sky-mask)">
+      <rect x="150" y="0" width="570" height="220" fill="url(#sky)"/>
+      ${stars}
+      <circle cx="632" cy="128" r="66" fill="#ffb35c" opacity=".16"/>
+      <circle cx="632" cy="128" r="46" fill="#ffb35c" opacity=".24"/>
+      <circle cx="632" cy="128" r="29" fill="url(#sun-core)" opacity=".96"/>
+      ${distant}${distantWindows}
+    </g>
+    ${body}${reflections}${windows}${sideWindows}${topGlows}
+    <rect x="150" y="212" width="570" height="8" fill="#050b18" opacity=".85"/>
+    <rect x="150" y="210" width="570" height="2.4" fill="#ffd97a" opacity=".35"/>
+  </svg>`;
 }
 
 /* ---------- API ---------- */
@@ -220,9 +288,20 @@ function avatarHtml(person, cls) {
   const name = person ? person.name : "?";
   return `<span class="avatar ${cls || ""}">${photo ? `<img src="${esc(photo)}" alt="Foto de ${esc(name)}">` : esc(initials(name))}</span>`;
 }
-function emptyState(title, text, iconName) {
-  return `<div class="empty">${icon(iconName || "painel")}<strong>${esc(title)}</strong><p>${esc(text)}</p></div>`;
+/* Preferências do aparelho: tema e som (guardadas no navegador). */
+function prefGet(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }
 }
+function prefSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* sem armazenamento: vale só nesta sessão */ }
+}
+const isDarkTheme = () => prefGet("ss-theme", "light") === "dark";
+const isSoundOn = () => prefGet("ss-sound", "on") !== "off";
+function applyTheme() { document.body.classList.toggle("dark", isDarkTheme()); }
+function emptyState(title, text, iconName, actionHtml) {
+  return `<div class="empty">${icon(iconName || "painel")}<strong>${esc(title)}</strong><p>${esc(text)}</p>${actionHtml || ""}</div>`;
+}
+const ctaTab = (tab, label) => `<button class="btn btn-gold btn-sm" data-action="tab" data-tab="${tab}">${esc(label)}</button>`;
 function optionsHtml(map, selected, placeholder) {
   let h = placeholder ? `<option value="">${esc(placeholder)}</option>` : "";
   for (const [v, label] of Object.entries(map))
@@ -257,6 +336,7 @@ async function boot() {
       <div class="error-box">${esc(e.message)}</div>
       <p class="hint" style="margin-top:14px">Confira se o servidor do CRM está no ar e tente novamente.</p>
       <button class="btn btn-gold" onclick="location.reload()">Tentar de novo</button></div></div></div>`;
+    bindScreen();
   }
 }
 async function loadState() {
@@ -271,8 +351,16 @@ async function refresh(keepTab) {
 
 /* ---------- Banner (login e CRM) ---------- */
 function bannerHtml(user) {
+  applyTheme();
+  const dark = isDarkTheme(), sound = isSoundOn();
   return `<header class="banner">${buildingsSvg()}
-    ${user ? `<div class="banner-user">${avatarHtml({ name: user.name, photo: user.photo })}<span>${esc(user.name)} · ${esc(ROLES[user.role] || user.role)}</span></div>` : ""}
+    <div class="banner-topbar">
+      <div class="banner-chips">
+        <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "☾ Modo escuro" : "☀ Modo claro"}</button>
+        <button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${sound}" title="Alternar o som de comemoração">${sound ? "♪ Som ligado" : "✕ Som desligado"}</button>
+      </div>
+      ${user ? `<div class="banner-user">${avatarHtml({ name: user.name, photo: user.photo })}<span>${esc(user.name)} · ${esc(ROLES[user.role] || user.role)}</span></div>` : ""}
+    </div>
     <div class="banner-inner">
       <div class="logo-lockup">
         <div class="logo-ss" aria-hidden="true">SS</div>
@@ -289,7 +377,6 @@ function bannerHtml(user) {
     </div>
   </header>`;
 }
-
 /* ---------- Telas de acesso: setup e login ---------- */
 function renderAuth(isSetup) {
   $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">
@@ -331,6 +418,7 @@ function renderAuth(isSetup) {
       btn.disabled = false;
     }
   });
+  bindScreen();
   const first = $("#auth-name") || $("#auth-email");
   if (first) first.focus();
 }
@@ -430,11 +518,11 @@ function viewPainel() {
         ? db.funnel.map((f) => `<div class="funnel-row"><span><strong>${esc(STAGES[f.stage] || f.stage)}</strong></span>
             <div class="funnel-bar"><div style="width:${(f.count / funnelMax) * 100}%"></div></div>
             <span class="small muted">${fmtNum(f.count)} · ${fmtMoney(f.credit)}</span></div>`).join("")
-        : emptyState("Nenhum lead ainda", "Cadastre o primeiro lead na aba Leads para o funil começar a se movimentar.", "leads")}
+        : emptyState("Nenhum lead ainda", "Cadastre o primeiro lead na aba Leads para o funil começar a se movimentar.", "leads", ctaTab("leads", "+ Cadastrar lead"))}
     </section>
     <section class="card"><h3>Pódio do mês</h3><p class="hint">Top 3 vendedores pelo valor aprovado. O cartaz completo está na Gamificação.</p>
       ${top3.length ? top3.map((r, i) => rankRowHtml(r, i)).join("")
-        : emptyState("Equipe ainda não cadastrada", "Cadastre os vendedores na aba Equipe para a competição começar.", "gamificacao")}
+        : emptyState("Equipe ainda não cadastrada", "Cadastre os vendedores na aba Equipe para a competição começar.", "gamificacao", ctaTab("equipe", "Montar a equipe"))}
       ${top3.length ? `<button class="btn btn-gold btn-sm" style="margin-top:12px" data-action="tab" data-tab="gamificacao">Ver o cartaz Top 3 do Ciclo</button>` : ""}
     </section>
   </div>
@@ -442,7 +530,7 @@ function viewPainel() {
     ${(db.recent || []).length ? db.recent.map((r) => `<div class="recent-item">
         <span class="recent-dot">${icon(r.type === "sale" ? "vendas" : r.type === "activity" ? "diaadia" : r.type === "survey" ? "levantamento" : "leads")}</span>
         <div><div>${esc(r.label)}</div><small class="muted">${fmtDateTime(r.at)}</small></div></div>`).join("")
-      : emptyState("Nada por aqui ainda", "Quando leads, vendas e atividades forem registrados, o movimento aparece aqui.", "relogio")}
+      : emptyState("Nada por aqui ainda", "Quando leads, vendas e atividades forem registrados, o movimento aparece aqui.", "relogio", ctaTab("leads", "Ver os leads"))}
   </section>`;
 }
 function levelBadge(level) {
@@ -507,7 +595,7 @@ function viewGamificacao() {
   <div class="grid grid-2" style="margin-top:18px">
     <section class="card"><h3>Top 5 do mês</h3><p class="hint">Pelo valor de vendas aprovadas pelo administrativo. Níveis: Prata a partir de R$ 500.000,00 · Ouro a partir de R$ 1.500.000,00 · Diamante a partir de R$ 3.000.000,00.</p>
       ${top5.length ? top5.map((r, i) => rankRowHtml(r, i)).join("")
-        : emptyState("Sem vendedores ainda", "Assim que a equipe for cadastrada, o Top 5 aparece aqui.", "gamificacao")}
+        : emptyState("Sem vendedores ainda", "Assim que a equipe for cadastrada, o Top 5 aparece aqui.", "gamificacao", ctaTab("equipe", "Cadastrar vendedores"))}
     </section>
     <section class="card"><h3>Ranking das Equipes</h3><p class="hint">Pelo total aprovado da equipe no mês. Vendedor sem equipe não entra nesta disputa.</p>
       ${(d.teamRanking || []).length ? d.teamRanking.map((t, i) => {
@@ -517,7 +605,7 @@ function viewGamificacao() {
             <small>${fmtNum(t.quotas)} cota(s)${t.bestSellerId ? " · melhor vendedor: " + esc(sellerName(t.bestSellerId)) : ""} · ${fmtPct(t.goalPct)} da meta de ${fmtMoney(t.goal)}</small>
             <div class="progress royal" style="margin-top:7px"><div style="width:${pct(t.goalPct)}%"></div></div></div>
           <div class="rank-val"><strong>${fmtMoney(t.total)}</strong><small>${team && team.logo ? "com logo da equipe" : ""}</small></div></div>`;
-      }).join("") : emptyState("Sem equipes ainda", "Crie equipes na aba Equipe, vincule os vendedores e a disputa entre equipes começa.", "equipe")}
+      }).join("") : emptyState("Sem equipes ainda", "Crie equipes na aba Equipe, vincule os vendedores e a disputa entre equipes começa.", "equipe", ctaTab("equipe", "Criar equipes"))}
     </section>
   </div>`;
 }
@@ -527,7 +615,7 @@ function viewGamificacao() {
    ============================================================ */
 function barChart(rows, gold) {
   if (!rows.length || rows.every((r) => !r.total))
-    return emptyState("Sem vendas aprovadas neste mês", "Quando o administrativo aprovar a primeira venda, o gráfico ganha vida.", "graficos");
+    return emptyState("Sem vendas aprovadas neste mês", "Quando o administrativo aprovar a primeira venda, o gráfico ganha vida.", "graficos", ctaTab("vendas", "Ver as vendas"));
   const max = Math.max(1, ...rows.map((r) => r.total));
   return rows.map((r) => `<div class="chart-row"><span class="chart-name">${esc(r.name)}</span>
     <div class="chart-track"><div class="chart-fill ${gold ? "gold" : ""}" style="width:${(r.total / max) * 100}%"></div></div>
@@ -550,7 +638,7 @@ function viewGraficos() {
           <div class="evo-bar ${e.month === S.month ? "current" : ""}" style="height:${Math.max(2, (e.total / evoMax) * 118)}px" title="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)}"></div>
           <span class="evo-label">${esc(new Date(e.month + "-15T12:00:00").toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""))}</span>
         </div>`).join("")}</div>`
-      : emptyState("Sem histórico ainda", "A evolução aparece conforme as vendas aprovadas forem se acumulando mês a mês.", "graficos")}
+      : emptyState("Sem histórico ainda", "A evolução aparece conforme as vendas aprovadas forem se acumulando mês a mês.", "graficos", ctaTab("vendas", "Registrar venda"))}
     </section>
   </div>`;
 }
@@ -695,7 +783,7 @@ function viewLeads() {
   ${leads.length ? `<div class="grid grid-2">${leads.map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>`
     : (d.leads || []).length
       ? emptyState("Nenhum lead com esses filtros", "Ajuste a busca ou limpe os filtros para ver os demais leads.", "busca")
-      : emptyState("Nenhum lead cadastrado ainda", "Clique em “+ Novo lead” e cadastre o primeiro cliente. O CRM começa vazio, sem dado inventado — tudo aqui é da sua operação real.", "leads")}`;
+      : emptyState("Nenhum lead cadastrado ainda", "Clique em “+ Novo lead” e cadastre o primeiro cliente. O CRM começa vazio, sem dado inventado — tudo aqui é da sua operação real.", "leads", `<button class="btn btn-gold btn-sm" data-action="new-lead">+ Novo lead</button>`)}`;
 }
 function leadCardHtml(l, prePending) {
   const adm = l.administradoraId ? admById(l.administradoraId) : null;
@@ -796,7 +884,7 @@ function viewRetornos() {
     ["Sem data de retorno", fu.noDate, "badge-gray", "Leads em aberto sem próximo contato agendado."]
   ];
   if (!groups.some((g) => g[1].length))
-    return emptyState("Nenhum retorno pendente", "Quando um lead tiver data de próximo contato, ele aparece aqui organizado por urgência.", "retornos");
+    return emptyState("Nenhum retorno pendente", "Quando um lead tiver data de próximo contato, ele aparece aqui organizado por urgência.", "retornos", ctaTab("leads", "Ver os leads"));
   return groups.map(([title, ids, badge, hint]) => `
     <h2 class="section-title">${esc(title)} <span class="badge ${badge}">${ids.length}</span></h2>
     <p class="muted small" style="margin:-4px 0 12px 18px">${esc(hint)}</p>
@@ -846,7 +934,7 @@ function viewLevantamento() {
   <div class="toolbar"><p class="muted" style="margin:0;flex:1 1 300px">Registre o que o cliente quer, quanto pode pagar, a pressa, quem decide — e se tem fiador.</p>
     <button class="btn btn-gold" data-action="new-survey">+ Novo levantamento</button></div>
   ${surveys.length ? `<div class="grid grid-2">${surveys.map(surveyCardHtml).join("")}</div>`
-    : emptyState("Nenhum levantamento ainda", "Faça o primeiro levantamento de necessidade para entender o cliente antes da proposta.", "levantamento")}`;
+    : emptyState("Nenhum levantamento ainda", "Faça o primeiro levantamento de necessidade para entender o cliente antes da proposta.", "levantamento", `<button class="btn btn-gold btn-sm" data-action="new-survey">+ Novo levantamento</button>`)}`;
 }
 function surveyCardHtml(s) {
   const lead = s.leadId ? leadById(s.leadId) : null;
@@ -971,7 +1059,7 @@ function viewVendas() {
   </div>
   <p class="muted small" style="margin:0 0 16px">Toda venda nasce <strong>aguardando o administrativo</strong>: só depois da conferência ela entra na Gamificação, no ranking e nas metas. A ficha só finaliza com cliente, fechamento e valores completos — se faltar algo, o CRM mostra a lista.</p>
   ${sales.length ? `<div class="grid grid-2">${sales.map((s) => saleCardHtml(s)).join("")}</div>`
-    : emptyState("Nenhuma venda registrada ainda", "Feche a primeira venda com o botão “+ Fechamento ganho”. Ela vai para a conferência do administrativo e, aprovada, entra no pódio.", "vendas")}`;
+    : emptyState("Nenhuma venda registrada ainda", "Feche a primeira venda com o botão “+ Fechamento ganho”. Ela vai para a conferência do administrativo e, aprovada, entra no pódio.", "vendas", `<button class="btn btn-gold btn-sm" data-action="new-sale">+ Fechamento ganho</button>`)}`;
 }
 function saleFormModal(sale, presetLeadId) {
   const s = sale || {};
@@ -1072,13 +1160,23 @@ function saleFormModal(sale, presetLeadId) {
 function viewAdministrativo() {
   const d = D();
   const queue = (d.reviewQueue || []).map(saleById).filter(Boolean);
-  const decided = (d.sales || []).filter((s) => s.status !== "aguardando")
-    .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))).slice(0, 8);
+  const byRecent = (a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || ""));
+  const returned = (d.sales || []).filter((s) => s.status === "devolvida").sort(byRecent);
+  const approved = (d.sales || []).filter((s) => s.status === "aprovada").sort(byRecent);
+  /* Aprovadas do mês selecionado (data da decisão, senão atualização/venda). */
+  const approvedThisMonth = approved.filter((s) =>
+    String((s.review && s.review.at) || s.updatedAt || s.date || "").slice(0, 7) === S.month);
+  const decided = (d.sales || []).filter((s) => s.status !== "aguardando").sort(byRecent).slice(0, 8);
   return `
   <section class="admin-hero">${icon("administrativo")}
     <div><h3>Conferência do administrativo</h3>
     <p>Antes de a venda entrar na Gamificação, no ranking e nas metas, o administrativo confere as <strong>documentações</strong>, a <strong>pré-checagem</strong>, se o <strong>pagamento foi feito</strong> e o <strong>comprovante de pagamento</strong>. Aprovada, a venda conta; devolvida, volta ao vendedor com o motivo para corrigir e reenviar.</p></div>
   </section>
+  <div class="admin-stats">
+    <div class="admin-stat warn"><span class="admin-stat-num">${fmtNum(queue.length)}</span><span class="admin-stat-label">Aguardando conferência</span></div>
+    <div class="admin-stat bad"><span class="admin-stat-num">${fmtNum(returned.length)}</span><span class="admin-stat-label">Devolvidas aguardando correção</span></div>
+    <div class="admin-stat ok"><span class="admin-stat-num">${fmtNum(approvedThisMonth.length)}</span><span class="admin-stat-label">Aprovadas em ${esc(monthLabel(S.month))}</span></div>
+  </div>
   <h2 class="section-title">Fila aguardando conferência <span class="badge badge-warn">${queue.length}</span></h2>
   ${queue.length ? `<div class="grid grid-2">${queue.map((sale) => `
       <div>${saleCardHtml(sale, { actions: false })}
@@ -1087,9 +1185,15 @@ function viewAdministrativo() {
           ? `<button class="btn btn-gold" data-action="review-sale" data-id="${esc(sale.id)}">Conferir e decidir</button>`
           : `<span class="badge badge-gray">Aguardando o administrativo conferir</span>`}
       </div></div>`).join("")}</div>`
-    : `<div class="card">${emptyState("Fila zerada. Parabéns!", "Nenhuma venda aguardando conferência agora. Quando um vendedor fechar uma venda, ela aparece aqui.", "check")}</div>`}
-  ${decided.length ? `<h2 class="section-title">Decisões recentes</h2>
-    <div class="grid grid-2">${decided.map((s) => saleCardHtml(s, { actions: false })).join("")}</div>` : ""}`;
+    : `<div class="card empty-card">${emptyState("Fila zerada 🎉",
+        "Nenhuma venda aguardando conferência agora. Quando um vendedor fechar uma venda, ela aparece aqui para conferir documentações, pré-checagem, pagamento e comprovante. Aproveite para verificar as pré-checagens pendentes e espiar como está a disputa na Gamificação.",
+        "check", ctaTab("gamificacao", "Ver a Gamificação"))}</div>`}
+  ${returned.length ? `<h2 class="section-title">Devolvidas aguardando correção <span class="badge badge-bad">${returned.length}</span></h2>
+    <p class="muted small" style="margin:-4px 0 12px 18px">Voltaram ao vendedor com o motivo. Corrigidas e reenviadas, elas retornam para a fila de conferência.</p>
+    <div class="grid grid-2">${returned.map((s) => saleCardHtml(s)).join("")}</div>` : ""}
+  <h2 class="section-title">Decisões recentes</h2>
+  ${decided.length ? `<div class="grid grid-2">${decided.map((s) => saleCardHtml(s, { actions: false })).join("")}</div>`
+    : emptyState("Nenhuma decisão ainda", "Quando o administrativo aprovar ou devolver a primeira venda, a decisão aparece aqui com o histórico.", "administrativo", ctaTab("vendas", "Ver as vendas"))}`;
 }
 function reviewModal(sale) {
   const lead = leadById(sale.leadId);
@@ -1169,7 +1273,7 @@ function viewDiaADia() {
           <button class="btn btn-danger btn-sm" data-action="delete-activity" data-id="${esc(a.id)}">Excluir</button>
         </div></article>`;
     }).join("")}</div>`
-    : emptyState("Nenhuma atividade registrada ainda", "Registre ligações, WhatsApp, reuniões e visitas para acompanhar o ritmo da equipe.", "diaadia")}`;
+    : emptyState("Nenhuma atividade registrada ainda", "Registre ligações, WhatsApp, reuniões e visitas para acompanhar o ritmo da equipe.", "diaadia", `<button class="btn btn-gold btn-sm" data-action="new-activity">+ Registrar atividade</button>`)}`;
 }
 function activityFormModal(activity) {
   const a = activity || {};
@@ -1235,7 +1339,7 @@ function viewEquipe() {
             : mine ? `<button class="btn btn-ghost btn-sm" data-action="my-photo" data-id="${esc(s.id)}">Trocar minha foto</button>` : ""}
         </div></article>`;
     }).join("")}</div>`
-    : emptyState("Nenhum vendedor cadastrado ainda", isGestor() ? "Clique em “+ Novo vendedor” para montar o time. Depois crie o acesso de cada um em “+ Novo acesso ao CRM”." : "O gestor ainda não cadastrou os vendedores.", "equipe")}
+    : emptyState("Nenhum vendedor cadastrado ainda", isGestor() ? "Clique em “+ Novo vendedor” para montar o time. Depois crie o acesso de cada um em “+ Novo acesso ao CRM”." : "O gestor ainda não cadastrou os vendedores.", "equipe", isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-seller">+ Novo vendedor</button>` : "")}
 
   <h2 class="section-title">Equipes <span class="badge badge-royal">${d.teams.length}</span></h2>
   ${d.teams.length ? `<div class="grid grid-3">${d.teams.map((t) => {
@@ -1252,7 +1356,7 @@ function viewEquipe() {
                           <button class="btn btn-danger btn-sm" data-action="delete-team" data-id="${esc(t.id)}">Excluir</button>` : ""}
         </div></article>`;
     }).join("")}</div>`
-    : emptyState("Nenhuma equipe criada ainda", isGestor() ? "Crie equipes com logo e meta própria para a disputa do Ranking das Equipes." : "O gestor ainda não criou equipes.", "equipe")}
+    : emptyState("Nenhuma equipe criada ainda", isGestor() ? "Crie equipes com logo e meta própria para a disputa do Ranking das Equipes." : "O gestor ainda não criou equipes.", "equipe", isGestor() ? `<button class="btn btn-royal btn-sm" data-action="new-team">+ Nova equipe</button>` : "")}
 
   ${isGestor() ? `<h2 class="section-title">Acessos ao CRM <span class="badge badge-royal">${(d.users || []).length}</span></h2>
   <p class="muted small" style="margin:-4px 0 12px 18px">Gestores veem tudo; o administrativo confere as vendas; cada vendedor vê os próprios leads e vendas — e o ranking completo, porque é competição.</p>
@@ -1276,7 +1380,7 @@ function viewEquipe() {
         <span>${isGestor() ? `<button class="btn btn-ghost btn-sm" data-action="edit-adm" data-id="${esc(a.id)}">Editar</button>
         <button class="btn btn-danger btn-sm" data-action="delete-adm" data-id="${esc(a.id)}">Excluir</button>` : ""}</span>
       </div>`).join("")
-      : emptyState("Nenhuma administradora", "Cadastre as administradoras com as quais a SS Capital Prime trabalha.", "administrativo")}
+      : emptyState("Nenhuma administradora", "Cadastre as administradoras com as quais a SS Capital Prime trabalha.", "administrativo", isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-adm">+ Nova administradora</button>` : "")}
     ${isGestor() ? `<button class="btn btn-gold btn-sm" style="margin-top:14px" data-action="new-adm">+ Nova administradora</button>` : ""}
   </div>`;
 }
@@ -1428,6 +1532,27 @@ function bindScreen() {
       switch (action) {
         case "tab": S.tab = el.dataset.tab; renderApp(); window.scrollTo({ top: 0 }); break;
         case "top": window.scrollTo({ top: 0, behavior: "smooth" }); break;
+        case "toggle-theme": {
+          const dark = !isDarkTheme();
+          prefSet("ss-theme", dark ? "dark" : "light");
+          applyTheme();
+          $$('[data-action="toggle-theme"]').forEach((chip) => {
+            chip.textContent = dark ? "☾ Modo escuro" : "☀ Modo claro";
+            chip.setAttribute("aria-pressed", String(dark));
+          });
+          toast(dark ? "Modo escuro ligado." : "Modo claro ligado.");
+          break;
+        }
+        case "toggle-sound": {
+          const sound = !isSoundOn();
+          prefSet("ss-sound", sound ? "on" : "off");
+          $$('[data-action="toggle-sound"]').forEach((chip) => {
+            chip.textContent = sound ? "♪ Som ligado" : "✕ Som desligado";
+            chip.setAttribute("aria-pressed", String(sound));
+          });
+          toast(sound ? "Som de comemoração ligado." : "Som de comemoração desligado.");
+          break;
+        }
         case "month-prev": S.month = shiftMonth(S.month, -1); await refresh(true); break;
         case "month-next": S.month = shiftMonth(S.month, 1); await refresh(true); break;
         case "logout":

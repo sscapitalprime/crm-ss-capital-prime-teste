@@ -1,584 +1,1149 @@
-// CRM SS Capital Prime — versão de TESTE standalone (Node puro, sem dependências)
-// ATENÇÃO: ambiente de teste. Use SOMENTE dados inventados.
-// Os dados ficam em data.json local; no Render gratuito o disco é efêmero,
-// então os dados podem sumir em redeploy/restart. Não é o CRM oficial.
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+'use strict';
+/**
+ * CRM SS Capital Prime — oficial standalone (Fase 1)
+ * Servidor Node puro, zero dependências.
+ *
+ * - Serve o frontend estático de public/ e a API JSON em /api/*
+ * - Dados persistidos em db.json (CRM_DATA_DIR ou ./data), escrita atômica
+ * - Senhas com scrypt + sal; sessão por cookie HttpOnly com token hasheado
+ * - Permissões conferidas no servidor em todas as rotas
+ * - Trava de finalização: venda só nasce completa (422 + missing[])
+ * - Só venda "aprovada" conta em dashboard/ranking/gráficos (1 venda = 1 cota)
+ */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 
-const PORT = process.env.PORT || 3000;
-const DATA_FILE = path.join(__dirname, 'data.json');
-const INDEX_FILE = path.join(__dirname, 'index.html');
-const ADMINISTRATORS = ['Promove Consórcio', 'Administradora Teste B', 'Administradora Teste C'];
-const STAGES = ['Novo', 'Qualificado', 'Em negociação', 'Proposta enviada', 'Fechado (ganho)', 'Perdido'];
-const CLOSED_STAGES = ['Fechado (ganho)', 'Perdido'];
+const PORT = Number(process.env.PORT || 3000);
+const HOST = '0.0.0.0';
+const fsSync = require('node:fs');
+const PUBLIC_DIR = fsSync.existsSync(path.join(__dirname, 'public', 'index.html'))
+  ? path.join(__dirname, 'public')
+  : __dirname;
+const DATA_DIR = process.env.CRM_DATA_DIR
+  ? path.resolve(process.env.CRM_DATA_DIR)
+  : path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+const SESSION_DAYS = 30;
+const MAX_BODY_BYTES = 10 * 1024 * 1024; // fotos/logos em base64 cabem aqui
 
-// ---------- datas (fuso America/Sao_Paulo, para "hoje"/mês baterem com o Brasil) ----------
-const pad = (n) => String(n).padStart(2, '0');
-function spParts(date) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
+const SEGMENTS = ['veiculos', 'imoveis', 'pesados', 'rural', 'outros'];
+const STAGES = ['novo', 'contato', 'qualificacao', 'proposta', 'negociacao', 'fechado_ganho', 'fechado_perdido'];
+const SOURCES = ['tiktok', 'facebook', 'instagram', 'trafego_pago', 'captacao_propria', 'whatsapp', 'indicacao', 'site', 'evento'];
+const MARITAL = ['solteiro', 'casado', 'uniao_estavel', 'divorciado', 'viuvo'];
+const ROLES = ['gestor', 'administrativo', 'vendedor'];
+const ACTIVITY_TYPES = ['ligacao', 'whatsapp', 'reuniao', 'visita'];
+const GUARANTOR = ['sim', 'nao', 'nao_sabe'];
+
+// ---------------------------------------------------------------- utilidades
+class HttpError extends Error {
+  constructor(status, message, missing) {
+    super(message);
+    this.status = status;
+    if (missing) this.missing = missing;
+  }
+}
+const bad = (msg) => new HttpError(400, msg);
+const forbidden = (msg) => new HttpError(403, msg || 'Sem permissão para esta ação.');
+const notFound = (msg) => new HttpError(404, msg || 'Registro não encontrado.');
+
+const uid = () => crypto.randomUUID();
+const nowIso = () => new Date().toISOString();
+const str = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
+
+/** Aceita número ou texto ("1234.56" / "1.234,56"); devolve null se vazio/inválido. */
+function num(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  let s = v.trim().replace(/[R$\s]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+const numOr = (v, fallback) => {
+  const n = num(v);
+  return n === null ? fallback : n;
+};
+const bool = (v, fallback = false) => (typeof v === 'boolean' ? v : fallback);
+
+/** Data de hoje (YYYY-MM-DD) no fuso de São Paulo. */
+function todaySP() {
+  return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(date || new Date());
-  const o = {};
-  parts.forEach((p) => { o[p.type] = Number(p.value); });
-  return o; // {year, month, day}
+  }).format(new Date());
 }
-const dateOnly = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
-function todayStr() { const t = spParts(); return dateOnly(t.year, t.month, t.day); }
-function addDaysStr(str, days) {
-  const [y, m, d] = String(str).slice(0, 10).split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + Number(days || 0)));
-  return dateOnly(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+function addDays(dateStr, days) {
+  const d = new Date(`${dateStr}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
-// ISO no meio-dia de Brasília (15h UTC): a data não vira por fuso.
-const isoAt = (str) => `${String(str).slice(0, 10)}T15:00:00.000Z`;
-const daysFromTodayISO = (n) => isoAt(addDaysStr(todayStr(), n));
-// Dia dentro do mês atual (sem voltar para o mês anterior na virada).
-function thisMonthISO(daysAgo) {
-  const t = spParts();
-  return isoAt(dateOnly(t.year, t.month, Math.max(1, t.day - daysAgo)));
+const isDateStr = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+  && !Number.isNaN(Date.parse(`${v}T12:00:00Z`));
+const isMonthStr = (v) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+function shiftMonth(month, delta) {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
-// Dia em um mês anterior (monthsAgo >= 1), com dia limitado p/ não estourar o mês.
-function pastMonthISO(monthsAgo, day) {
-  const t = spParts();
-  const dt = new Date(Date.UTC(t.year, t.month - 1 - monthsAgo, 1));
-  const y = dt.getUTCFullYear(); const m = dt.getUTCMonth() + 1;
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return isoAt(dateOnly(y, m, Math.min(day || 12, lastDay)));
-}
-function monthKeyOf(iso) { const p = spParts(new Date(iso)); return p.year * 12 + (p.month - 1); }
-function currentMonthKey() { const t = spParts(); return t.year * 12 + (t.month - 1); }
-const MONTH_LABELS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-function monthLabel(key) {
-  const y = Math.floor(key / 12); const m = key % 12;
-  return `${MONTH_LABELS[m]}/${String(y).slice(2)}`;
-}
-const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-// ---------- seed fictício ----------
-function seed() {
-  const today = todayStr();
-  const nc = (n) => (n === null ? null : addDaysStr(today, n)); // nextContact relativo a hoje
-  let vSeq = 0;
-  const sale = (clientName, segment, value, sellerId, date, extra) => Object.assign({
-    id: 'v' + (++vSeq), leadId: null, clientName, segment, value, sellerId,
-    status: 'aprovada', date, reviewReason: '', reviewedAt: date,
-    group: '', cota: '', administrator: 'Promove Consórcio',
-    bidPercent: null, downPayment: 0, installmentOriginal: 0, installmentReduced: 0,
-  }, extra || {});
+const validEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(str(v));
+const digits = (v) => str(v).replace(/\D/g, '');
+const fullName = (v) => str(v).split(/\s+/).filter((w) => w.length >= 2).length >= 2;
 
+/** Valida CPF pelos dígitos verificadores (rejeita sequências repetidas). */
+function validCpf(v) {
+  const cpf = digits(v);
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+  for (const len of [9, 10]) {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(cpf[i]) * (len + 1 - i);
+    const check = (sum * 10) % 11 % 10;
+    if (check !== Number(cpf[len])) return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------- banco
+function emptyDb() {
   return {
-    companyGoal: 5000000,
-    administrators: ADMINISTRATORS.slice(),
-    users: [
-      { id: 'u1', name: 'Flavio (Gestor Teste)', email: 'gestor@sscapitalprime.teste', password: 'gestor123', role: 'gestor', sellerId: null },
-      { id: 'u2', name: 'Administrativo Teste', email: 'admin@sscapitalprime.teste', password: 'admin123', role: 'administrativo', sellerId: null },
-      { id: 'u3', name: 'Vendedor Teste 1', email: 'vendedor@sscapitalprime.teste', password: 'vendedor123', role: 'vendedor', sellerId: 's1' },
-    ],
-    teams: [
-      { id: 't1', name: 'Equipe Alpha', goal: 2200000 },
-      { id: 't2', name: 'Equipe Beta', goal: 1800000 },
-    ],
-    sellers: [
-      { id: 's1', name: 'Vendedor Teste 1', team: 'Equipe Alpha', teamId: 't1', goal: 600000 },
-      { id: 's2', name: 'Vendedora Teste 2', team: 'Equipe Alpha', teamId: 't1', goal: 900000 },
-      { id: 's3', name: 'Vendedor Teste 3', team: 'Equipe Beta', teamId: 't2', goal: 900000 },
-      { id: 's4', name: 'Vendedora Teste 4', team: 'Equipe Beta', teamId: 't2', goal: 700000 },
-      { id: 's5', name: 'Vendedor Teste 5', team: 'Equipe Alpha', teamId: 't1', goal: 500000 },
-    ],
-    leads: [
-      { id: 'l1', name: 'Cliente Inventado Um', phone: '(94) 90000-0001', email: 'cliente.um@exemplo.teste', segment: 'Imóveis', credit: 300000, stage: 'Novo', source: 'Instagram', sellerId: 's1', maritalStatus: 'Casado(a)', group: '', cota: '', administrator: '', nextContact: nc(-2), createdAt: daysFromTodayISO(-3) },
-      { id: 'l2', name: 'Cliente Inventada Dois', phone: '(94) 90000-0002', email: '', segment: 'Veículos', credit: 120000, stage: 'Em negociação', source: 'Indicação', sellerId: 's2', maritalStatus: 'Solteiro(a)', group: '1042', cota: '087', administrator: 'Promove Consórcio', nextContact: nc(0), createdAt: daysFromTodayISO(-6) },
-      { id: 'l3', name: 'Cliente Inventado Três', phone: '(94) 90000-0003', email: 'cliente.tres@exemplo.teste', segment: 'Crédito Rural', credit: 450000, stage: 'Qualificado', source: 'Tráfego pago', sellerId: 's1', maritalStatus: 'Casado(a)', group: '', cota: '', administrator: '', nextContact: nc(-1), createdAt: daysFromTodayISO(-5) },
-      { id: 'l4', name: 'Cliente Inventada Quatro', phone: '(94) 90000-0004', email: '', segment: 'Imóveis', credit: 520000, stage: 'Proposta enviada', source: 'Facebook', sellerId: 's3', maritalStatus: 'União estável', group: '2210', cota: '154', administrator: 'Promove Consórcio', nextContact: nc(2), createdAt: daysFromTodayISO(-8) },
-      { id: 'l5', name: 'Cliente Inventado Cinco', phone: '(94) 90000-0005', email: 'cliente.cinco@exemplo.teste', segment: 'Veículos Pesados', credit: 680000, stage: 'Em negociação', source: 'Captação própria', sellerId: 's3', maritalStatus: 'Casado(a)', group: '0931', cota: '042', administrator: 'Administradora Teste B', nextContact: nc(0), createdAt: daysFromTodayISO(-4) },
-      { id: 'l6', name: 'Cliente Inventada Seis', phone: '(94) 90000-0006', email: '', segment: 'Veículos', credit: 95000, stage: 'Novo', source: 'TikTok', sellerId: 's4', maritalStatus: 'Solteiro(a)', group: '', cota: '', administrator: '', nextContact: nc(5), createdAt: daysFromTodayISO(-1) },
-      { id: 'l7', name: 'Cliente Inventado Sete', phone: '(94) 90000-0007', email: '', segment: 'Imóveis', credit: 250000, stage: 'Qualificado', source: 'Instagram', sellerId: 's5', maritalStatus: 'Divorciado(a)', group: '', cota: '', administrator: '', nextContact: null, createdAt: daysFromTodayISO(-7) },
-      { id: 'l8', name: 'Cliente Inventada Oito', phone: '(94) 90000-0008', email: 'cliente.oito@exemplo.teste', segment: 'Crédito Rural', credit: 380000, stage: 'Novo', source: 'WhatsApp', sellerId: 's2', maritalStatus: 'Casado(a)', group: '', cota: '', administrator: '', nextContact: nc(3), createdAt: daysFromTodayISO(0) },
-      { id: 'l9', name: 'Cliente Inventado Nove', phone: '(94) 90000-0009', email: '', segment: 'Veículos', credit: 150000, stage: 'Proposta enviada', source: 'Tráfego pago', sellerId: 's4', maritalStatus: 'Solteiro(a)', group: '1187', cota: '210', administrator: 'Promove Consórcio', nextContact: nc(10), createdAt: daysFromTodayISO(-9) },
-      { id: 'l10', name: 'Cliente Inventada Dez', phone: '(94) 90000-0010', email: '', segment: 'Imóveis', credit: 200000, stage: 'Perdido', source: 'Facebook', sellerId: 's5', maritalStatus: '', group: '', cota: '', administrator: '', nextContact: null, createdAt: daysFromTodayISO(-12) },
-    ],
-    surveys: [
-      { id: 'q1', leadId: 'l2', clientName: 'Cliente Inventada Dois', sellerId: 's2', want: 'Veículo', details: 'Quer trocar de carro ainda este ano, sem pressa de contemplação imediata.', value: 120000, installment: 1450, urgency: 'Média', deadline: '6 meses', decider: 'Ela mesma', whoDecides: 'Ela mesma', maritalStatus: 'Solteiro(a)', knowsConsorcio: 'Sim', knowsFinanciamento: 'Sim', knowsEmprestimo: 'Não', restriction: 'Não', restrictionWhat: '', bank: 'Banco Exemplo A', hasGuarantor: 'Não', knowsGuarantor: 'Não', guarantorWho: '', createdAt: daysFromTodayISO(-5) },
-      { id: 'q2', leadId: 'l4', clientName: 'Cliente Inventada Quatro', sellerId: 's3', want: 'Casa própria', details: 'Saiu do aluguel e quer a casa em até um ano; tem valor guardado para lance.', value: 520000, installment: 3900, urgency: 'Alta', deadline: '12 meses', decider: 'Casal', whoDecides: 'Ela e o companheiro', maritalStatus: 'União estável', knowsConsorcio: 'Não', knowsFinanciamento: 'Sim', knowsEmprestimo: 'Sim', restriction: 'Não', restrictionWhat: '', bank: 'Banco Exemplo B', hasGuarantor: 'Sim', knowsGuarantor: 'Sim', guarantorWho: 'Pai dela', createdAt: daysFromTodayISO(-7) },
-      { id: 'q3', leadId: 'l5', clientName: 'Cliente Inventado Cinco', sellerId: 's3', want: 'Caminhão', details: 'Precisa renovar a frota; avalia lance embutido para acelerar.', value: 680000, installment: 7200, urgency: 'Alta', deadline: '3 meses', decider: 'Ele mesmo', whoDecides: 'Ele mesmo', maritalStatus: 'Casado(a)', knowsConsorcio: 'Sim', knowsFinanciamento: 'Sim', knowsEmprestimo: 'Sim', restriction: 'Sim', restrictionWhat: 'Restrição antiga já negociada', bank: 'Banco Exemplo A', hasGuarantor: 'Sim', knowsGuarantor: 'Sim', guarantorWho: 'Esposa', createdAt: daysFromTodayISO(-3) },
-    ],
-    activities: [
-      { id: 'a1', sellerId: 's1', type: 'Ligação', description: 'Ligou para Cliente Inventado Um e deixou recado no WhatsApp.', date: daysFromTodayISO(0), leadId: 'l1' },
-      { id: 'a2', sellerId: 's2', type: 'WhatsApp', description: 'Enviou simulação de parcela para Cliente Inventada Dois.', date: daysFromTodayISO(0), leadId: 'l2' },
-      { id: 'a3', sellerId: 's3', type: 'Reunião', description: 'Reunião com Cliente Inventada Quatro para fechar proposta.', date: daysFromTodayISO(-1), leadId: 'l4' },
-      { id: 'a4', sellerId: 's1', type: 'Retorno', description: 'Retorno para Cliente Inventado Três sobre crédito rural.', date: daysFromTodayISO(-1), leadId: 'l3' },
-      { id: 'a5', sellerId: 's4', type: 'WhatsApp', description: 'Primeiro contato com Cliente Inventada Seis (TikTok).', date: daysFromTodayISO(-2), leadId: 'l6' },
-      { id: 'a6', sellerId: 's5', type: 'Ligação', description: 'Qualificação inicial de Cliente Inventado Sete.', date: daysFromTodayISO(-3), leadId: 'l7' },
-    ],
-    sales: [
-      // Mês atual (aprovadas): líder s2 com R$ 600 mil
-      sale('Cliente Inventada A', 'Imóveis', 350000, 's2', thisMonthISO(6), { group: '2210', cota: '101', bidPercent: 30, downPayment: 105000, installmentOriginal: 2625, installmentReduced: 1838 }),
-      sale('Cliente Inventado B', 'Veículos', 250000, 's2', thisMonthISO(2), { group: '1042', cota: '055', bidPercent: 40, downPayment: 100000, installmentOriginal: 3010, installmentReduced: 1806 }),
-      sale('Cliente Inventada C', 'Crédito Rural', 480000, 's3', thisMonthISO(4), { group: '0931', cota: '019', administrator: 'Administradora Teste B', bidPercent: 30, downPayment: 144000, installmentOriginal: 3600, installmentReduced: 2520 }),
-      sale('Cliente Inventado D', 'Imóveis', 320000, 's1', thisMonthISO(1), { group: '2210', cota: '133', bidPercent: 50, downPayment: 160000, installmentOriginal: 2400, installmentReduced: 1200 }),
-      sale('Cliente Inventada E', 'Veículos', 210000, 's4', thisMonthISO(3), { group: '1187', cota: '077', bidPercent: 30, downPayment: 63000, installmentOriginal: 2528, installmentReduced: 1770 }),
-      sale('Cliente Inventado F', 'Imóveis', 150000, 's5', thisMonthISO(0), { group: '2210', cota: '201', bidPercent: 40, downPayment: 60000, installmentOriginal: 1125, installmentReduced: 675 }),
-      // Aguardando administrativo e devolvida (não contam no ranking)
-      sale('Cliente Inventada G', 'Veículos', 90000, 's1', daysFromTodayISO(0), { status: 'aguardando', reviewedAt: null, group: '1042', cota: '300' }),
-      sale('Cliente Inventado H', 'Imóveis', 275000, 's4', daysFromTodayISO(-2), { status: 'devolvida', reviewReason: 'Falta o comprovante de pagamento da primeira parcela.', group: '2210', cota: '088' }),
-      // Meses anteriores (aprovadas, valores menores — evolução de 6 meses)
-      sale('Cliente Inventada I', 'Imóveis', 420000, 's2', pastMonthISO(1, 14)),
-      sale('Cliente Inventado J', 'Veículos Pesados', 380000, 's3', pastMonthISO(1, 20)),
-      sale('Cliente Inventada K', 'Veículos', 180000, 's1', pastMonthISO(1, 8)),
-      sale('Cliente Inventada L', 'Imóveis', 460000, 's3', pastMonthISO(2, 11)),
-      sale('Cliente Inventada M', 'Veículos', 220000, 's4', pastMonthISO(2, 18)),
-      sale('Cliente Inventado N', 'Crédito Rural', 260000, 's2', pastMonthISO(2, 5)),
-      sale('Cliente Inventada O', 'Imóveis', 380000, 's2', pastMonthISO(3, 15)),
-      sale('Cliente Inventada P', 'Veículos', 190000, 's5', pastMonthISO(3, 9)),
-      sale('Cliente Inventada Q', 'Veículos Pesados', 290000, 's3', pastMonthISO(3, 22)),
-      sale('Cliente Inventada R', 'Imóveis', 300000, 's1', pastMonthISO(4, 12)),
-      sale('Cliente Inventada S', 'Veículos', 160000, 's4', pastMonthISO(4, 19)),
-      sale('Cliente Inventada T', 'Crédito Rural', 280000, 's2', pastMonthISO(4, 6)),
-      sale('Cliente Inventada U', 'Imóveis', 260000, 's3', pastMonthISO(5, 13)),
-      sale('Cliente Inventada V', 'Veículos', 140000, 's1', pastMonthISO(5, 20)),
-      sale('Cliente Inventada W', 'Imóveis', 220000, 's2', pastMonthISO(5, 7)),
-    ],
+    version: 1,
+    settings: { companyGoal: 5000000 },
+    administradoras: [{ id: uid(), name: 'Promove Consórcio' }],
+    users: [], sessions: [], sellers: [], teams: [],
+    leads: [], sales: [], surveys: [], activities: [],
   };
 }
 
-// ---------- carga + migração de data.json antigo ----------
+/** Seed de demonstração: dados claramente fictícios, sem nenhum login. */
+function seedDemo(db) {
+  const team = { id: uid(), name: 'Equipe Demo', goal: 2000000, logo: null };
+  const sellers = [
+    { id: uid(), name: 'Vendedora Demo', email: 'demo1@exemplo.invalid', phone: '11999990001', teamId: team.id, goal: 1000000, photo: null, active: true },
+    { id: uid(), name: 'Vendedor Demo', email: 'demo2@exemplo.invalid', phone: '11999990002', teamId: team.id, goal: 1000000, photo: null, active: true },
+  ];
+  const today = todaySP();
+  const lead = {
+    id: uid(), name: 'Cliente Fictício', phone: '11988887777', email: 'cliente@exemplo.invalid',
+    cpf: '52998224725', maritalStatus: 'solteiro', spouse: null, segment: 'imoveis', credit: 500000,
+    source: 'indicacao', stage: 'fechado_ganho', sellerId: sellers[0].id,
+    administradoraId: db.administradoras[0].id, group: 'DEMO-1', quota: '001',
+    nextContact: null, notes: 'Registro de demonstração (fictício).',
+    createdAt: nowIso(), updatedAt: nowIso(),
+  };
+  const sale = {
+    id: uid(), leadId: lead.id, sellerId: sellers[0].id, value: 500000, segment: 'imoveis',
+    date: today, group: 'DEMO-1', quota: '001', administradoraId: db.administradoras[0].id,
+    bidPercent: 30, bidValue: 150000, dm: 0, entryValue: 10000,
+    installmentOriginal: 3200, installmentReduced: 2400, status: 'aprovada',
+    review: { by: 'demo', at: nowIso(), reason: '', checklist: { docs: true, preCheck: true, payment: true, receipt: true } },
+    preCheckPending: false, createdAt: nowIso(), updatedAt: nowIso(),
+  };
+  db.teams.push(team);
+  db.sellers.push(...sellers);
+  db.leads.push(lead);
+  db.sales.push(sale);
+}
+
 let db;
-try {
-  db = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  if (!db.users || !db.sellers) throw new Error('formato inválido');
-  migrate(db);
-} catch (_) {
-  db = seed();
-  save();
-}
-function migrate(d) {
-  d.companyGoal = Number(d.companyGoal) || 5000000;
-  if (!Array.isArray(d.administrators) || !d.administrators.length) d.administrators = ADMINISTRATORS.slice();
-  if (!Array.isArray(d.teams)) d.teams = [];
-  if (!Array.isArray(d.leads)) d.leads = [];
-  if (!Array.isArray(d.sales)) d.sales = [];
-  if (!Array.isArray(d.surveys)) d.surveys = [];
-  if (!Array.isArray(d.activities)) d.activities = [];
-  // Equipes a partir dos nomes antigos dos vendedores, se faltarem.
-  d.sellers.forEach((s) => {
-    if (s.goal === undefined) s.goal = 0;
-    let team = d.teams.find((t) => t.id === s.teamId) || d.teams.find((t) => t.name === s.team);
-    if (!team && s.team && s.team !== 'Sem equipe') {
-      team = { id: 't' + crypto.randomBytes(4).toString('hex'), name: s.team, goal: 0 };
-      d.teams.push(team);
-    }
-    s.teamId = team ? team.id : null;
-    s.team = team ? team.name : (s.team || 'Sem equipe');
-  });
-  d.teams.forEach((t) => { if (t.goal === undefined) t.goal = 0; });
-  d.leads.forEach((l) => {
-    ['maritalStatus', 'group', 'cota', 'administrator', 'email'].forEach((k) => { if (l[k] === undefined) l[k] = ''; });
-    if (l.nextContact === undefined) l.nextContact = null;
-  });
-  d.sales.forEach((s) => {
-    ['group', 'cota', 'administrator'].forEach((k) => { if (s[k] === undefined) s[k] = ''; });
-    if (s.bidPercent === undefined) s.bidPercent = null;
-    ['downPayment', 'installmentOriginal', 'installmentReduced'].forEach((k) => { if (s[k] === undefined) s[k] = 0; });
-    if (s.reviewedAt === undefined) s.reviewedAt = s.status === 'aprovada' ? s.date : null;
-  });
-  save();
-}
-function save() {
-  try { fs.writeFileSync(DATA_FILE, JSON.stringify(db, null, 2)); } catch (e) { console.error('save:', e.message); }
-}
-
-const sessions = new Map(); // token -> userId (memória; some no restart, basta logar de novo)
-const uid = (p) => p + crypto.randomBytes(6).toString('hex');
-const num = (v, dflt) => (v === undefined || v === null || v === '' ? (dflt || 0) : Number(v) || 0);
-const str = (v) => (v === undefined || v === null ? '' : String(v).trim());
-
-function send(res, code, obj) {
-  const body = JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(body);
-}
-function readBody(req) {
-  return new Promise((resolve) => {
-    let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 1e6) req.destroy(); });
-    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch (_) { resolve({}); } });
-  });
-}
-function authUser(req) {
-  const h = req.headers.authorization || '';
-  const token = h.startsWith('Bearer ') ? h.slice(7) : '';
-  const userId = sessions.get(token);
-  return db.users.find((u) => u.id === userId) || null;
-}
-const sellerName = (id) => { const s = db.sellers.find((x) => x.id === id); return s ? s.name : 'Vendedor'; };
-const approvedInMonth = (key) => db.sales.filter((s) => s.status === 'aprovada' && monthKeyOf(s.date) === key);
-
-function ranking() {
-  const approved = approvedInMonth(currentMonthKey());
-  return db.sellers.map((seller) => {
-    const mine = approved.filter((s) => s.sellerId === seller.id);
-    return {
-      sellerId: seller.id, name: seller.name, team: seller.team, teamId: seller.teamId || null, goal: seller.goal,
-      total: mine.reduce((a, s) => a + Number(s.value || 0), 0),
-      sales: mine.length, cotas: mine.length, // cada contrato fechado = 1 cota
-    };
-  }).sort((a, b) => b.total - a.total);
-}
-function teamRanking() {
-  const approved = approvedInMonth(currentMonthKey());
-  return db.teams.map((team) => {
-    const members = db.sellers.filter((s) => s.teamId === team.id);
-    const mine = approved.filter((s) => members.some((m) => m.id === s.sellerId));
-    let best = null;
-    members.forEach((m) => {
-      const total = mine.filter((s) => s.sellerId === m.id).reduce((a, s) => a + Number(s.value || 0), 0);
-      if (!best || total > best.total) best = { name: m.name, total };
-    });
-    return {
-      teamId: team.id, name: team.name,
-      goal: Number(team.goal) > 0 ? Number(team.goal) : members.reduce((a, m) => a + Number(m.goal || 0), 0),
-      total: mine.reduce((a, s) => a + Number(s.value || 0), 0),
-      sales: mine.length, cotas: mine.length, sellers: members.length,
-      bestSeller: best && best.total > 0 ? best.name : null,
-    };
-  }).sort((a, b) => b.total - a.total);
-}
-function charts() {
-  const approved = approvedInMonth(currentMonthKey());
-  const bySeller = db.sellers.map((seller) => {
-    const mine = approved.filter((s) => s.sellerId === seller.id);
-    return { name: seller.name, total: mine.reduce((a, s) => a + Number(s.value || 0), 0), cotas: mine.length };
-  }).sort((a, b) => b.total - a.total);
-  const byTeam = teamRanking().map((t) => ({ name: t.name, total: t.total }));
-  const segMap = {};
-  approved.forEach((s) => {
-    const seg = s.segment || 'Outros';
-    if (!segMap[seg]) segMap[seg] = { segment: seg, total: 0, cotas: 0 };
-    segMap[seg].total += Number(s.value || 0); segMap[seg].cotas += 1;
-  });
-  const bySegment = Object.values(segMap).sort((a, b) => b.total - a.total);
-  const cur = currentMonthKey();
-  const lastMonths = [];
-  for (let k = cur - 5; k <= cur; k++) {
-    const mine = approvedInMonth(k);
-    lastMonths.push({ label: monthLabel(k), total: mine.reduce((a, s) => a + Number(s.value || 0), 0), cotas: mine.length });
+function loadDb() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(DB_FILE)) {
+    db = emptyDb();
+    if (process.env.CRM_SEED_DEMO === '1') seedDemo(db);
+    saveDb();
+    return;
   }
-  return { bySeller, byTeam, bySegment, lastMonths };
+  try {
+    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  } catch (err) {
+    // Banco corrompido: preserva o arquivo para recuperação e começa vazio.
+    const backup = path.join(DATA_DIR, `db.corrompido-${Date.now()}.json`);
+    fs.renameSync(DB_FILE, backup);
+    console.error(`db.json ilegível (${err.message}); original preservado em ${backup}`);
+    db = emptyDb();
+    saveDb();
+    return;
+  }
+  // Garante as coleções esperadas mesmo em bancos antigos/parciais.
+  const base = emptyDb();
+  for (const key of Object.keys(base)) if (db[key] === undefined) db[key] = base[key];
+  if (!db.settings || typeof db.settings.companyGoal !== 'number') db.settings = base.settings;
 }
-function publicState(user) {
-  const isSeller = user.role === 'vendedor';
-  const mine = (arr) => (isSeller ? arr.filter((x) => x.sellerId === user.sellerId) : arr);
-  const leads = mine(db.leads);
-  const sales = mine(db.sales);
-  const surveys = mine(db.surveys);
-  const activities = mine(db.activities);
-  const rank = ranking();
 
-  const stageNames = STAGES.concat(leads.map((l) => l.stage).filter((s) => s && !STAGES.includes(s)));
-  const funnel = stageNames.map((stage) => {
+/** Escrita atômica: grava em arquivo temporário e renomeia por cima. */
+function saveDb() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${DB_FILE}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  fs.renameSync(tmp, DB_FILE);
+}
+
+// ------------------------------------------------------------- autenticação
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const passHash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, passHash };
+}
+function verifyPassword(password, user) {
+  const candidate = crypto.scryptSync(password, user.salt, 64);
+  const stored = Buffer.from(user.passHash, 'hex');
+  return stored.length === candidate.length && crypto.timingSafeEqual(stored, candidate);
+}
+const tokenHash = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+function publicUser(user) {
+  if (!user) return null;
+  const { passHash, salt, ...rest } = user;
+  return rest;
+}
+function createSession(res, req, userId) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.sessions = db.sessions.filter((s) => s.expiresAt > Date.now());
+  db.sessions.push({ tokenHash: tokenHash(token), userId, expiresAt: Date.now() + SESSION_DAYS * 864e5 });
+  saveDb();
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie',
+    `crm_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`);
+}
+function sessionToken(req) {
+  const cookie = req.headers.cookie || '';
+  for (const part of cookie.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === 'crm_session') return rest.join('=');
+  }
+  return null;
+}
+function currentUser(req) {
+  const token = sessionToken(req);
+  if (!token) return null;
+  const session = db.sessions.find((s) => s.tokenHash === tokenHash(token));
+  if (!session || session.expiresAt <= Date.now()) return null;
+  const user = db.users.find((u) => u.id === session.userId);
+  return user && user.active ? user : null;
+}
+function requireUser(req) {
+  const user = currentUser(req);
+  if (!user) throw new HttpError(401, 'Sessão expirada. Faça login novamente.');
+  return user;
+}
+function requireRole(user, roles, msg) {
+  if (!roles.includes(user.role)) throw forbidden(msg);
+}
+const isGestor = (u) => u.role === 'gestor';
+const isVendedor = (u) => u.role === 'vendedor';
+/** Vendedor só enxerga/edita registros do próprio sellerId. */
+function assertOwns(user, sellerId) {
+  if (isVendedor(user) && sellerId !== user.sellerId) {
+    throw forbidden('Você só pode acessar os seus próprios registros.');
+  }
+}
+
+// ------------------------------------------------------------------- trava
+/**
+ * Trava de finalização. Recebe o lead e os dados de fechamento (venda ou
+ * campos equivalentes) e devolve a lista do que falta (vazia = completo).
+ * Documentos/áudio de pré-checagem são Fase 2: alertam, não travam.
+ */
+function closingMissing(lead, sale) {
+  const missing = [];
+  if (!lead) return ['lead vinculado'];
+  if (!fullName(lead.name)) missing.push('nome completo do cliente');
+  if (digits(lead.phone).length < 10) missing.push('telefone/WhatsApp do cliente');
+  if (!validEmail(lead.email)) missing.push('e-mail válido do cliente');
+  if (!validCpf(lead.cpf)) missing.push('CPF válido do cliente');
+  if (lead.maritalStatus === 'casado' || lead.maritalStatus === 'uniao_estavel') {
+    const sp = lead.spouse || {};
+    if (!fullName(sp.name)) missing.push('nome completo do cônjuge');
+    if (digits(sp.phone).length < 10) missing.push('telefone do cônjuge');
+    if (!validEmail(sp.email)) missing.push('e-mail válido do cônjuge');
+    if (!validCpf(sp.cpf)) missing.push('CPF válido do cônjuge');
+  }
+  if (!sale.sellerId && !lead.sellerId) missing.push('vendedor');
+  if (!(num(lead.credit) > 0)) missing.push('crédito');
+  if (!str(sale.group || lead.group)) missing.push('grupo');
+  if (!str(sale.quota || lead.quota)) missing.push('cota');
+  const adminId = sale.administradoraId || lead.administradoraId;
+  if (!adminId || !db.administradoras.some((a) => a.id === adminId)) missing.push('administradora');
+  const bid = num(sale.bidPercent);
+  if (!(bid > 0 && bid <= 100)) missing.push('lance (%)');
+  if (num(sale.dm) === null || num(sale.dm) < 0) missing.push('DM');
+  if (num(sale.entryValue) === null || num(sale.entryValue) < 0) missing.push('valor de entrada');
+  if (!(num(sale.installmentOriginal) > 0)) missing.push('parcela original');
+  if (!(num(sale.installmentReduced) > 0)) missing.push('parcela reduzida');
+  if (!isDateStr(sale.date)) missing.push('data da venda');
+  if (!(num(sale.value) > 0)) missing.push('valor da venda');
+  return missing;
+}
+function assertClosingComplete(lead, sale) {
+  const missing = closingMissing(lead, sale);
+  if (missing.length) {
+    throw new HttpError(422, `Ficha incompleta. Falta: ${missing.join(', ')}.`, missing);
+  }
+}
+
+// --------------------------------------------------------- entrada de dados
+function enumOr(value, allowed, fallback, label) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (!allowed.includes(value)) throw bad(`${label} inválido.`);
+  return value;
+}
+function imageOrNull(value, label) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > 3 * 1024 * 1024
+    || !(value.startsWith('data:image/') || value.startsWith('https://'))) {
+    throw bad(`${label} inválida.`);
+  }
+  return value;
+}
+function sanitizeSpouse(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const spouse = {
+    name: str(raw.name), phone: str(raw.phone),
+    email: str(raw.email).toLowerCase(), cpf: digits(raw.cpf),
+  };
+  return Object.values(spouse).some(Boolean) ? spouse : null;
+}
+
+/** Monta/atualiza um lead a partir do corpo, respeitando o papel do usuário. */
+function applyLeadFields(lead, body, user) {
+  const set = (key, value) => { if (value !== undefined) lead[key] = value; };
+  set('name', body.name !== undefined ? str(body.name) : undefined);
+  set('phone', body.phone !== undefined ? str(body.phone) : undefined);
+  set('email', body.email !== undefined ? str(body.email).toLowerCase() : undefined);
+  set('cpf', body.cpf !== undefined ? digits(body.cpf) : undefined);
+  set('maritalStatus', body.maritalStatus !== undefined
+    ? enumOr(body.maritalStatus, MARITAL, 'solteiro', 'Estado civil') : undefined);
+  if (body.spouse !== undefined) lead.spouse = sanitizeSpouse(body.spouse);
+  set('segment', body.segment !== undefined
+    ? enumOr(body.segment, SEGMENTS, 'outros', 'Segmento') : undefined);
+  set('credit', body.credit !== undefined ? numOr(body.credit, 0) : undefined);
+  set('source', body.source !== undefined
+    ? enumOr(body.source, SOURCES, 'captacao_propria', 'Captação') : undefined);
+  set('stage', body.stage !== undefined
+    ? enumOr(body.stage, STAGES, 'novo', 'Etapa') : undefined);
+  set('administradoraId', body.administradoraId !== undefined
+    ? (str(body.administradoraId) || null) : undefined);
+  set('group', body.group !== undefined ? str(body.group) : undefined);
+  set('quota', body.quota !== undefined ? str(body.quota) : undefined);
+  if (body.nextContact !== undefined) {
+    if (body.nextContact && !isDateStr(body.nextContact)) throw bad('Data de retorno inválida.');
+    lead.nextContact = body.nextContact || null;
+  }
+  set('notes', body.notes !== undefined ? str(body.notes) : undefined);
+  // Vendedor nunca transfere lead: o dono é sempre ele mesmo.
+  if (isVendedor(user)) lead.sellerId = user.sellerId;
+  else if (body.sellerId !== undefined) lead.sellerId = str(body.sellerId) || null;
+  if (lead.sellerId && !db.sellers.some((s) => s.id === lead.sellerId)) throw bad('Vendedor não encontrado.');
+  if (lead.administradoraId && !db.administradoras.some((a) => a.id === lead.administradoraId)) {
+    throw bad('Administradora não encontrada.');
+  }
+  return lead;
+}
+function newLead(body, user) {
+  const lead = {
+    id: uid(), name: '', phone: '', email: '', cpf: '', maritalStatus: 'solteiro',
+    spouse: null, segment: 'outros', credit: 0, source: 'captacao_propria',
+    stage: 'novo', sellerId: null, administradoraId: null, group: '', quota: '',
+    nextContact: null, notes: '', createdAt: nowIso(), updatedAt: nowIso(),
+  };
+  applyLeadFields(lead, body, user);
+  if (!lead.name) throw bad('Informe o nome do cliente.');
+  return lead;
+}
+
+/** Campos de fechamento vindos do corpo (venda nova, edição ou reenvio). */
+function applySaleFields(sale, body, lead) {
+  const setNum = (key) => { if (body[key] !== undefined) sale[key] = num(body[key]); };
+  ['value', 'bidPercent', 'bidValue', 'dm', 'entryValue',
+    'installmentOriginal', 'installmentReduced'].forEach(setNum);
+  if (body.segment !== undefined) sale.segment = enumOr(body.segment, SEGMENTS, lead.segment, 'Segmento');
+  if (body.date !== undefined) sale.date = str(body.date);
+  if (body.group !== undefined) sale.group = str(body.group);
+  if (body.quota !== undefined) sale.quota = str(body.quota);
+  if (body.administradoraId !== undefined) sale.administradoraId = str(body.administradoraId) || null;
+  if (body.preCheckPending !== undefined) sale.preCheckPending = bool(body.preCheckPending, sale.preCheckPending);
+  // Valor estimado do lance sobre o crédito, quando não informado.
+  if (body.bidValue === undefined && num(sale.bidPercent) > 0 && num(lead.credit) > 0) {
+    sale.bidValue = Math.round(lead.credit * sale.bidPercent) / 100;
+  }
+  return sale;
+}
+
+// ------------------------------------------------------------ estado / KPIs
+const levelOf = (total) => (total >= 3000000 ? 'Diamante'
+  : total >= 1500000 ? 'Ouro' : total >= 500000 ? 'Prata' : 'Bronze');
+const pct = (part, goal) => (goal > 0 ? Math.round((part / goal) * 1000) / 10 : 0);
+
+function approvedIn(month) {
+  return db.sales.filter((s) => s.status === 'aprovada' && s.date && s.date.startsWith(month));
+}
+function totalsBySeller(sales) {
+  const map = new Map();
+  for (const sale of sales) {
+    const t = map.get(sale.sellerId) || { total: 0, count: 0 };
+    t.total += numOr(sale.value, 0);
+    t.count += 1;
+    map.set(sale.sellerId, t);
+  }
+  return map;
+}
+
+function buildState(user, month) {
+  const mine = (sellerId) => !isVendedor(user) || sellerId === user.sellerId;
+  const leads = db.leads.filter((l) => mine(l.sellerId));
+  const sales = db.sales.filter((s) => mine(s.sellerId));
+  const surveys = db.surveys.filter((s) => mine(s.sellerId));
+  const activities = db.activities.filter((a) => mine(a.sellerId));
+
+  // Dashboard e ranking são da empresa toda (competição transparente);
+  // listas, funil, retornos e fila respeitam a visibilidade do usuário.
+  const approved = approvedIn(month);
+  const approvedTotal = approved.reduce((sum, s) => sum + numOr(s.value, 0), 0);
+  const goal = db.settings.companyGoal;
+  const pending = sales.filter((s) => s.status === 'aguardando');
+  const preCheckPending = sales
+    .filter((s) => s.preCheckPending && s.status !== 'devolvida')
+    .map((s) => s.id);
+
+  const funnel = STAGES.map((stage) => {
     const inStage = leads.filter((l) => l.stage === stage);
-    return { stage, count: inStage.length, credit: inStage.reduce((a, l) => a + Number(l.credit || 0), 0) };
+    return { stage, count: inStage.length, credit: inStage.reduce((sum, l) => sum + numOr(l.credit, 0), 0) };
   });
 
-  const today = todayStr();
-  const in7 = addDaysStr(today, 7);
-  const followUpCounts = { overdue: 0, today: 0, next7: 0, noDate: 0 };
-  leads.filter((l) => !CLOSED_STAGES.includes(l.stage)).forEach((l) => {
-    if (!l.nextContact) { followUpCounts.noDate += 1; return; }
-    const d = String(l.nextContact).slice(0, 10);
-    if (d < today) followUpCounts.overdue += 1;
-    else if (d === today) followUpCounts.today += 1;
-    else if (d <= in7) followUpCounts.next7 += 1;
-  });
+  const leadName = (id) => (db.leads.find((l) => l.id === id) || {}).name || 'cliente';
+  const recent = [
+    ...leads.map((l) => ({ type: 'lead', label: `Novo lead: ${l.name}`, at: l.createdAt })),
+    ...sales.map((s) => ({
+      type: 'sale',
+      label: `Venda ${s.status} — ${leadName(s.leadId)}`,
+      at: (s.review && s.review.at) || s.createdAt,
+    })),
+    ...activities.map((a) => ({ type: 'activity', label: `${a.type}: ${a.description}`, at: a.createdAt })),
+  ].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 10);
 
-  const recent = [];
-  sales.forEach((s) => {
-    if (s.status === 'aprovada') recent.push({ type: 'aprovacao', text: `Venda aprovada: ${s.clientName} — ${brl(s.value)} (${sellerName(s.sellerId)})`, date: s.reviewedAt || s.date });
-    else if (s.status === 'devolvida') recent.push({ type: 'devolucao', text: `Venda devolvida pelo administrativo: ${s.clientName} — ${brl(s.value)} (${sellerName(s.sellerId)})`, date: s.reviewedAt || s.date });
-    else recent.push({ type: 'venda', text: `Venda aguardando administrativo: ${s.clientName} — ${brl(s.value)} (${sellerName(s.sellerId)})`, date: s.date });
-  });
-  leads.forEach((l) => recent.push({ type: 'lead', text: `Novo lead: ${l.name} — ${l.segment} ${brl(l.credit)} (${sellerName(l.sellerId)})`, date: l.createdAt }));
-  activities.forEach((a) => recent.push({ type: 'atividade', text: `${a.type}: ${a.description} (${sellerName(a.sellerId)})`, date: a.date }));
-  recent.sort((a, b) => new Date(b.date) - new Date(a.date));
+  const cur = totalsBySeller(approved);
+  const prev = totalsBySeller(approvedIn(shiftMonth(month, -1)));
+  const ranking = db.sellers
+    .filter((s) => s.active || (cur.get(s.id) || {}).count > 0)
+    .map((seller) => {
+      const t = cur.get(seller.id) || { total: 0, count: 0 };
+      const p = prev.get(seller.id) || { total: 0, count: 0 };
+      return {
+        sellerId: seller.id, name: seller.name, teamId: seller.teamId,
+        total: t.total, count: t.count, quotas: t.count,
+        goal: seller.goal, goalPct: pct(t.total, seller.goal),
+        level: levelOf(t.total),
+        growthPct: p.total > 0 ? Math.round(((t.total - p.total) / p.total) * 1000) / 10 : null,
+      };
+    })
+    .sort((a, b) => b.total - a.total || b.count - a.count);
+
+  const teamRanking = db.teams.map((team) => {
+    const members = db.sellers.filter((s) => s.teamId === team.id);
+    let total = 0; let count = 0; let bestSellerId = null; let bestTotal = -1;
+    for (const member of members) {
+      const t = cur.get(member.id) || { total: 0, count: 0 };
+      total += t.total; count += t.count;
+      if (t.total > bestTotal) { bestTotal = t.total; bestSellerId = member.id; }
+    }
+    const teamGoal = team.goal > 0 ? team.goal
+      : members.reduce((sum, m) => sum + numOr(m.goal, 0), 0);
+    return {
+      teamId: team.id, name: team.name, total, count, quotas: count,
+      goal: teamGoal, goalPct: pct(total, teamGoal),
+      bestSellerId: members.length ? bestSellerId : null,
+    };
+  }).sort((a, b) => b.total - a.total);
+
+  const charts = {
+    bySeller: ranking.map((r) => ({ name: r.name, total: r.total })),
+    byTeam: teamRanking.map((t) => ({ name: t.name, total: t.total })),
+    bySegment: SEGMENTS.map((segment) => {
+      const inSegment = approved.filter((s) => s.segment === segment);
+      return {
+        segment,
+        total: inSegment.reduce((sum, s) => sum + numOr(s.value, 0), 0),
+        count: inSegment.length,
+      };
+    }),
+    evolution: Array.from({ length: 6 }, (_, i) => {
+      const m = shiftMonth(month, i - 5);
+      return { month: m, total: approvedIn(m).reduce((sum, s) => sum + numOr(s.value, 0), 0) };
+    }),
+  };
+
+  const today = todaySP();
+  const in7 = addDays(today, 7);
+  const open = leads.filter((l) => l.stage !== 'fechado_ganho' && l.stage !== 'fechado_perdido');
+  const followUps = {
+    overdue: open.filter((l) => l.nextContact && l.nextContact < today).map((l) => l.id),
+    today: open.filter((l) => l.nextContact === today).map((l) => l.id),
+    next7: open.filter((l) => l.nextContact && l.nextContact > today && l.nextContact <= in7).map((l) => l.id),
+    noDate: open.filter((l) => !l.nextContact).map((l) => l.id),
+  };
 
   return {
-    user: { id: user.id, name: user.name, email: user.email, role: user.role, sellerId: user.sellerId },
-    companyGoal: db.companyGoal,
-    monthTotal: rank.reduce((a, r) => a + r.total, 0),
-    monthCotas: rank.reduce((a, r) => a + r.cotas, 0),
-    sellers: db.sellers, leads, sales, ranking: rank,
-    pendingCount: db.sales.filter((s) => s.status === 'aguardando').length,
+    user: publicUser(user),
+    month,
+    settings: db.settings,
+    administradoras: db.administradoras,
+    users: isGestor(user) ? db.users.map(publicUser) : [publicUser(user)],
+    sellers: db.sellers,
     teams: db.teams,
-    surveys, activities,
-    teamRanking: teamRanking(),
-    charts: charts(),
-    funnel,
-    recent: recent.slice(0, 10),
-    administrators: db.administrators,
-    accesses: db.users.map((u) => ({ name: u.name, email: u.email, role: u.role })),
-    followUpCounts,
+    leads, sales, surveys, activities,
+    dashboard: {
+      approvedTotal, approvedCount: approved.length, quotas: approved.length,
+      goal, goalPct: pct(approvedTotal, goal),
+      pendingCount: pending.length, preCheckPending, funnel, recent,
+    },
+    ranking, teamRanking, charts, followUps,
+    reviewQueue: pending.map((s) => s.id),
   };
 }
 
-const LEAD_FIELDS = ['name', 'phone', 'email', 'segment', 'stage', 'source', 'maritalStatus', 'group', 'cota', 'administrator'];
-const SURVEY_FIELDS = ['want', 'details', 'urgency', 'deadline', 'decider', 'whoDecides', 'maritalStatus',
-  'knowsConsorcio', 'knowsFinanciamento', 'knowsEmprestimo', 'restriction', 'restrictionWhat', 'bank',
-  'hasGuarantor', 'knowsGuarantor', 'guarantorWho'];
+// -------------------------------------------------------------------- rotas
+function findOr404(list, id, label) {
+  const item = list.find((x) => x.id === id);
+  if (!item) throw notFound(`${label} não encontrado(a).`);
+  return item;
+}
+function validateNewAccount(body, { requireRoleField = false } = {}) {
+  const name = str(body.name);
+  const email = str(body.email).toLowerCase();
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!name) throw bad('Informe o nome.');
+  if (!validEmail(email)) throw bad('Informe um e-mail válido.');
+  if (password.length < 6) throw bad('A senha precisa ter pelo menos 6 caracteres.');
+  if (db.users.some((u) => u.email === email)) throw new HttpError(409, 'Já existe um acesso com este e-mail.');
+  let role = 'gestor';
+  if (requireRoleField) role = enumOr(body.role, ROLES, null, 'Perfil');
+  if (!role) throw bad('Informe o perfil (gestor, administrativo ou vendedor).');
+  const sellerId = str(body.sellerId) || null;
+  if (sellerId && !db.sellers.some((s) => s.id === sellerId)) throw bad('Vendedor não encontrado.');
+  return { name, email, password, role, sellerId: role === 'vendedor' ? sellerId : sellerId };
+}
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  const p = url.pathname;
+const routes = [];
+function route(method, pattern, handler) {
+  const keys = [];
+  const regex = new RegExp(`^${pattern.replace(/:[^/]+/g, (m) => { keys.push(m.slice(1)); return '([^/]+)'; })}$`);
+  routes.push({ method, regex, keys, handler });
+}
 
-  if (p === '/' || p === '/index.html') {
-    try {
-      const html = fs.readFileSync(INDEX_FILE, 'utf8');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(html);
-    } catch (_) { res.writeHead(500); return res.end('index.html não encontrado'); }
+// Saúde e sessão ------------------------------------------------------------
+route('GET', '/health', () => ({ ok: true, app: 'crm-ss-capital-prime-oficial' }));
+route('GET', '/api/bootstrap', (req) => ({
+  needsSetup: db.users.length === 0,
+  user: publicUser(currentUser(req)),
+}));
+route('POST', '/api/setup', (req, res, body) => {
+  if (db.users.length > 0) throw new HttpError(409, 'O CRM já foi configurado. Faça login.');
+  const data = validateNewAccount(body);
+  const user = {
+    id: uid(), name: data.name, email: data.email, ...hashPassword(data.password),
+    role: 'gestor', sellerId: null, active: true, createdAt: nowIso(),
+  };
+  db.users.push(user);
+  createSession(res, req, user.id); // já salva o banco
+  return { status: 201, body: { user: publicUser(user) } };
+});
+route('POST', '/api/login', (req, res, body) => {
+  const email = str(body.email).toLowerCase();
+  const password = typeof body.password === 'string' ? body.password : '';
+  const user = db.users.find((u) => u.email === email);
+  if (!user || !verifyPassword(password, user)) {
+    throw new HttpError(401, 'E-mail ou senha incorretos.');
   }
-  if (p === '/health') return send(res, 200, { ok: true, app: 'crm-ss-capital-prime-teste' });
-
-  if (p === '/api/login' && req.method === 'POST') {
-    const { email, password } = await readBody(req);
-    const user = db.users.find((u) => u.email === String(email || '').trim().toLowerCase() && u.password === String(password || ''));
-    if (!user) return send(res, 401, { error: 'E-mail ou senha incorretos.' });
-    const token = crypto.randomBytes(24).toString('hex');
-    sessions.set(token, user.id);
-    return send(res, 200, { token, state: publicState(user) });
+  if (!user.active) throw forbidden('Este acesso está desativado. Fale com o gestor.');
+  createSession(res, req, user.id);
+  return { user: publicUser(user) };
+});
+route('POST', '/api/logout', (req, res) => {
+  const token = sessionToken(req);
+  if (token) {
+    db.sessions = db.sessions.filter((s) => s.tokenHash !== tokenHash(token));
+    saveDb();
   }
-
-  if (p.startsWith('/api/')) {
-    const user = authUser(req);
-    if (!user) return send(res, 401, { error: 'Sessão expirada. Faça login novamente.' });
-    const body = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await readBody(req) : {};
-    const isSeller = user.role === 'vendedor';
-    const ownOr403 = (sellerId) => !isSeller || sellerId === user.sellerId;
-
-    if (p === '/api/state' && req.method === 'GET') return send(res, 200, publicState(user));
-    if (p === '/api/logout' && req.method === 'POST') {
-      sessions.delete((req.headers.authorization || '').slice(7));
-      return send(res, 200, { ok: true });
-    }
-
-    // ---------- leads ----------
-    if (p === '/api/leads' && req.method === 'POST') {
-      if (!str(body.name)) return send(res, 400, { error: 'Informe o nome do cliente.' });
-      const sellerId = isSeller ? user.sellerId : (body.sellerId || (db.sellers[0] && db.sellers[0].id));
-      const lead = {
-        id: uid('l'), name: str(body.name), phone: str(body.phone), email: str(body.email),
-        segment: body.segment || 'Imóveis', credit: num(body.credit),
-        stage: body.stage || 'Novo', source: body.source || 'Captação própria',
-        maritalStatus: str(body.maritalStatus), group: str(body.group), cota: str(body.cota),
-        administrator: str(body.administrator),
-        nextContact: body.nextContact ? String(body.nextContact).slice(0, 10) : null,
-        sellerId, createdAt: new Date().toISOString(),
-      };
-      db.leads.unshift(lead); save();
-      return send(res, 201, { lead, state: publicState(user) });
-    }
-    const followMatch = p.match(/^\/api\/leads\/([^/]+)\/followup$/);
-    if (followMatch && req.method === 'POST') {
-      const lead = db.leads.find((l) => l.id === followMatch[1]);
-      if (!lead) return send(res, 404, { error: 'Lead não encontrado.' });
-      if (!ownOr403(lead.sellerId)) return send(res, 403, { error: 'Sem permissão.' });
-      let activity = null;
-      if (body.action === 'postpone') {
-        const base = lead.nextContact ? String(lead.nextContact).slice(0, 10) : todayStr();
-        lead.nextContact = addDaysStr(base, num(body.days, 1) || 1);
-      } else if (body.action === 'done') {
-        activity = {
-          id: uid('a'), sellerId: lead.sellerId, type: 'Retorno',
-          description: str(body.description) || `Retorno realizado com ${lead.name}.`,
-          date: new Date().toISOString(), leadId: lead.id,
-        };
-        db.activities.unshift(activity);
-        lead.nextContact = addDaysStr(todayStr(), num(body.days) || 7);
-      } else return send(res, 400, { error: 'Ação inválida.' });
-      save();
-      return send(res, 200, { lead, activity, state: publicState(user) });
-    }
-    const leadMatch = p.match(/^\/api\/leads\/([^/]+)$/);
-    if (leadMatch && req.method === 'PATCH') {
-      const lead = db.leads.find((l) => l.id === leadMatch[1]);
-      if (!lead) return send(res, 404, { error: 'Lead não encontrado.' });
-      if (!ownOr403(lead.sellerId)) return send(res, 403, { error: 'Sem permissão.' });
-      LEAD_FIELDS.forEach((k) => { if (body[k] !== undefined) lead[k] = str(body[k]); });
-      if (body.credit !== undefined) lead.credit = num(body.credit);
-      if (body.nextContact !== undefined) lead.nextContact = body.nextContact ? String(body.nextContact).slice(0, 10) : null;
-      if (body.sellerId !== undefined && user.role === 'gestor') lead.sellerId = body.sellerId;
-      save();
-      return send(res, 200, { lead, state: publicState(user) });
-    }
-
-    // ---------- levantamentos ----------
-    if (p === '/api/surveys' && req.method === 'POST') {
-      const lead = body.leadId ? db.leads.find((l) => l.id === body.leadId) : null;
-      if (body.leadId && !lead) return send(res, 404, { error: 'Lead não encontrado.' });
-      if (lead && !ownOr403(lead.sellerId)) return send(res, 403, { error: 'Sem permissão.' });
-      const clientName = str(body.clientName) || (lead ? lead.name : '');
-      if (!clientName) return send(res, 400, { error: 'Informe o nome do cliente ou selecione um lead.' });
-      const survey = {
-        id: uid('q'), leadId: lead ? lead.id : null, clientName,
-        sellerId: isSeller ? user.sellerId : (lead ? lead.sellerId : (body.sellerId || (db.sellers[0] && db.sellers[0].id))),
-        value: num(body.value), installment: num(body.installment),
-        createdAt: new Date().toISOString(),
-      };
-      SURVEY_FIELDS.forEach((k) => { survey[k] = body[k] === undefined ? '' : body[k]; });
-      if (!survey.maritalStatus && lead) survey.maritalStatus = lead.maritalStatus || '';
-      db.surveys.unshift(survey); save();
-      return send(res, 201, { survey, state: publicState(user) });
-    }
-
-    // ---------- atividades ----------
-    if (p === '/api/activities' && req.method === 'POST') {
-      const lead = body.leadId ? db.leads.find((l) => l.id === body.leadId) : null;
-      if (body.leadId && !lead) return send(res, 404, { error: 'Lead não encontrado.' });
-      if (lead && !ownOr403(lead.sellerId)) return send(res, 403, { error: 'Sem permissão.' });
-      if (!str(body.description) && !str(body.type)) return send(res, 400, { error: 'Informe a atividade.' });
-      const activity = {
-        id: uid('a'),
-        sellerId: isSeller ? user.sellerId : (body.sellerId || (lead ? lead.sellerId : (db.sellers[0] && db.sellers[0].id))),
-        type: str(body.type) || 'Atividade',
-        description: str(body.description),
-        date: body.date ? String(body.date) : new Date().toISOString(),
-        leadId: lead ? lead.id : null,
-      };
-      db.activities.unshift(activity); save();
-      return send(res, 201, { activity, state: publicState(user) });
-    }
-
-    // ---------- vendas ----------
-    if (p === '/api/sales' && req.method === 'POST') {
-      const lead = db.leads.find((l) => l.id === body.leadId);
-      if (!lead) return send(res, 400, { error: 'Selecione um lead para registrar a venda.' });
-      if (!ownOr403(lead.sellerId)) return send(res, 403, { error: 'Sem permissão.' });
-      const value = num(body.value);
-      if (value <= 0) return send(res, 400, { error: 'Informe o valor da venda.' });
-      const sale = {
-        id: uid('v'), leadId: lead.id, clientName: lead.name, segment: body.segment || lead.segment,
-        value, sellerId: lead.sellerId, status: 'aguardando',
-        date: new Date().toISOString(), reviewReason: '', reviewedAt: null,
-        group: str(body.group) || lead.group || '', cota: str(body.cota) || lead.cota || '',
-        administrator: str(body.administrator) || lead.administrator || '',
-        bidPercent: body.bidPercent === undefined || body.bidPercent === null || body.bidPercent === '' ? null : num(body.bidPercent),
-        downPayment: num(body.downPayment),
-        installmentOriginal: num(body.installmentOriginal),
-        installmentReduced: num(body.installmentReduced),
-      };
-      db.sales.unshift(sale);
-      lead.stage = 'Fechado (ganho)';
-      save();
-      return send(res, 201, { sale, state: publicState(user) });
-    }
-    const reviewMatch = p.match(/^\/api\/sales\/([^/]+)\/review$/);
-    if (reviewMatch && req.method === 'POST') {
-      if (!['gestor', 'administrativo'].includes(user.role)) return send(res, 403, { error: 'Só gestor/administrativo confere vendas.' });
-      const sale = db.sales.find((s) => s.id === reviewMatch[1]);
-      if (!sale) return send(res, 404, { error: 'Venda não encontrada.' });
-      if (body.action === 'aprovar') { sale.status = 'aprovada'; sale.reviewReason = ''; }
-      else if (body.action === 'devolver') { sale.status = 'devolvida'; sale.reviewReason = String(body.reason || 'Corrigir e reenviar.'); }
-      else return send(res, 400, { error: 'Ação inválida.' });
-      sale.reviewedAt = new Date().toISOString();
-      save();
-      return send(res, 200, { sale, state: publicState(user) });
-    }
-    const resubmitMatch = p.match(/^\/api\/sales\/([^/]+)\/resubmit$/);
-    if (resubmitMatch && req.method === 'POST') {
-      const sale = db.sales.find((s) => s.id === resubmitMatch[1]);
-      if (!sale) return send(res, 404, { error: 'Venda não encontrada.' });
-      if (!ownOr403(sale.sellerId)) return send(res, 403, { error: 'Sem permissão.' });
-      sale.status = 'aguardando'; sale.reviewReason = '';
-      save();
-      return send(res, 200, { sale, state: publicState(user) });
-    }
-    const saleMatch = p.match(/^\/api\/sales\/([^/]+)$/);
-    if (saleMatch && req.method === 'PATCH') {
-      const sale = db.sales.find((s) => s.id === saleMatch[1]);
-      if (!sale) return send(res, 404, { error: 'Venda não encontrada.' });
-      const isOwner = isSeller && sale.sellerId === user.sellerId;
-      if (!isOwner && user.role !== 'gestor') return send(res, 403, { error: 'Só o dono da venda ou o gestor edita o valor.' });
-      if (body.value !== undefined) {
-        const value = num(body.value);
-        if (value <= 0) return send(res, 400, { error: 'Informe um valor válido.' });
-        sale.value = value;
-      }
-      ['group', 'cota', 'administrator', 'segment'].forEach((k) => { if (body[k] !== undefined) sale[k] = str(body[k]); });
-      if (body.bidPercent !== undefined) sale.bidPercent = body.bidPercent === null || body.bidPercent === '' ? null : num(body.bidPercent);
-      ['downPayment', 'installmentOriginal', 'installmentReduced'].forEach((k) => { if (body[k] !== undefined) sale[k] = num(body[k]); });
-      save();
-      return send(res, 200, { sale, state: publicState(user) });
-    }
-
-    // ---------- equipes ----------
-    if (p === '/api/teams' && req.method === 'POST') {
-      if (user.role !== 'gestor') return send(res, 403, { error: 'Só o gestor cadastra equipes.' });
-      if (!str(body.name)) return send(res, 400, { error: 'Informe o nome da equipe.' });
-      const team = { id: uid('t'), name: str(body.name), goal: num(body.goal) };
-      db.teams.push(team); save();
-      return send(res, 201, { team, state: publicState(user) });
-    }
-    const teamMatch = p.match(/^\/api\/teams\/([^/]+)$/);
-    if (teamMatch && req.method === 'PATCH') {
-      if (user.role !== 'gestor') return send(res, 403, { error: 'Só o gestor altera equipes.' });
-      const team = db.teams.find((t) => t.id === teamMatch[1]);
-      if (!team) return send(res, 404, { error: 'Equipe não encontrada.' });
-      if (str(body.name)) {
-        team.name = str(body.name);
-        db.sellers.forEach((s) => { if (s.teamId === team.id) s.team = team.name; });
-      }
-      if (body.goal !== undefined) team.goal = num(body.goal);
-      save();
-      return send(res, 200, { team, state: publicState(user) });
-    }
-
-    // ---------- vendedores / configurações ----------
-    if (p === '/api/sellers' && req.method === 'POST') {
-      if (user.role !== 'gestor') return send(res, 403, { error: 'Só o gestor cadastra vendedores.' });
-      if (!str(body.name)) return send(res, 400, { error: 'Informe o nome.' });
-      const team = db.teams.find((t) => t.id === body.teamId) || db.teams.find((t) => t.name === body.team) || null;
-      const seller = {
-        id: uid('s'), name: str(body.name),
-        team: team ? team.name : (body.team || 'Sem equipe'),
-        teamId: team ? team.id : null,
-        goal: num(body.goal),
-      };
-      db.sellers.push(seller); save();
-      return send(res, 201, { seller, state: publicState(user) });
-    }
-    const sellerMatch = p.match(/^\/api\/sellers\/([^/]+)$/);
-    if (sellerMatch && req.method === 'PATCH') {
-      if (user.role !== 'gestor') return send(res, 403, { error: 'Só o gestor altera metas.' });
-      const seller = db.sellers.find((s) => s.id === sellerMatch[1]);
-      if (!seller) return send(res, 404, { error: 'Vendedor não encontrado.' });
-      if (body.goal !== undefined) seller.goal = num(body.goal);
-      if (str(body.name)) seller.name = str(body.name);
-      if (body.teamId !== undefined) {
-        const team = db.teams.find((t) => t.id === body.teamId) || null;
-        seller.teamId = team ? team.id : null;
-        seller.team = team ? team.name : 'Sem equipe';
-      } else if (body.team) {
-        const team = db.teams.find((t) => t.name === body.team) || null;
-        seller.team = body.team;
-        seller.teamId = team ? team.id : seller.teamId;
-      }
-      save();
-      return send(res, 200, { seller, state: publicState(user) });
-    }
-    if (p === '/api/settings' && req.method === 'PATCH') {
-      if (user.role !== 'gestor') return send(res, 403, { error: 'Só o gestor altera a meta da empresa.' });
-      if (body.companyGoal !== undefined) db.companyGoal = num(body.companyGoal) || db.companyGoal;
-      save();
-      return send(res, 200, { state: publicState(user) });
-    }
-    return send(res, 404, { error: 'Rota não encontrada.' });
+  res.setHeader('Set-Cookie', 'crm_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+  return { ok: true };
+});
+route('GET', '/api/me', (req) => ({ user: publicUser(requireUser(req)) }));
+route('POST', '/api/change-password', (req, res, body) => {
+  const user = requireUser(req);
+  if (!verifyPassword(typeof body.current === 'string' ? body.current : '', user)) {
+    throw new HttpError(401, 'Senha atual incorreta.');
   }
-
-  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end('Não encontrado');
+  if (typeof body.next !== 'string' || body.next.length < 6) {
+    throw bad('A nova senha precisa ter pelo menos 6 caracteres.');
+  }
+  Object.assign(user, hashPassword(body.next));
+  const keep = tokenHash(sessionToken(req) || '');
+  db.sessions = db.sessions.filter((s) => s.userId !== user.id || s.tokenHash === keep);
+  saveDb();
+  return { ok: true };
+});
+route('GET', '/api/state', (req, res, body, params, query) => {
+  const user = requireUser(req);
+  const month = isMonthStr(query.get('month')) ? query.get('month') : todaySP().slice(0, 7);
+  return buildState(user, month);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('CRM SS Capital Prime (TESTE) ouvindo na porta ' + PORT);
+// Leads ---------------------------------------------------------------------
+route('POST', '/api/leads', (req, res, body) => {
+  const user = requireUser(req);
+  const lead = newLead(body, user);
+  if (lead.stage === 'fechado_ganho') assertClosingComplete(lead, body);
+  db.leads.push(lead);
+  saveDb();
+  return { status: 201, body: lead };
+});
+route('PUT', '/api/leads/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  const lead = findOr404(db.leads, params.id, 'Lead');
+  assertOwns(user, lead.sellerId);
+  const before = lead.stage;
+  applyLeadFields(lead, body, user);
+  if (!lead.name) throw bad('Informe o nome do cliente.');
+  if (lead.stage === 'fechado_ganho' && before !== 'fechado_ganho') {
+    // Aceita os campos de fechamento no corpo ou usa a venda já registrada.
+    const sale = db.sales.find((s) => s.leadId === lead.id && s.status !== 'devolvida')
+      || db.sales.find((s) => s.leadId === lead.id);
+    try {
+      assertClosingComplete(lead, { ...(sale || {}), ...body, sellerId: lead.sellerId });
+    } catch (err) {
+      lead.stage = before;
+      throw err;
+    }
+  }
+  lead.updatedAt = nowIso();
+  saveDb();
+  return lead;
+});
+route('DELETE', '/api/leads/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pode excluir leads.');
+  const lead = findOr404(db.leads, params.id, 'Lead');
+  if (db.sales.some((s) => s.leadId === lead.id)) {
+    throw new HttpError(409, 'Este lead possui venda registrada e não pode ser excluído.');
+  }
+  db.leads = db.leads.filter((l) => l.id !== lead.id);
+  for (const s of db.surveys) if (s.leadId === lead.id) s.leadId = null;
+  for (const a of db.activities) if (a.leadId === lead.id) a.leadId = null;
+  saveDb();
+  return { ok: true };
+});
+route('POST', '/api/leads/:id/followup', (req, res, body, params) => {
+  const user = requireUser(req);
+  const lead = findOr404(db.leads, params.id, 'Lead');
+  assertOwns(user, lead.sellerId);
+  if (body.action === 'postpone') {
+    const days = num(body.days);
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw bad('Informe em quantos dias adiar (1 a 365).');
+    const base = lead.nextContact && lead.nextContact > todaySP() ? lead.nextContact : todaySP();
+    lead.nextContact = addDays(base, days);
+  } else if (body.action === 'done') {
+    if (body.nextContact && !isDateStr(body.nextContact)) throw bad('Data de retorno inválida.');
+    lead.nextContact = body.nextContact || null;
+  } else {
+    throw bad('Ação de retorno inválida.');
+  }
+  lead.updatedAt = nowIso();
+  saveDb();
+  return lead;
+});
+
+// Vendas --------------------------------------------------------------------
+route('POST', '/api/sales', (req, res, body) => {
+  const user = requireUser(req);
+  if (!str(body.leadId)) {
+    throw new HttpError(422, 'Ficha incompleta. Falta: lead vinculado.', ['lead vinculado']);
+  }
+  const lead = findOr404(db.leads, str(body.leadId), 'Lead');
+  assertOwns(user, lead.sellerId);
+  const sale = {
+    id: uid(), leadId: lead.id,
+    sellerId: isVendedor(user) ? user.sellerId : (str(body.sellerId) || lead.sellerId),
+    value: null, segment: lead.segment, date: '', group: lead.group, quota: lead.quota,
+    administradoraId: lead.administradoraId, bidPercent: null, bidValue: null,
+    dm: null, entryValue: null, installmentOriginal: null, installmentReduced: null,
+    status: 'aguardando', review: null, preCheckPending: true,
+    createdAt: nowIso(), updatedAt: nowIso(),
+  };
+  if (sale.sellerId && !db.sellers.some((s) => s.id === sale.sellerId)) throw bad('Vendedor não encontrado.');
+  applySaleFields(sale, body, lead);
+  assertClosingComplete(lead, sale); // TRAVA: 422 + missing[]
+  db.sales.push(sale);
+  lead.stage = 'fechado_ganho';
+  lead.group = sale.group; lead.quota = sale.quota;
+  lead.administradoraId = sale.administradoraId;
+  lead.updatedAt = nowIso();
+  saveDb();
+  return { status: 201, body: sale };
+});
+route('PUT', '/api/sales/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  const sale = findOr404(db.sales, params.id, 'Venda');
+  assertOwns(user, sale.sellerId);
+  const lead = findOr404(db.leads, sale.leadId, 'Lead');
+  const snapshot = { ...sale };
+  applySaleFields(sale, body, lead); // status nunca muda por edição
+  try {
+    assertClosingComplete(lead, sale);
+  } catch (err) {
+    Object.assign(sale, snapshot);
+    throw err;
+  }
+  sale.updatedAt = nowIso();
+  saveDb();
+  return sale;
+});
+route('POST', '/api/sales/:id/resubmit', (req, res, body, params) => {
+  const user = requireUser(req);
+  const sale = findOr404(db.sales, params.id, 'Venda');
+  assertOwns(user, sale.sellerId);
+  if (sale.status !== 'devolvida') throw new HttpError(409, 'Só venda devolvida pode ser reenviada.');
+  const lead = findOr404(db.leads, sale.leadId, 'Lead');
+  // Correções podem vir no corpo do reenvio ou já ter sido feitas via PUT.
+  if (body && Object.keys(body).length) {
+    if (body.lead && typeof body.lead === 'object') applyLeadFields(lead, body.lead, user);
+    applySaleFields(sale, body, lead);
+  }
+  assertClosingComplete(lead, sale);
+  sale.status = 'aguardando';
+  sale.updatedAt = nowIso();
+  lead.stage = 'fechado_ganho';
+  lead.updatedAt = nowIso();
+  saveDb();
+  return sale;
+});
+route('POST', '/api/sales/:id/review', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'], 'Só gestor ou administrativo pode revisar vendas.');
+  const sale = findOr404(db.sales, params.id, 'Venda');
+  if (sale.status !== 'aguardando') throw new HttpError(409, 'Esta venda não está aguardando revisão.');
+  const decision = enumOr(body.decision, ['aprovada', 'devolvida'], null, 'Decisão');
+  if (!decision) throw bad('Informe a decisão: aprovada ou devolvida.');
+  const reason = str(body.reason);
+  if (decision === 'devolvida' && !reason) throw bad('Informe o motivo da devolução.');
+  const raw = body.checklist && typeof body.checklist === 'object' ? body.checklist : {};
+  const checklist = {
+    docs: bool(raw.docs), preCheck: bool(raw.preCheck),
+    payment: bool(raw.payment), receipt: bool(raw.receipt),
+  };
+  sale.status = decision;
+  sale.review = { by: user.id, at: nowIso(), reason, checklist };
+  sale.preCheckPending = !checklist.preCheck; // alerta, não trava
+  sale.updatedAt = nowIso();
+  const lead = db.leads.find((l) => l.id === sale.leadId);
+  if (lead) {
+    lead.stage = decision === 'aprovada' ? 'fechado_ganho' : 'negociacao';
+    lead.updatedAt = nowIso();
+  }
+  saveDb();
+  return sale;
+});
+
+// Levantamentos e atividades -------------------------------------------------
+function applySurveyFields(survey, body, user) {
+  const setStr = (key) => { if (body[key] !== undefined) survey[key] = str(body[key]); };
+  ['want', 'wantDetails', 'urgency', 'deadline', 'decisor', 'restrictionWhat', 'bank', 'guarantorWho']
+    .forEach(setStr);
+  if (body.value !== undefined) survey.value = numOr(body.value, 0);
+  if (body.installment !== undefined) survey.installment = numOr(body.installment, 0);
+  if (body.maritalStatus !== undefined) {
+    survey.maritalStatus = enumOr(body.maritalStatus, MARITAL, 'solteiro', 'Estado civil');
+  }
+  for (const key of ['knowsConsorcio', 'knowsFinanciamento', 'knowsEmprestimo', 'restriction', 'knowsGuarantor']) {
+    if (body[key] !== undefined) survey[key] = bool(body[key]);
+  }
+  if (body.hasGuarantor !== undefined) {
+    survey.hasGuarantor = enumOr(body.hasGuarantor, GUARANTOR, 'nao_sabe', 'Fiador');
+  }
+  if (body.leadId !== undefined) {
+    survey.leadId = str(body.leadId) || null;
+    if (survey.leadId) {
+      const lead = findOr404(db.leads, survey.leadId, 'Lead');
+      assertOwns(user, lead.sellerId);
+    }
+  }
+  if (isVendedor(user)) survey.sellerId = user.sellerId;
+  else if (body.sellerId !== undefined) survey.sellerId = str(body.sellerId) || null;
+  if (survey.sellerId && !db.sellers.some((s) => s.id === survey.sellerId)) throw bad('Vendedor não encontrado.');
+  return survey;
+}
+route('POST', '/api/surveys', (req, res, body) => {
+  const user = requireUser(req);
+  const survey = applySurveyFields({
+    id: uid(), leadId: null, sellerId: null, want: '', wantDetails: '', value: 0,
+    installment: 0, urgency: '', deadline: '', decisor: '', maritalStatus: 'solteiro',
+    knowsConsorcio: false, knowsFinanciamento: false, knowsEmprestimo: false,
+    restriction: false, restrictionWhat: '', bank: '', hasGuarantor: 'nao_sabe',
+    knowsGuarantor: false, guarantorWho: '', createdAt: nowIso(),
+  }, body, user);
+  db.surveys.push(survey);
+  saveDb();
+  return { status: 201, body: survey };
+});
+route('PUT', '/api/surveys/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  const survey = findOr404(db.surveys, params.id, 'Levantamento');
+  assertOwns(user, survey.sellerId);
+  applySurveyFields(survey, body, user);
+  saveDb();
+  return survey;
+});
+route('DELETE', '/api/surveys/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pode excluir levantamentos.');
+  findOr404(db.surveys, params.id, 'Levantamento');
+  db.surveys = db.surveys.filter((s) => s.id !== params.id);
+  saveDb();
+  return { ok: true };
+});
+
+function applyActivityFields(activity, body, user) {
+  if (body.type !== undefined) activity.type = enumOr(body.type, ACTIVITY_TYPES, 'ligacao', 'Tipo de atividade');
+  if (body.description !== undefined) activity.description = str(body.description);
+  if (body.date !== undefined) {
+    if (body.date && !isDateStr(body.date)) throw bad('Data da atividade inválida.');
+    activity.date = body.date || todaySP();
+  }
+  if (body.leadId !== undefined) {
+    activity.leadId = str(body.leadId) || null;
+    if (activity.leadId) assertOwns(user, findOr404(db.leads, activity.leadId, 'Lead').sellerId);
+  }
+  if (isVendedor(user)) activity.sellerId = user.sellerId;
+  else if (body.sellerId !== undefined) activity.sellerId = str(body.sellerId) || null;
+  if (activity.sellerId && !db.sellers.some((s) => s.id === activity.sellerId)) throw bad('Vendedor não encontrado.');
+  return activity;
+}
+route('POST', '/api/activities', (req, res, body) => {
+  const user = requireUser(req);
+  const activity = applyActivityFields({
+    id: uid(), sellerId: null, type: 'ligacao', description: '',
+    date: todaySP(), leadId: null, createdAt: nowIso(),
+  }, body, user);
+  if (!activity.description) throw bad('Descreva a atividade.');
+  db.activities.push(activity);
+  saveDb();
+  return { status: 201, body: activity };
+});
+route('PUT', '/api/activities/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  const activity = findOr404(db.activities, params.id, 'Atividade');
+  assertOwns(user, activity.sellerId);
+  applyActivityFields(activity, body, user);
+  if (!activity.description) throw bad('Descreva a atividade.');
+  saveDb();
+  return activity;
+});
+route('DELETE', '/api/activities/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  const activity = findOr404(db.activities, params.id, 'Atividade');
+  if (!isGestor(user)) assertOwns(user, activity.sellerId); // gestor ou dono
+  if (user.role === 'administrativo') throw forbidden('Administrativo não exclui atividades.');
+  db.activities = db.activities.filter((a) => a.id !== activity.id);
+  saveDb();
+  return { ok: true };
+});
+
+// Equipe: vendedores, equipes, administradoras, acessos, configurações ------
+route('POST', '/api/sellers', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor cadastra vendedores.');
+  const seller = {
+    id: uid(), name: str(body.name), email: str(body.email).toLowerCase(),
+    phone: str(body.phone), teamId: str(body.teamId) || null,
+    goal: numOr(body.goal, 0), photo: imageOrNull(body.photo, 'Foto') ?? null, active: true,
+  };
+  if (!seller.name) throw bad('Informe o nome do vendedor.');
+  if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
+  if (seller.teamId && !db.teams.some((t) => t.id === seller.teamId)) throw bad('Equipe não encontrada.');
+  db.sellers.push(seller);
+  saveDb();
+  return { status: 201, body: seller };
+});
+route('PUT', '/api/sellers/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  const seller = findOr404(db.sellers, params.id, 'Vendedor');
+  if (isVendedor(user)) {
+    // Vendedor edita só a própria foto.
+    if (seller.id !== user.sellerId) throw forbidden('Você só pode editar a sua própria foto.');
+    const photo = imageOrNull(body.photo, 'Foto');
+    if (photo !== undefined) seller.photo = photo;
+    saveDb();
+    return seller;
+  }
+  requireRole(user, ['gestor'], 'Só o gestor edita vendedores.');
+  if (body.name !== undefined) seller.name = str(body.name);
+  if (body.email !== undefined) seller.email = str(body.email).toLowerCase();
+  if (body.phone !== undefined) seller.phone = str(body.phone);
+  if (body.teamId !== undefined) seller.teamId = str(body.teamId) || null;
+  if (body.goal !== undefined) seller.goal = numOr(body.goal, 0);
+  if (body.active !== undefined) seller.active = bool(body.active, seller.active);
+  const photo = imageOrNull(body.photo, 'Foto');
+  if (photo !== undefined) seller.photo = photo;
+  if (!seller.name) throw bad('Informe o nome do vendedor.');
+  if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
+  if (seller.teamId && !db.teams.some((t) => t.id === seller.teamId)) throw bad('Equipe não encontrada.');
+  saveDb();
+  return seller;
+});
+route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor exclui vendedores.');
+  const seller = findOr404(db.sellers, params.id, 'Vendedor');
+  const hasHistory = db.leads.some((l) => l.sellerId === seller.id)
+    || db.sales.some((s) => s.sellerId === seller.id);
+  if (hasHistory) {
+    // Com histórico, desativa em vez de apagar (preserva ranking e auditoria).
+    seller.active = false;
+    saveDb();
+    return { ok: true, deactivated: true };
+  }
+  db.sellers = db.sellers.filter((s) => s.id !== seller.id);
+  for (const u of db.users) if (u.sellerId === seller.id) u.sellerId = null;
+  saveDb();
+  return { ok: true };
+});
+
+route('POST', '/api/teams', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor cadastra equipes.');
+  const team = {
+    id: uid(), name: str(body.name), goal: numOr(body.goal, 0),
+    logo: imageOrNull(body.logo, 'Logo') ?? null,
+  };
+  if (!team.name) throw bad('Informe o nome da equipe.');
+  db.teams.push(team);
+  saveDb();
+  return { status: 201, body: team };
+});
+route('PUT', '/api/teams/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor edita equipes.');
+  const team = findOr404(db.teams, params.id, 'Equipe');
+  if (body.name !== undefined) team.name = str(body.name);
+  if (body.goal !== undefined) team.goal = numOr(body.goal, 0);
+  const logo = imageOrNull(body.logo, 'Logo');
+  if (logo !== undefined) team.logo = logo;
+  if (!team.name) throw bad('Informe o nome da equipe.');
+  saveDb();
+  return team;
+});
+route('DELETE', '/api/teams/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor exclui equipes.');
+  const team = findOr404(db.teams, params.id, 'Equipe');
+  db.teams = db.teams.filter((t) => t.id !== team.id);
+  for (const s of db.sellers) if (s.teamId === team.id) s.teamId = null; // não apaga vendedores
+  saveDb();
+  return { ok: true };
+});
+
+route('POST', '/api/administradoras', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor cadastra administradoras.');
+  const name = str(body.name);
+  if (!name) throw bad('Informe o nome da administradora.');
+  if (db.administradoras.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
+    throw new HttpError(409, 'Esta administradora já está cadastrada.');
+  }
+  const admin = { id: uid(), name };
+  db.administradoras.push(admin);
+  saveDb();
+  return { status: 201, body: admin };
+});
+route('PUT', '/api/administradoras/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor edita administradoras.');
+  const admin = findOr404(db.administradoras, params.id, 'Administradora');
+  if (body.name !== undefined) admin.name = str(body.name);
+  if (!admin.name) throw bad('Informe o nome da administradora.');
+  saveDb();
+  return admin;
+});
+route('DELETE', '/api/administradoras/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor exclui administradoras.');
+  const admin = findOr404(db.administradoras, params.id, 'Administradora');
+  const inUse = db.leads.some((l) => l.administradoraId === admin.id)
+    || db.sales.some((s) => s.administradoraId === admin.id);
+  if (inUse) throw new HttpError(409, 'Administradora em uso em leads/vendas; não pode ser excluída.');
+  db.administradoras = db.administradoras.filter((a) => a.id !== admin.id);
+  saveDb();
+  return { ok: true };
+});
+
+route('POST', '/api/users', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor cria acessos.');
+  const data = validateNewAccount(body, { requireRoleField: true });
+  const created = {
+    id: uid(), name: data.name, email: data.email, ...hashPassword(data.password),
+    role: data.role, sellerId: data.sellerId, active: true, createdAt: nowIso(),
+  };
+  db.users.push(created);
+  saveDb();
+  return { status: 201, body: publicUser(created) };
+});
+route('PUT', '/api/users/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor edita acessos.');
+  const target = findOr404(db.users, params.id, 'Acesso');
+  if (body.name !== undefined) target.name = str(body.name) || target.name;
+  if (body.email !== undefined) {
+    const email = str(body.email).toLowerCase();
+    if (!validEmail(email)) throw bad('E-mail inválido.');
+    if (db.users.some((u) => u.id !== target.id && u.email === email)) {
+      throw new HttpError(409, 'Já existe um acesso com este e-mail.');
+    }
+    target.email = email;
+  }
+  if (body.role !== undefined) target.role = enumOr(body.role, ROLES, target.role, 'Perfil');
+  if (body.sellerId !== undefined) {
+    target.sellerId = str(body.sellerId) || null;
+    if (target.sellerId && !db.sellers.some((s) => s.id === target.sellerId)) throw bad('Vendedor não encontrado.');
+  }
+  if (body.active !== undefined) target.active = bool(body.active, target.active);
+  // Proteções: não se trancar para fora nem deixar a empresa sem gestor ativo.
+  const activeGestores = db.users.filter((u) => u.role === 'gestor' && u.active);
+  if (activeGestores.length === 0) throw bad('É preciso manter pelo menos um gestor ativo.');
+  if (target.id === user.id && (!target.active || target.role !== 'gestor')) {
+    throw bad('Você não pode desativar nem rebaixar o seu próprio acesso de gestor.');
+  }
+  if (body.password !== undefined && body.password !== '') {
+    if (typeof body.password !== 'string' || body.password.length < 6) {
+      throw bad('A senha precisa ter pelo menos 6 caracteres.');
+    }
+    Object.assign(target, hashPassword(body.password));
+    db.sessions = db.sessions.filter((s) => s.userId !== target.id);
+  }
+  if (!target.active) db.sessions = db.sessions.filter((s) => s.userId !== target.id);
+  saveDb();
+  return publicUser(target);
+});
+
+route('PUT', '/api/settings', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor altera as configurações.');
+  if (body.companyGoal !== undefined) {
+    const goal = num(body.companyGoal);
+    if (!(goal > 0)) throw bad('Informe uma meta da empresa maior que zero.');
+    db.settings.companyGoal = goal;
+  }
+  saveDb();
+  return db.settings;
+});
+
+// ------------------------------------------------------------- HTTP / static
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+};
+function sendJson(res, status, payload) {
+  const text = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(text);
+}
+function serveStatic(req, res, pathname) {
+  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const filePath = path.normalize(path.join(PUBLIC_DIR, relative));
+  // Proteção contra path traversal: só serve dentro de public/.
+  if (!filePath.startsWith(PUBLIC_DIR + path.sep) && filePath !== PUBLIC_DIR) {
+    return sendJson(res, 404, { error: 'Página não encontrada.' });
+  }
+  fs.readFile(filePath, (err, content) => {
+    if (err) {
+      // Rota desconhecida do frontend: entrega o index (SPA), se existir.
+      const index = path.join(PUBLIC_DIR, 'index.html');
+      if (relative !== 'index.html' && fs.existsSync(index)) {
+        return serveStatic(req, res, '/');
+      }
+      return sendJson(res, 404, { error: 'Página não encontrada.' });
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
+    res.end(req.method === 'HEAD' ? undefined : content);
+  });
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new HttpError(413, 'Envio muito grande.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (!text.trim()) return resolve({});
+      try {
+        const parsed = JSON.parse(text);
+        resolve(parsed && typeof parsed === 'object' ? parsed : {});
+      } catch {
+        reject(bad('JSON inválido no corpo da requisição.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = decodeURIComponent(url.pathname);
+  const isApi = pathname.startsWith('/api/') || pathname === '/health';
+  if (!isApi) {
+    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, pathname);
+    return sendJson(res, 404, { error: 'Rota não encontrada.' });
+  }
+  const matched = routes.find((r) => r.method === req.method && r.regex.test(pathname));
+  if (!matched) return sendJson(res, 404, { error: 'Rota não encontrada.' });
+  const params = {};
+  matched.keys.forEach((key, i) => { params[key] = matched.regex.exec(pathname)[i + 1]; });
+  const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
+  // Em caso de erro, desfaz qualquer mutação parcial em memória.
+  const snapshot = req.method === 'GET' ? null : structuredClone(db);
+  try {
+    const result = matched.handler(req, res, body, params, url.searchParams);
+    if (result && typeof result === 'object' && 'status' in result && 'body' in result) {
+      return sendJson(res, result.status, result.body);
+    }
+    return sendJson(res, 200, result === undefined ? { ok: true } : result);
+  } catch (err) {
+    if (snapshot) db = snapshot;
+    throw err;
+  }
+}
+
+loadDb();
+const server = http.createServer((req, res) => {
+  handle(req, res).catch((err) => {
+    if (err instanceof HttpError) {
+      const payload = { error: err.message };
+      if (err.missing) payload.missing = err.missing;
+      return sendJson(res, err.status, payload);
+    }
+    console.error('Erro interno:', err);
+    return sendJson(res, 500, { error: 'Erro interno do servidor. Tente novamente.' });
+  });
+});
+server.listen(PORT, HOST, () => {
+  console.log(`CRM SS Capital Prime ouvindo em http://${HOST}:${server.address().port} (dados em ${DATA_DIR})`);
 });

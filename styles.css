@@ -519,3 +519,68 @@ body.dark th,body.dark td{border-color:var(--line)}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+/* ---------- Banner/login: fidelidade à referência do Flavio ---------- */
+/* Topo em texto pequeno simples (Modo escuro / Sem login / nome), sem pílulas */
+.banner-topbar{padding:16px 26px 0;gap:26px}
+.banner-chips{gap:26px}
+.banner-chip{min-height:32px;padding:4px 2px;border:0;background:none;backdrop-filter:none;
+  font-size:13px;font-weight:600;color:#eef3fb;letter-spacing:.01em}
+.banner-chip:hover{background:none;border-color:transparent;color:var(--gold2)}
+.banner-chip-static{cursor:default}
+.banner-chip-static:hover{color:#eef3fb}
+.banner-user{min-height:32px;background:none;border:0;backdrop-filter:none;padding:0;
+  font-size:13px;font-weight:600;color:#eef3fb}
+.banner-user .avatar{width:24px;height:24px;font-size:11px;border-width:1px}
+/* SS com risco de luz */
+.logo-ss-wrap{position:relative;flex:0 0 auto;padding-bottom:10px}
+.logo-swoosh{position:absolute;left:-9%;bottom:2px;width:120%;height:34%;pointer-events:none;
+  filter:drop-shadow(0 2px 5px rgba(212,175,55,.55))}
+/* PRIME dourado espaçado, com traços laterais, sob o CAPITAL */
+.logo-prime{display:flex;align-items:center;gap:14px}
+.logo-prime::before,.logo-prime::after{content:"";height:1.5px;flex:1 1 18px;min-width:14px;
+  background:linear-gradient(90deg,transparent,var(--gold))}
+.logo-prime::after{background:linear-gradient(90deg,var(--gold),transparent)}
+.logo-prime>span{background:linear-gradient(100deg,#8a6d1c,#f6dd8a 45%,#d4af37 75%,#8a6d1c);
+  background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+  animation:shine 4.4s linear infinite;padding-left:.34em}
+.logo-sub{text-align:center}
+/* Slogan todo em caligrafia, à direita: branco + dourado */
+.slogan{font-family:"Segoe Script","Brush Script MT","Apple Chancery",cursive;font-weight:400;
+  font-size:clamp(30px,3.6vw,44px);line-height:1.12;text-align:right}
+.slogan-white{display:block;color:#fff}
+.slogan-indent{display:inline-block;padding-left:.9em}
+.slogan .script{font-family:inherit;font-size:1.12em;line-height:1.12}
+/* Na tela de login o prédio é só textura sutil sobre o fundo escuro */
+.banner-auth .banner-buildings{opacity:.20;filter:saturate(.45) brightness(.72)}
+.banner-auth .banner-inner{min-height:196px;padding-bottom:34px}
+/* Cartão de login como na referência */
+.auth-card{width:min(640px,100%);padding:30px 36px 34px;border-radius:22px;margin-top:22px}
+.auth-card h2{font-size:28px;font-weight:800;letter-spacing:-.01em}
+.auth-title-crm{color:#9a6a1c}
+body.dark .auth-title-crm{color:var(--gold2)}
+.auth-card .hint{font-size:15.5px;margin-bottom:22px}
+.auth-card form{gap:16px}
+.auth-card .field label{font-size:14.5px}
+.auth-card .field input{min-height:52px;border-radius:12px;padding:12px 16px;background:#fbfdff}
+body.dark .auth-card .field input{background:#0c1a31}
+.auth-card #auth-submit{width:100%;min-height:54px;border-radius:12px;font-size:16px;margin-top:4px}
+@media (max-width:900px){
+  .banner-topbar{padding:13px 18px 0;gap:18px}
+  .banner-chips{gap:18px}
+  .slogan{text-align:left;font-size:clamp(26px,6.4vw,34px)}
+  .banner-auth .banner-inner{min-height:0;padding-bottom:26px}
+}
+@media (max-width:760px){
+  .auth-card{padding:24px 20px 26px}
+  .auth-card h2{font-size:25px}
+}
+@media (max-width:480px){
+  .banner-topbar{gap:14px}
+  .banner-chips{gap:14px}
+  .banner-chip{font-size:12px;padding:4px 0}
+  .slogan{font-size:25px}
+  .logo-prime{gap:9px}
+  .logo-prime>span{padding-left:.22em}
+}
+.logo-prime{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:inherit;animation:none}

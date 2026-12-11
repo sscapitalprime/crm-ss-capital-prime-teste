@@ -353,26 +353,26 @@ async function refresh(keepTab) {
 function bannerHtml(user) {
   applyTheme();
   const dark = isDarkTheme(), sound = isSoundOn();
-  return `<header class="banner">${buildingsSvg()}
+  return `<header class="banner${user ? "" : " banner-auth"}">${buildingsSvg()}
     <div class="banner-topbar">
       <div class="banner-chips">
-        <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "☾ Modo escuro" : "☀ Modo claro"}</button>
-        <button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${sound}" title="Alternar o som de comemoração">${sound ? "♪ Som ligado" : "✕ Som desligado"}</button>
+        <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "Modo claro" : "Modo escuro"}</button>
+        ${user ? `<button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${sound}" title="Alternar o som de comemoração">${sound ? "Som ligado" : "Som desligado"}</button>` : `<span class="banner-chip banner-chip-static">Sem login</span>`}
       </div>
-      ${user ? `<div class="banner-user">${avatarHtml({ name: user.name, photo: user.photo })}<span>${esc(user.name)} · ${esc(ROLES[user.role] || user.role)}</span></div>` : ""}
+      ${user ? `<div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: user.photo })}</div>` : ""}
     </div>
     <div class="banner-inner">
       <div class="logo-lockup">
-        <div class="logo-ss" aria-hidden="true">SS</div>
+        <div class="logo-ss-wrap" aria-hidden="true"><div class="logo-ss">SS</div><svg class="logo-swoosh" viewBox="0 0 140 44" preserveAspectRatio="none"><path d="M3 36 Q58 2 137 16" fill="none" stroke="#f2cf5c" stroke-width="3.2" stroke-linecap="round"/><path d="M10 40 Q64 12 128 22" fill="none" stroke="#d4af37" stroke-width="1.6" stroke-linecap="round" opacity=".75"/><path d="M112 4 l2.2 5.4 5.4 2.2 -5.4 2.2 -2.2 5.4 -2.2 -5.4 -5.4 -2.2 5.4 -2.2z" fill="#ffeeb0"/></svg></div>
         <div class="logo-div" aria-hidden="true"></div>
         <div class="logo-words">
           <div class="logo-capital">CAPITAL</div>
-          <div class="logo-prime">PRIME</div>
+          <div class="logo-prime"><span>PRIME</span></div>
           <div class="logo-sub">SOLUÇÕES EM CONSÓRCIO</div>
         </div>
       </div>
       <div class="banner-right">
-        <div class="slogan">Realizando sonhos,<span class="script">conquistando você!</span></div>
+        <div class="slogan"><span class="slogan-white">Realizando<br><span class="slogan-indent">sonhos,</span></span><span class="script">conquistando<br>você!</span></div>
       </div>
     </div>
   </header>`;
@@ -382,17 +382,17 @@ function renderAuth(isSetup) {
   $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">
     ${bannerHtml(null)}
     <main class="auth-card">
-      <h2>${isSetup ? "Bem-vindo ao CRM SS Capital Prime" : "Entrar no CRM"}</h2>
+      <h2>${isSetup ? 'Primeiro acesso ao <span class="auth-title-crm">CRM</span>' : 'Entrar no <span class="auth-title-crm">CRM</span>'}</h2>
       <p class="hint">${isSetup
-        ? "Este é o primeiro acesso: crie a conta do gestor dono da empresa. Depois, dentro do CRM, você cadastra os vendedores, o administrativo e o restante da equipe."
-        : "Use o e-mail e a senha cadastrados pelo gestor da SS Capital Prime."}</p>
+        ? "Crie a conta do gestor dono da empresa. Depois, dentro do CRM, você cadastra os vendedores, o administrativo e o restante da equipe."
+        : "Gestores, administrativo e vendedores entram com e-mail e senha próprios. Se ainda não tem acesso, peça ao Flavio."}</p>
       <form id="auth-form" novalidate>
-        ${isSetup ? `<div class="field"><label for="auth-name">Seu nome completo <span class="req">*</span></label>
+        ${isSetup ? `<div class="field"><label for="auth-name">Seu nome completo</label>
           <input id="auth-name" name="name" autocomplete="name" required placeholder="Ex.: Flávio Souza"></div>` : ""}
-        <div class="field"><label for="auth-email">E-mail <span class="req">*</span></label>
-          <input id="auth-email" name="email" type="email" autocomplete="email" required placeholder="voce@empresa.com.br"></div>
-        <div class="field"><label for="auth-pass">Senha <span class="req">*</span></label>
-          <input id="auth-pass" name="password" type="password" autocomplete="${isSetup ? "new-password" : "current-password"}" required minlength="6" placeholder="••••••••">
+        <div class="field"><label for="auth-email">E-mail</label>
+          <input id="auth-email" name="email" type="email" autocomplete="email" required placeholder="voce@empresa.com"></div>
+        <div class="field"><label for="auth-pass">Senha</label>
+          <input id="auth-pass" name="password" type="password" autocomplete="${isSetup ? "new-password" : "current-password"}" required minlength="6" placeholder="${isSetup ? "Crie sua senha" : "Sua senha"}">
           ${isSetup ? `<span class="help">Mínimo de 6 caracteres. Guarde bem: é a senha do dono do CRM.</span>` : ""}</div>
         <div id="auth-error"></div>
         <button class="btn btn-gold" type="submit" id="auth-submit" style="padding:14px;font-size:16px">
@@ -1537,7 +1537,7 @@ function bindScreen() {
           prefSet("ss-theme", dark ? "dark" : "light");
           applyTheme();
           $$('[data-action="toggle-theme"]').forEach((chip) => {
-            chip.textContent = dark ? "☾ Modo escuro" : "☀ Modo claro";
+            chip.textContent = dark ? "Modo claro" : "Modo escuro";
             chip.setAttribute("aria-pressed", String(dark));
           });
           toast(dark ? "Modo escuro ligado." : "Modo claro ligado.");
@@ -1547,7 +1547,7 @@ function bindScreen() {
           const sound = !isSoundOn();
           prefSet("ss-sound", sound ? "on" : "off");
           $$('[data-action="toggle-sound"]').forEach((chip) => {
-            chip.textContent = sound ? "♪ Som ligado" : "✕ Som desligado";
+            chip.textContent = sound ? "Som ligado" : "Som desligado";
             chip.setAttribute("aria-pressed", String(sound));
           });
           toast(sound ? "Som de comemoração ligado." : "Som de comemoração desligado.");

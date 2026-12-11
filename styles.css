@@ -26,7 +26,7 @@ a{color:var(--royal)}
   background:linear-gradient(100deg,#8a6d1c,#f6dd8a 45%,#d4af37 70%,#8a6d1c);
   -webkit-background-clip:text;background-clip:text;color:transparent;animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
-.wrap{max-width:1240px;margin:0 auto;padding:14px 16px 30px}
+.wrap{width:min(1240px,100%);margin:0 auto;padding:14px 16px 30px}
 
 /* ---------- Banner ---------- */
 .banner{position:relative;overflow:hidden;border-radius:26px;color:#fff;
@@ -41,8 +41,8 @@ a{color:var(--royal)}
 .banner-chip svg{width:18px;height:18px;flex:0 0 auto}
 .banner-chip:hover{background:rgba(242,207,92,.24);border-color:var(--gold2)}
 .banner-chip.active{background:linear-gradient(180deg,#ffe27a,var(--gold));border-color:var(--gold2);color:#2b1f02}
-.banner-inner{position:relative;z-index:2;display:flex;align-items:center;gap:22px;padding:14px 30px 28px;min-height:150px}
-.logo-lockup{display:flex;align-items:center;gap:20px;min-width:0}
+.banner-inner{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1.12fr) minmax(250px,.88fr);align-items:center;gap:22px;padding:14px 30px 28px;min-height:150px}
+.logo-lockup{position:relative;z-index:3;display:flex;align-items:center;gap:20px;min-width:0}
 .logo-ss{font-family:Georgia,"Times New Roman",serif;font-weight:700;font-size:clamp(60px,8.2vw,98px);
   line-height:.95;letter-spacing:-.04em;white-space:nowrap;
   background:linear-gradient(100deg,#7a5c12 0%,#d4af37 28%,#fff3c4 47%,#f2cf5c 55%,#b98a1e 78%,#8a6d1c 100%);
@@ -61,7 +61,7 @@ a{color:var(--royal)}
   background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
   animation:shine 4.4s linear infinite}
 .logo-sub{margin-top:8px;font-size:clamp(10px,1.4vw,14px);letter-spacing:.42em;color:#dbe6f7;font-weight:600;white-space:nowrap}
-.banner-right{margin-left:auto;text-align:right;position:relative;z-index:2;flex:0 1 auto;max-width:44%;padding-right:8px;min-width:0}
+.banner-right{justify-self:end;text-align:right;position:relative;z-index:3;max-width:100%;padding-right:8px;min-width:0}
 .slogan{font-size:clamp(22px,2.9vw,34px);font-weight:700;color:#fff;line-height:1.15;text-shadow:0 2px 6px rgba(0,0,0,.9),0 4px 22px rgba(0,0,0,.8)}
 .slogan .script{display:block;font-family:"Brush Script MT","Segoe Script",cursive;font-weight:400;
   font-size:clamp(34px,4.4vw,52px);color:var(--gold2);line-height:1.1;text-shadow:0 2px 6px rgba(0,0,0,.9),0 4px 24px rgba(0,0,0,.85)}
@@ -74,9 +74,9 @@ a{color:var(--royal)}
 .avatar img{width:100%;height:100%;object-fit:cover}
 .avatar.lg{width:64px;height:64px;font-size:24px}
 .avatar.md{width:48px;height:48px;font-size:18px}
-.banner-buildings{position:absolute;right:0;bottom:0;z-index:1;width:min(64%,760px);height:100%;opacity:.95;pointer-events:none;
-  -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 18%,#000 44%);
-  mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.35) 18%,#000 44%)}
+.banner-buildings{position:absolute;right:0;bottom:0;z-index:1;width:min(54%,660px);height:100%;opacity:.92;pointer-events:none;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.22) 38%,#000 72%);
+  mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.22) 38%,#000 72%)}
 
 /* ---------- Faixa de sessão ---------- */
 .session{margin-top:14px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);
@@ -127,8 +127,8 @@ a{color:var(--royal)}
 
 /* ---------- Abas ---------- */
 .tabs{display:grid;grid-template-columns:repeat(10,1fr);gap:10px;margin:6px 0 20px}
-.tab{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 4px 11px;border:0;border-radius:16px;
-  background:linear-gradient(165deg,#1d55dd,var(--royal2));color:#fff;font-weight:700;font-size:13.5px;
+.tab{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 3px 11px;border:0;border-radius:16px;min-width:0;overflow-wrap:anywhere;line-height:1.15;
+  background:linear-gradient(165deg,#1d55dd,var(--royal2));color:#fff;font-weight:700;font-size:clamp(11.5px,1.12vw,13.5px);
   box-shadow:0 5px 14px rgba(20,71,200,.28);transition:transform .1s,filter .15s;text-align:center}
 .tab svg{width:26px;height:26px;flex:0 0 auto}
 .tab:hover{filter:brightness(1.12);transform:translateY(-1px)}
@@ -346,8 +346,8 @@ a{color:var(--royal)}
 .review-detail{background:#f4f8fe;border:1px solid var(--line);border-radius:14px;padding:14px 16px}
 
 /* ---------- Login / setup ---------- */
-.auth-shell{max-width:520px;margin:0 auto}
-.auth-card{background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:28px;margin-top:18px}
+.auth-shell{width:min(1180px,100%);margin:0 auto}
+.auth-card{background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:28px;width:min(560px,100%);margin:18px auto 0}
 .auth-card h2{margin:0 0 6px;font-size:26px}
 .auth-card .hint{color:var(--muted);margin:0 0 18px;line-height:1.5}
 .auth-card form{display:grid;gap:14px}
@@ -413,6 +413,25 @@ body.dark table{color:var(--ink)}
 body.dark th{background:#16294d;color:var(--ink)}
 body.dark th,body.dark td{border-color:var(--line)}
 
+/* ---------- Telas médias: banner e abas sem espremer ---------- */
+@media (max-width:1100px){
+  .banner-inner{grid-template-columns:minmax(0,1.05fr) minmax(230px,.95fr);gap:16px;padding-inline:24px}
+  .logo-lockup{gap:15px}
+  .logo-ss{font-size:clamp(56px,7.4vw,82px)}
+  .logo-capital{font-size:clamp(25px,3.7vw,40px);letter-spacing:.09em}
+  .logo-prime{font-size:clamp(20px,3vw,32px);letter-spacing:.25em}
+  .logo-sub{letter-spacing:.27em}
+  .slogan{font-size:clamp(20px,2.7vw,28px)}
+  .slogan .script{font-size:clamp(30px,4vw,42px)}
+  .banner-buildings{width:min(50%,540px)}
+}
+@media (min-width:761px) and (max-width:900px){
+  .tabs{grid-template-columns:repeat(5,1fr)}
+  .banner-inner{grid-template-columns:1fr}
+  .banner-right{justify-self:start;text-align:left;padding-right:0}
+  .session-actions{margin-left:auto}
+}
+
 /* ---------- Celular ---------- */
 @media (max-width:900px){
   .grid-4{grid-template-columns:repeat(2,1fr)}
@@ -420,8 +439,8 @@ body.dark th,body.dark td{border-color:var(--line)}
   .banner-topbar{padding:12px 14px 0;gap:8px}
   .banner-chip{padding:7px 12px;font-size:12.5px}
   .banner-user{font-size:12.5px}
-  .banner-inner{flex-direction:column;align-items:flex-start;gap:14px;padding:12px 20px 24px;min-height:0}
-  .banner-right{margin-left:0;text-align:left;max-width:100%;padding-right:0}
+  .banner-inner{grid-template-columns:1fr;gap:14px;padding:12px 20px 24px;min-height:0}
+  .banner-right{justify-self:start;text-align:left;max-width:100%;padding-right:0}
   .slogan{font-size:clamp(19px,4.6vw,26px)}
   .slogan .script{font-size:clamp(28px,7vw,38px)}
   .banner-buildings{width:92%;opacity:.6;

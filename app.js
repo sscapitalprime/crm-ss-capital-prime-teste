@@ -524,14 +524,17 @@ function renderApp() {
   $("#app").innerHTML = `<div class="wrap">
     ${bannerHtml(u)}
     <section class="session" aria-label="Sessão">
-      <div class="session-seal" aria-hidden="true">SS</div>
+      <div class="session-photo">${avatarHtml({ name: u.name, photo: u.photo }, "session-avatar")}</div>
       <div class="session-main">
         <strong>Você entrou como ${esc(u.name)} <span class="muted">|</span> ${esc(ROLES[u.role] || u.role)}</strong>
         <small>${esc(u.email)} · SS Capital Prime — Soluções em Consórcio</small>
       </div>
       <div class="session-actions">
-        <button class="btn btn-ghost" data-action="change-password">Minha senha</button>
-        <button class="btn btn-gold" data-action="logout">Sair</button>
+        <button class="btn btn-ghost btn-sm" data-action="change-my-photo">${u.photo ? "Trocar foto" : "Adicionar foto"}</button>
+        ${u.photo ? `<button class="btn btn-ghost btn-sm" data-action="remove-my-photo">Remover foto</button>` : ""}
+        <button class="btn btn-ghost btn-sm" data-action="change-password">Minha senha</button>
+        <button class="btn btn-gold btn-sm" data-action="logout">Sair</button>
+        <input id="my-photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Escolher sua foto">
       </div>
     </section>
     <div class="screen-head">
@@ -889,19 +892,32 @@ function confirmModal(title, text, confirmLabel, onConfirm) {
 /* Foto/logo: reduz no navegador e guarda como data URL pequeno. */
 function readPhotoFile(file, cb) {
   if (!file) return cb(null);
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    toast("Foto inválida. Envie uma imagem JPG, PNG ou WebP.", true);
+    return cb(null);
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    toast("Foto muito grande. Escolha uma imagem de até 15 MB.", true);
+    return cb(null);
+  }
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
     img.onload = () => {
-      const max = 256, scale = Math.min(1, max / Math.max(img.width, img.height));
+      const max = 512, scale = Math.min(1, max / Math.max(img.width, img.height));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-      cb(canvas.toDataURL("image/jpeg", 0.82));
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#0b1e3a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      cb(canvas.toDataURL("image/jpeg", 0.85));
     };
     img.onerror = () => { toast("Não consegui ler essa imagem. Tente outra foto.", true); cb(null); };
     img.src = reader.result;
   };
+  reader.onerror = () => { toast("Não consegui ler essa imagem. Tente outra foto.", true); cb(null); };
   reader.readAsDataURL(file);
 }
 
@@ -1507,7 +1523,7 @@ function viewEquipe() {
   ${isGestor() ? `<h2 class="section-title">Acessos ao CRM <span class="badge badge-royal">${(d.users || []).length}</span></h2>
   <p class="muted small" style="margin:-4px 0 12px 18px">Gestores veem tudo; o administrativo confere as vendas; cada vendedor vê os próprios leads e vendas — e o ranking completo, porque é competição.</p>
   ${(d.users || []).length ? `<div class="grid grid-3">${d.users.map((u) => `
-    <article class="record"><div class="record-head">${avatarHtml({ name: u.name }, "md")}
+    <article class="record"><div class="record-head">${avatarHtml({ name: u.name, photo: u.photo }, "md")}
       <div class="who"><strong>${esc(u.name)}</strong><small>${esc(u.email)}</small></div>
       <span class="badge ${u.role === "gestor" ? "badge-gold" : u.role === "administrativo" ? "badge-dark" : "badge-royal"}">${esc(ROLES[u.role] || u.role)}</span></div>
       <div class="record-meta">
@@ -1533,8 +1549,8 @@ function viewEquipe() {
 function photoFieldHtml(id, current, label) {
   return `<div class="field full"><label for="${id}">${esc(label)}</label>
     <div class="photo-pick"><span id="${id}-preview">${avatarHtml({ name: "Foto", photo: current }, "lg")}</span>
-    <input id="${id}" type="file" accept="image/*">
-    <span class="help">A imagem é reduzida no navegador antes de salvar. Sem foto, aparecem as iniciais.</span></div></div>`;
+    <input id="${id}" type="file" accept="image/jpeg,image/png,image/webp">
+    <span class="help">JPG, PNG ou WebP. A imagem é reduzida no navegador antes de salvar. Sem foto, aparecem as iniciais.</span></div></div>`;
 }
 function wirePhoto(root, id, holder) {
   const input = $("#" + id, root);
@@ -1707,6 +1723,19 @@ function bindScreen() {
           renderAuth(false); toast("Você saiu do CRM. Até logo!");
           break;
         case "change-password": changePasswordModal(); break;
+        case "change-my-photo": {
+          const input = $("#my-photo-input");
+          if (input) input.click();
+          break;
+        }
+        case "remove-my-photo":
+          confirmModal("Remover sua foto", "Sua foto sai da faixa de sessão e do topo do banner, e voltam as suas iniciais. Você pode adicionar outra quando quiser.",
+            "Remover foto", async () => {
+              const r = await put("/api/me/photo", { photo: null });
+              if (r && r.user) S.user = r.user;
+              toast("Foto removida.");
+            });
+          break;
         case "new-lead": leadFormModal(null); break;
         case "edit-lead": leadFormModal(leadById(id)); break;
         case "delete-lead": {
@@ -1800,6 +1829,27 @@ function bindScreen() {
       }
     });
   });
+  /* Troca de foto do usuário logado (faixa de sessão). */
+  const myPhotoInput = $("#my-photo-input", app);
+  if (myPhotoInput) {
+    myPhotoInput.addEventListener("change", () => {
+      const file = myPhotoInput.files && myPhotoInput.files[0];
+      myPhotoInput.value = "";
+      if (!file) return;
+      readPhotoFile(file, async (dataUrl) => {
+        if (!dataUrl) return;
+        try {
+          const r = await put("/api/me/photo", { photo: dataUrl });
+          if (r && r.user) S.user = r.user;
+          await refresh(true);
+          toast("Foto atualizada. Ficou premium!");
+        } catch (e) {
+          toast(e.message, true);
+          if (e.status === 401) { S.user = null; renderAuth(false); }
+        }
+      });
+    });
+  }
   /* Filtros de leads (busca sem perder o foco). */
   const search = $("#lead-search", app);
   if (search) {

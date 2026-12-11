@@ -195,6 +195,12 @@ const tokenHash = (token) => crypto.createHash('sha256').update(token).digest('h
 function publicUser(user) {
   if (!user) return null;
   const { passHash, salt, ...rest } = user;
+  // Vendedor vinculado sem foto própria herda a foto do cadastro (ranking/pódio).
+  if (!rest.photo && rest.sellerId && typeof db !== 'undefined' && db) {
+    const seller = db.sellers.find((x) => x.id === rest.sellerId);
+    if (seller && seller.photo) rest.photo = seller.photo;
+  }
+  if (rest.photo === undefined) rest.photo = null;
   return rest;
 }
 function createSession(res, req, userId) {
@@ -296,6 +302,42 @@ function imageOrNull(value, label) {
     throw bad(`${label} inválida.`);
   }
   return value;
+}
+
+/**
+ * Foto de perfil do usuário logado: só data URL JPG/PNG/WebP em base64,
+ * com teto de tamanho (o navegador já reduz para ~512px antes de enviar).
+ */
+const MAX_PROFILE_PHOTO_BYTES = 750 * 1024;
+function profilePhotoOrNull(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const match = typeof value === 'string'
+    ? value.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
+    : null;
+  if (!match) {
+    throw bad('Foto inválida. Envie uma imagem JPG, PNG ou WebP.');
+  }
+  const base64 = match[2];
+  if (base64.length % 4 !== 0) throw bad('Foto inválida. Envie uma imagem JPG, PNG ou WebP.');
+  const bytes = Buffer.from(base64, 'base64');
+  if (!bytes.length) throw bad('Foto inválida. Envie uma imagem JPG, PNG ou WebP.');
+  if (bytes.length > MAX_PROFILE_PHOTO_BYTES) {
+    throw bad('Foto muito grande. Escolha uma imagem menor (até 750 KB depois da redução).');
+  }
+  return value;
+}
+/** Mantém foto do usuário e do cadastro de vendedor vinculado em sincronia. */
+function syncUserSellerPhoto(user, photo) {
+  user.photo = photo;
+  if (user.sellerId) {
+    const seller = db.sellers.find((x) => x.id === user.sellerId);
+    if (seller) seller.photo = photo;
+  }
+}
+function syncSellerUserPhoto(seller, photo) {
+  seller.photo = photo;
+  for (const u of db.users) if (u.sellerId === seller.id) u.photo = photo;
 }
 function sanitizeSpouse(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -543,7 +585,7 @@ route('POST', '/api/setup', (req, res, body) => {
   const data = validateNewAccount(body);
   const user = {
     id: uid(), name: data.name, email: data.email, ...hashPassword(data.password),
-    role: 'gestor', sellerId: null, active: true, createdAt: nowIso(),
+    role: 'gestor', sellerId: null, photo: null, active: true, createdAt: nowIso(),
   };
   db.users.push(user);
   createSession(res, req, user.id); // já salva o banco
@@ -570,6 +612,19 @@ route('POST', '/api/logout', (req, res) => {
   return { ok: true };
 });
 route('GET', '/api/me', (req) => ({ user: publicUser(requireUser(req)) }));
+route('PUT', '/api/me/photo', (req, res, body) => {
+  const user = requireUser(req);
+  // Cada um troca só a própria foto; gestor troca a de vendedor pela Equipe.
+  const targetId = str(body.userId || body.id);
+  if (targetId && targetId !== user.id) {
+    throw forbidden('Você só pode trocar a sua própria foto.');
+  }
+  if (!body || body.photo === undefined) throw bad('Envie a foto ou null para remover.');
+  const photo = profilePhotoOrNull(body.photo);
+  syncUserSellerPhoto(user, photo);
+  saveDb();
+  return { user: publicUser(user) };
+});
 route('POST', '/api/change-password', (req, res, body) => {
   const user = requireUser(req);
   if (!verifyPassword(typeof body.current === 'string' ? body.current : '', user)) {
@@ -872,7 +927,7 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
     // Vendedor edita só a própria foto.
     if (seller.id !== user.sellerId) throw forbidden('Você só pode editar a sua própria foto.');
     const photo = imageOrNull(body.photo, 'Foto');
-    if (photo !== undefined) seller.photo = photo;
+    if (photo !== undefined) syncSellerUserPhoto(seller, photo);
     saveDb();
     return seller;
   }
@@ -884,7 +939,7 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
   if (body.goal !== undefined) seller.goal = numOr(body.goal, 0);
   if (body.active !== undefined) seller.active = bool(body.active, seller.active);
   const photo = imageOrNull(body.photo, 'Foto');
-  if (photo !== undefined) seller.photo = photo;
+  if (photo !== undefined) syncSellerUserPhoto(seller, photo);
   if (!seller.name) throw bad('Informe o nome do vendedor.');
   if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
   if (seller.teamId && !db.teams.some((t) => t.id === seller.teamId)) throw bad('Equipe não encontrada.');
@@ -983,7 +1038,7 @@ route('POST', '/api/users', (req, res, body) => {
   const data = validateNewAccount(body, { requireRoleField: true });
   const created = {
     id: uid(), name: data.name, email: data.email, ...hashPassword(data.password),
-    role: data.role, sellerId: data.sellerId, active: true, createdAt: nowIso(),
+    role: data.role, sellerId: data.sellerId, photo: null, active: true, createdAt: nowIso(),
   };
   db.users.push(created);
   saveDb();

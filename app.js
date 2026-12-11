@@ -302,19 +302,133 @@ function toast(msg, isError) {
   $("#toast-root").appendChild(el);
   setTimeout(() => el.remove(), isError ? 6500 : 4200);
 }
-function celebrate() {
+function celebrate(big) {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const colors = ["#d4af37", "#f2cf5c", "#1447c8", "#ffffff", "#1faa55"];
-  for (let i = 0; i < 70; i++) {
+  const total = big ? 170 : 80;
+  for (let i = 0; i < total; i++) {
     const c = document.createElement("div");
     c.className = "confetti";
     c.style.left = Math.random() * 100 + "vw";
     c.style.background = colors[i % colors.length];
     c.style.animationDuration = 1.8 + Math.random() * 1.6 + "s";
-    c.style.animationDelay = Math.random() * 0.35 + "s";
+    c.style.animationDelay = Math.random() * (big ? 0.9 : 0.35) + "s";
     document.body.appendChild(c);
-    setTimeout(() => c.remove(), 4200);
+    setTimeout(() => c.remove(), big ? 5600 : 4200);
   }
+}
+/* [celebration-messages:start] Mensagens motivacionais rotativas da
+   comemoração: a cada venda fechada, uma mensagem diferente de força e
+   parabéns — incluindo versículos de fé e coragem — para estimular o
+   vendedor a vender ainda mais. {nome} vira o primeiro nome do vendedor. */
+const CELEBRATION_MESSAGES = [
+  { type: "motivacional", text: "Parabéns, {nome}! Você está no caminho certo para alcançar seus objetivos e seus sonhos." },
+  { type: "motivacional", text: "Mais uma conquista, {nome}! Quem planta com fé, colhe com vitória." },
+  { type: "motivacional", text: "Isso aí, {nome}! Cada venda é um passo a mais rumo à vida que você está construindo." },
+  { type: "motivacional", text: "Você é fera, {nome}! Continue assim: disciplina hoje, liberdade amanhã." },
+  { type: "motivacional", text: "Grande venda, {nome}! O sucesso gosta de quem não desiste. Bora para a próxima!" },
+  { type: "motivacional", text: "Parabéns, {nome}! Seu esforço está virando resultado — e resultado vira legado." },
+  { type: "motivacional", text: "Que orgulho, {nome}! Quem trabalha com propósito sempre colhe frutos." },
+  { type: "motivacional", text: "Mais um cliente realizado graças a você, {nome}! Continue realizando sonhos." },
+  { type: "motivacional", text: "Acredite, {nome}: você nasceu para vencer. Essa venda é só o começo." },
+  { type: "motivacional", text: "Foco, fé e ação, {nome}! É assim que se bate meta e se muda de vida." },
+  { type: "versiculo", text: "Sê forte e corajoso; não temas, nem te espantes, porque o Senhor, teu Deus, é contigo por onde quer que andares.", ref: "Josué 1:9" },
+  { type: "versiculo", text: "Tudo posso naquele que me fortalece.", ref: "Filipenses 4:13" },
+  { type: "versiculo", text: "Não temas, porque eu sou contigo; não te assombres, porque eu sou teu Deus; eu te fortaleço, e te ajudo, e te sustento com a destra da minha justiça.", ref: "Isaías 41:10" },
+  { type: "versiculo", text: "Entrega o teu caminho ao Senhor; confia nele, e ele tudo fará.", ref: "Salmos 37:5" },
+  { type: "versiculo", text: "Confia ao Senhor as tuas obras, e teus pensamentos serão estabelecidos.", ref: "Provérbios 16:3" },
+  { type: "versiculo", text: "O Senhor é quem vai adiante de ti; ele será contigo, não te deixará, nem te desamparará; não temas, nem te espantes.", ref: "Deuteronômio 31:8" },
+  { type: "versiculo", text: "Conceda-te conforme o teu coração e cumpra todo o teu desígnio.", ref: "Salmos 20:4" },
+  { type: "versiculo", text: "Esforçai-vos, e ele fortalecerá o vosso coração, vós todos que esperais no Senhor.", ref: "Salmos 31:24" }
+];
+/* Sorteia uma mensagem sem repetir a última mostrada neste aparelho.
+   lastIndex: índice anterior (-1/ausente se nenhum); random: injetável p/ teste. */
+function pickCelebrationMessage(lastIndex, random) {
+  const total = CELEBRATION_MESSAGES.length;
+  const rand = typeof random === "function" ? random : Math.random;
+  let index = Math.floor(rand() * total);
+  if (index < 0) index = 0;
+  if (index >= total) index = total - 1;
+  if (total > 1 && index === lastIndex) index = (index + 1) % total;
+  return { index, message: CELEBRATION_MESSAGES[index] };
+}
+/* [celebration-messages:end] */
+const CELEBRATION_MSG_KEY = "sscp-celebration-msg";
+function nextCelebrationMessage() {
+  let last = -1;
+  try {
+    const saved = Number(localStorage.getItem(CELEBRATION_MSG_KEY));
+    if (Number.isInteger(saved)) last = saved;
+  } catch { /* localStorage indisponível: sorteia sem memória */ }
+  const picked = pickCelebrationMessage(last);
+  try { localStorage.setItem(CELEBRATION_MSG_KEY, String(picked.index)); } catch { /* idem */ }
+  return picked.message;
+}
+/* Cartão de parabéns da comemoração (venda aprovada / venda de teste).
+   kind: "sale" | "goal" (bateu meta) | "first" (assumiu o 1º lugar). */
+function celebrationCard(opts) {
+  const kind = opts.kind || "sale";
+  const titles = {
+    sale: "🎉 Parabéns! Venda fechada!",
+    goal: "🏆 META BATIDA!",
+    first: "👑 1º LUGAR!",
+    team: "🏆 EQUIPE NO 1º LUGAR!"
+  };
+  const old = document.querySelector(".celebration-overlay");
+  if (old) old.remove();
+  const msg = nextCelebrationMessage();
+  const firstName = String(opts.sellerName || "Vendedor").trim().split(/\s+/)[0] || "Vendedor";
+  const msgText = msg.text.replace("{nome}", firstName);
+  const overlay = document.createElement("div");
+  overlay.className = "celebration-overlay";
+  overlay.innerHTML = `<div class="celebration-card ${kind !== "sale" ? "big" : ""}" role="alertdialog" aria-label="Comemoração de venda">
+    ${opts.isTest ? `<span class="badge badge-test">🧪 VENDA DE TESTE</span>` : ""}
+    <div class="celebration-title">${titles[kind] || titles.sale}</div>
+    <p class="celebration-text"><strong>${esc(opts.sellerName || "Vendedor")}</strong>, você fechou uma venda de
+      <strong class="celebration-value">${fmtMoney(opts.value)}</strong>${opts.clientName ? ` para <strong>${esc(opts.clientName)}</strong>` : ""}!</p>
+    ${opts.detail ? `<p class="celebration-detail">${esc(opts.detail)}</p>` : ""}
+    <blockquote class="celebration-message${msg.type === "versiculo" ? " verse" : ""}">
+      <p>${msg.type === "versiculo" ? `“${esc(msgText)}”` : esc(msgText)}</p>
+      ${msg.ref ? `<cite>— ${esc(msg.ref)}</cite>` : ""}
+    </blockquote>
+    ${opts.isTest ? `<p class="celebration-test-note">Isto é só um teste da Gamificação. Exclua a venda de teste depois, na aba Vendas.</p>` : ""}
+    <button class="btn btn-gold" data-celebration-close>Continuar vendendo</button>
+  </div>`;
+  document.body.appendChild(overlay);
+  celebrate(kind !== "sale");
+  const close = () => overlay.remove();
+  overlay.querySelector("[data-celebration-close]").addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  setTimeout(() => { if (overlay.isConnected) close(); }, kind === "sale" ? 9000 : 12000);
+}
+/* Decide a celebração comparando o estado antes/depois da venda aprovada. */
+function saleCelebrationKind(before, after, sellerId) {
+  const bRank = (before && before.ranking) || [];
+  const aRank = (after && after.ranking) || [];
+  const bSeller = bRank.find((r) => r.sellerId === sellerId);
+  const aSeller = aRank.find((r) => r.sellerId === sellerId);
+  const wasFirst = bRank[0] && bRank[0].sellerId === sellerId && bRank[0].total > 0;
+  const isFirst = aRank[0] && aRank[0].sellerId === sellerId && aRank[0].total > 0;
+  if (isFirst && !wasFirst) return { kind: "first", detail: `${aSeller ? aSeller.name : "O vendedor"} assumiu o 1º lugar do ciclo com ${fmtMoney(aSeller ? aSeller.total : 0)} vendidos!` };
+  const bDash = (before && before.dashboard) || {};
+  const aDash = (after && after.dashboard) || {};
+  if (aDash.goal > 0 && bDash.approvedTotal < aDash.goal && aDash.approvedTotal >= aDash.goal)
+    return { kind: "goal", detail: `A meta da empresa de ${fmtMoney(aDash.goal)} foi batida: ${fmtMoney(aDash.approvedTotal)} vendidos no mês!` };
+  if (aSeller && aSeller.goal > 0 && (!bSeller || bSeller.total < aSeller.goal) && aSeller.total >= aSeller.goal)
+    return { kind: "goal", detail: `${aSeller.name} bateu a meta individual de ${fmtMoney(aSeller.goal)} (${fmtPct(aSeller.goalPct)})!` };
+  const bTeams = (before && before.teamRanking) || [];
+  const aTeams = (after && after.teamRanking) || [];
+  const sellerTeamId = aSeller ? aSeller.teamId : null;
+  if (sellerTeamId && aTeams[0] && aTeams[0].teamId === sellerTeamId && aTeams[0].total > 0
+      && !(bTeams[0] && bTeams[0].teamId === sellerTeamId && bTeams[0].total > 0))
+    return { kind: "team", detail: `A equipe ${aTeams[0].name} assumiu o 1º lugar entre as equipes com ${fmtMoney(aTeams[0].total)}!` };
+  if (sellerTeamId) {
+    const bTeam = bTeams.find((x) => x.teamId === sellerTeamId);
+    const aTeam = aTeams.find((x) => x.teamId === sellerTeamId);
+    if (aTeam && aTeam.goal > 0 && (!bTeam || bTeam.total < aTeam.goal) && aTeam.total >= aTeam.goal)
+      return { kind: "goal", detail: `A equipe ${aTeam.name} bateu a meta de ${fmtMoney(aTeam.goal)} (${fmtPct(aTeam.goalPct)})!` };
+  }
+  return { kind: "sale", detail: "" };
 }
 
 /* ---------- Ajudantes de dados ---------- */
@@ -559,7 +673,7 @@ function viewPainel() {
   <div class="grid grid-4">
     <div class="kpi"><div class="kpi-label">${icon("meta")} Vendido aprovado no mês</div>
       <div class="kpi-value">${fmtMoney(db.approvedTotal)}</div>
-      <div class="kpi-sub">Meta da empresa: ${fmtMoney(db.goal)} · ${fmtPct(db.goalPct)} alcançado</div>
+      <div class="kpi-sub">Meta da empresa: ${fmtMoney(db.goal)} · ${fmtPct(db.goalPct)} alcançado${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</div>
       <div class="progress" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da meta"><div style="width:${pct(db.goalPct)}%"></div></div></div>
     <div class="kpi"><div class="kpi-label">${icon("cota")} Cotas aprovadas</div>
       <div class="kpi-value">${fmtNum(db.quotas)}</div>
@@ -607,7 +721,7 @@ function rankRowHtml(r, i) {
   return `<div class="rank-row ${i === 0 && r.total > 0 ? "leader" : ""}">
     <span class="rank-pos p${i + 1}">${i + 1}º</span>
     ${avatarHtml(seller || { name: r.name }, "rank-avatar")}
-    <div class="rank-who"><strong>${esc(r.name)}</strong> ${levelBadge(r.level)}
+    <div class="rank-who"><strong>${esc(r.name)}</strong> ${levelBadge(r.level)} ${r.testCount ? `<span class="badge badge-test">🧪 inclui venda de teste</span>` : ""}
       <small>${team ? esc(team.name) + " · " : ""}${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")} · ${fmtPct(r.goalPct)} da meta${r.growthPct != null ? " · " + (r.growthPct >= 0 ? "▲ " : "▼ ") + fmtPct(Math.abs(r.growthPct)) + " vs. mês anterior" : ""}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para o pódio" : ""}</small>
       ${r.total > 0 ? `<div class="rank-bar" aria-hidden="true"><div style="width:${rel}%"></div></div>` : ""}</div>
     <div class="rank-val"><strong>${fmtMoney(r.total)}</strong><small>meta ${fmtMoney(r.goal)}</small></div>
@@ -647,6 +761,7 @@ function viewGamificacao() {
     const team = r.teamId ? teamById(r.teamId) : null;
     const badges = [
       m.cls === "first" ? `<span class="badge badge-champion">★ Campeão do ciclo</span>` : "",
+      r.testCount ? `<span class="badge badge-test">🧪 inclui venda de teste</span>` : "",
       growthLeader && growthLeader.sellerId === r.sellerId
         ? `<span class="badge badge-growth">Melhor crescimento ▲ ${fmtPct(r.growthPct)}</span>` : "",
       r.goal > 0 && r.goalPct >= 100 ? `<span class="badge badge-goal">✓ Bateu a meta</span>` : ""
@@ -694,7 +809,14 @@ function viewGamificacao() {
          </div>
        </div>`;
   const teamLeaderTotal = (d.teamRanking || [])[0] ? d.teamRanking[0].total : 0;
+  const testSales = (d.sales || []).filter((s) => s.isTest);
   return `
+  ${isGestor() ? `<div class="toolbar test-sale-bar">
+      <span class="badge badge-test">🧪 Só para o gestor</span>
+      <span class="muted small" style="flex:1 1 260px">Quer ver o pódio e a comemoração funcionando sem fechar venda de verdade? Registre uma venda de teste: ela entra na Gamificação na hora, marcada como teste, e você exclui depois na aba Vendas.</span>
+      <button class="btn btn-test" data-action="new-test-sale">🧪 Registrar venda de teste</button>
+    </div>` : ""}
+  ${testSales.length ? `<div class="test-sale-warning" role="alert">⚠ Há ${plural(testSales.length, "venda de teste contando", "vendas de teste contando")} neste ranking. É só teste da Gamificação — exclua na aba Vendas quando terminar, para não confundir com resultado real.</div>` : ""}
   <section class="poster" aria-label="Cartaz Top 3 do Ciclo">
     <div class="poster-kicker">Ranking de vendedores · ${esc(monthLabel(S.month))}</div>
     ${crownSvg("poster-crown")}
@@ -715,7 +837,7 @@ function viewGamificacao() {
         const rel = teamLeaderTotal > 0 ? Math.max(0, Math.min(100, (t.total / teamLeaderTotal) * 100)) : 0;
         return `<div class="rank-row ${i === 0 && t.total > 0 ? "leader" : ""}"><span class="rank-pos p${i + 1}">${i + 1}º</span>
           ${avatarHtml(team || { name: t.name }, "rank-avatar")}
-          <div class="rank-who"><strong>${esc(t.name)}</strong> ${i === 0 && t.total > 0 ? `<span class="badge badge-gold">★ Equipe líder</span>` : ""} ${t.goal > 0 && t.goalPct >= 100 ? `<span class="badge badge-ok">✓ Bateu a meta</span>` : ""}
+          <div class="rank-who"><strong>${esc(t.name)}</strong> ${i === 0 && t.total > 0 ? `<span class="badge badge-gold">★ Equipe líder</span>` : ""} ${t.testCount ? `<span class="badge badge-test">🧪 inclui venda de teste</span>` : ""} ${t.goal > 0 && t.goalPct >= 100 ? `<span class="badge badge-ok">✓ Bateu a meta</span>` : ""}
             <small>${plural(t.count, "venda", "vendas")} · ${plural(t.quotas, "cota", "cotas")}${t.bestSellerId && t.total > 0 ? " · melhor vendedor: " + esc(sellerName(t.bestSellerId)) : ""} · ${fmtPct(t.goalPct)} da meta de ${fmtMoney(t.goal)}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para a liderança" : ""}</small>
             ${t.total > 0 ? `<div class="rank-bar gold" aria-hidden="true"><div style="width:${rel}%"></div></div>` : ""}</div>
           <div class="rank-val"><strong>${fmtMoney(t.total)}</strong><small>meta ${fmtMoney(t.goal)}</small></div></div>`;
@@ -1157,16 +1279,16 @@ function saleCardHtml(sale, opts) {
   const lead = leadById(sale.leadId);
   const adm = sale.administradoraId ? admById(sale.administradoraId) : null;
   const [statusLabel, statusCls] = SALE_STATUS[sale.status] || [sale.status, "badge-gray"];
-  return `<article class="record">
-    <div class="record-head"><div class="who"><strong>${esc(lead ? lead.name : "Cliente")}</strong>
+  return `<article class="record ${sale.isTest ? "record-test" : ""}">
+    <div class="record-head"><div class="who"><strong>${esc(sale.isTest ? (sale.clientName || "Cliente de teste") : (lead ? lead.name : "Cliente"))}</strong> ${sale.isTest ? `<span class="badge badge-test">🧪 VENDA DE TESTE</span>` : ""}
       <small>${fmtDate(sale.date)} · Vendedor: ${esc(sellerName(sale.sellerId))}${adm ? " · " + esc(adm.name) : ""}</small></div>
       <span class="money-big">${fmtMoney(sale.value)}</span></div>
     <div class="record-meta">
       <span class="badge ${statusCls}">${esc(statusLabel)}</span>
       <span class="badge badge-royal">${esc(SEGMENTS[sale.segment] || sale.segment || "")}</span>
-      <span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}</span>
+      ${sale.isTest ? `<span class="badge badge-test">Sem documentos · só para testar a Gamificação</span>` : `<span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}</span>`}
       <span class="badge badge-gray">1 cota</span>
-      ${sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem conferida</span>`}
+      ${sale.isTest ? "" : sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem conferida</span>`}
     </div>
     <dl class="kv">
       <div><dt>Lance</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
@@ -1177,9 +1299,15 @@ function saleCardHtml(sale, opts) {
     </dl>
     ${sale.status === "devolvida" && sale.review && sale.review.reason
       ? `<div class="missing-box" style="margin-top:13px"><strong>Devolvida pelo administrativo:</strong>${esc(sale.review.reason)}<br><span class="small">Corrija e reenvie para nova conferência.</span></div>` : ""}
-    ${sale.status === "aprovada" && sale.review
-      ? `<p class="small muted" style="margin:11px 0 0">Aprovada em ${fmtDateTime(sale.review.at)} — já conta no Painel, na Gamificação e nos Gráficos.</p>` : ""}
-    ${opts.actions === false || !canWrite() ? "" : `<div class="record-actions"><span class="spacer"></span>
+    ${sale.isTest
+      ? `<p class="small" style="margin:11px 0 0"><strong>🧪 Venda de teste</strong> registrada pelo gestor só para testar a Gamificação e a comemoração. Não é venda real: exclua depois do teste.</p>`
+      : sale.status === "aprovada" && sale.review
+        ? `<p class="small muted" style="margin:11px 0 0">Aprovada em ${fmtDateTime(sale.review.at)} — já conta no Painel, na Gamificação e nos Gráficos.</p>` : ""}
+    ${opts.actions === false ? "" : sale.isTest
+      ? (isGestor() ? `<div class="record-actions"><span class="spacer"></span>
+          <button class="btn btn-danger btn-sm" data-action="delete-test-sale" data-id="${esc(sale.id)}">Excluir venda de teste</button>
+        </div>` : "")
+      : !canWrite() ? "" : `<div class="record-actions"><span class="spacer"></span>
       ${sale.status === "devolvida" ? `<button class="btn btn-gold btn-sm" data-action="resubmit-sale" data-id="${esc(sale.id)}">Corrigir e reenviar</button>` : ""}
       <button class="btn btn-ghost btn-sm" data-action="edit-sale" data-id="${esc(sale.id)}">Editar venda</button>
     </div>`}
@@ -1195,12 +1323,73 @@ function viewVendas() {
     <span class="badge badge-warn">${counts.aguardando} aguardando conferência</span>
     <span class="badge badge-ok">${plural(counts.aprovada, "aprovada", "aprovadas")}</span>
     <span class="badge badge-bad">${plural(counts.devolvida, "devolvida", "devolvidas")}</span>
+    ${sales.some((s) => s.isTest) ? `<span class="badge badge-test">🧪 ${plural(sales.filter((s) => s.isTest).length, "venda de teste", "vendas de teste")}</span>` : ""}
     <span class="spacer"></span>
+    ${isGestor() ? `<button class="btn btn-test" data-action="new-test-sale">🧪 Registrar venda de teste</button>` : ""}
     ${canWrite() ? `<button class="btn btn-gold" data-action="new-sale">Fechamento ganho</button>` : ""}
   </div>
+  ${sales.some((s) => s.isTest) ? `<div class="test-sale-warning" role="alert">⚠ Há venda de teste nesta lista, contando na Gamificação só para o teste. Exclua a venda de teste quando terminar — ela não é resultado real.</div>` : ""}
   <p class="muted small" style="margin:0 0 16px">Toda venda nasce <strong>aguardando conferência do administrativo</strong>: só depois da aprovação ela entra na Gamificação, no ranking e nas metas. A ficha só finaliza com cliente, fechamento e valores completos — se faltar algo, o CRM mostra a lista.</p>
   ${sales.length ? `<div class="grid grid-2">${sales.map((s) => saleCardHtml(s)).join("")}</div>`
     : emptyState("Nenhuma venda registrada ainda", canWrite() ? "Feche a primeira venda com o botão “Fechamento ganho”. Ela vai para a conferência do administrativo e, aprovada, entra no pódio." : "Ainda não há vendas registradas.", "vendas")}`;
+}
+
+/* Exceção de teste do gestor: venda fictícia aprovada na hora, sem
+   documentos, só para testar Gamificação e comemoração. */
+function testSaleModal() {
+  if (!isGestor()) { toast("Só o gestor pode registrar venda de teste.", true); return; }
+  if (!(D().sellers || []).length) {
+    toast("Cadastre um vendedor na aba Equipe antes de registrar a venda de teste.", true);
+    return;
+  }
+  const root = openModal("🧪 Registrar venda de teste",
+    "Exceção só para o gestor testar a Gamificação e a comemoração. Sem documentos, sem CPF, sem grupo/cota e sem conferência do administrativo: nasce aprovada e entra no pódio na hora.",
+    `<form id="test-sale-form" novalidate>
+    <div class="test-sale-warning" role="alert">⚠ Isto <strong>não é uma venda real</strong>. Ela fica marcada como <strong>TESTE</strong> em todo o CRM e deve ser <strong>excluída depois do teste</strong>, na aba Vendas. A trava das vendas reais continua igual.</div>
+    <div class="form-grid">
+      ${field("Vendedor", selectIn("ts-seller", sellerOptions(S.user.sellerId || "", "Selecione o vendedor")), { id: "ts-seller", required: true })}
+      ${field("Valor da venda de teste (R$)", moneyIn("ts-value", 300000), { id: "ts-value", money: true, required: true, help: "Digite só os números: vira 300.000,00 automaticamente." })}
+      ${field("Segmento", selectIn("ts-segment", optionsHtml(SEGMENTS, "veiculos")), { id: "ts-segment" })}
+      ${field("Cliente fictício", textIn("ts-client", "Cliente de teste", "Cliente de teste"), { id: "ts-client" })}
+    </div>
+    <div id="form-error" style="margin-top:16px"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
+      <button type="submit" class="btn btn-test">🧪 Registrar e comemorar</button>
+    </div>
+  </form>`);
+  $("[data-cancel]", root).addEventListener("click", closeModal);
+  const form = $("#test-sale-form", root);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = $("[type=submit]", form);
+    const errBox = $("#form-error", form);
+    const data = {
+      sellerId: val(form, "ts-seller"),
+      value: moneyVal(form, "ts-value"),
+      segment: val(form, "ts-segment"),
+      clientName: val(form, "ts-client") || "Cliente de teste"
+    };
+    if (!data.sellerId) { errBox.innerHTML = formErrorHtml(new Error("Selecione o vendedor da venda de teste.")); return; }
+    if (!data.value || data.value <= 0) { errBox.innerHTML = formErrorHtml(new Error("Informe o valor da venda de teste (maior que zero).")); return; }
+    btn.disabled = true; errBox.innerHTML = "";
+    const before = D();
+    try {
+      const sale = await post("/api/sales/test", data);
+      closeModal();
+      S.tab = "gamificacao";
+      await refresh(true);
+      const cel = saleCelebrationKind(before, D(), sale.sellerId);
+      celebrationCard({
+        kind: cel.kind, detail: cel.detail, isTest: true,
+        sellerName: sellerName(sale.sellerId), value: sale.value,
+        clientName: sale.clientName || data.clientName
+      });
+    } catch (e) {
+      errBox.innerHTML = formErrorHtml(e);
+      btn.disabled = false;
+    }
+  });
 }
 function saleFormModal(sale, presetLeadId) {
   const s = sale || {};
@@ -1384,10 +1573,19 @@ function reviewModal(sale) {
     }
     const buttons = $$("#review-form button", root);
     buttons.forEach((b) => { b.disabled = true; }); /* sem duplo disparo */
+    const before = D();
     try {
       await post("/api/sales/" + sale.id + "/review", { decision, reason, checklist: list });
       closeModal(); await refresh(true);
-      if (decision === "aprovada") { toast("Venda aprovada! Já conta na Gamificação, no ranking e nas metas."); celebrate(); }
+      if (decision === "aprovada") {
+        toast("Venda aprovada! Já conta na Gamificação, no ranking e nas metas.");
+        const cel = saleCelebrationKind(before, D(), sale.sellerId);
+        celebrationCard({
+          kind: cel.kind, detail: cel.detail, isTest: false,
+          sellerName: sellerName(sale.sellerId), value: sale.value,
+          clientName: lead ? lead.name : ""
+        });
+      }
       else toast("Venda devolvida ao vendedor com o motivo.");
     } catch (e) {
       $("#form-error", root).innerHTML = formErrorHtml(e);
@@ -1728,6 +1926,14 @@ function bindScreen() {
             "Excluir", async () => { await del("/api/surveys/" + id); toast("Levantamento excluído."); });
           break;
         case "new-sale": saleFormModal(null, null); break;
+        case "new-test-sale": testSaleModal(); break;
+        case "delete-test-sale": {
+          const sale = saleById(id);
+          confirmModal("Excluir venda de teste",
+            `Excluir a venda de teste de ${sale ? fmtMoney(sale.value) : ""} (${sale ? sellerName(sale.sellerId) : ""})? Ela sai da Gamificação, do ranking e das metas na hora.`,
+            "Excluir venda de teste", async () => { await del("/api/sales/" + id); toast("Venda de teste excluída. Ranking limpo!"); });
+          break;
+        }
         case "edit-sale": saleFormModal(saleById(id), null); break;
         case "resubmit-sale": saleFormModal(saleById(id), null); break;
         case "review-sale": reviewModal(saleById(id)); break;

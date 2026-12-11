@@ -943,3 +943,43 @@ body.dark .avatar.session-avatar{border-color:var(--gold2);
   .slogan{font-size:clamp(24px,7.2vw,29px)}
   .banner-photo,.banner-auth .banner-photo{width:88%;opacity:.5}
 }
+
+/* ---------- Venda de teste (exceção do gestor p/ testar a Gamificação) ---------- */
+.badge-test{background:repeating-linear-gradient(45deg,#fff3c4 0 10px,#ffe27a 10px 20px);color:#5c4303;border:1.5px dashed #a87f1d}
+.btn-test{background:#fff8dd;border:1.5px dashed #a87f1d;color:#5c4303;font-weight:800}
+.btn-test:hover{background:#ffedb3;border-color:#8a6d1c}
+.test-sale-bar{align-items:center;background:#fff8dd;border:1.5px dashed #d4af37;border-radius:var(--radius);padding:12px 16px;margin:0 0 16px}
+.test-sale-warning{background:#fff8dd;border:1.5px dashed #a87f1d;border-radius:14px;padding:13px 16px;color:#5c4303;line-height:1.5;margin:0 0 16px}
+.record-test{border:1.5px dashed #a87f1d;background:linear-gradient(180deg,#fffdf4,#fff)}
+body.dark .btn-test{background:#2a2110;color:#f2cf5c;border-color:#d4af37}
+body.dark .test-sale-bar,body.dark .test-sale-warning{background:#2a2110;color:#ffe9a8}
+body.dark .record-test{background:linear-gradient(180deg,#1d1a10,#132541)}
+body.dark .badge-test{color:#3a2c02}
+
+/* ---------- Comemoração: fogos/confete + cartão de parabéns ---------- */
+.celebration-overlay{position:fixed;inset:0;z-index:96;display:flex;align-items:center;justify-content:center;
+  padding:18px;background:rgba(6,12,28,.55);backdrop-filter:blur(2px)}
+.celebration-card{background:linear-gradient(170deg,#0d1b38,#07101f 70%);color:#fff;text-align:center;
+  border:2px solid var(--gold);border-radius:26px;padding:34px 30px 28px;width:min(94vw,520px);
+  box-shadow:0 24px 70px rgba(0,0,0,.55),0 0 0 6px rgba(212,175,55,.15),0 0 60px rgba(212,175,55,.35);
+  animation:celebration-pop .45s cubic-bezier(.2,1.6,.4,1) both}
+.celebration-card.big{width:min(94vw,600px);padding:42px 34px 32px}
+@keyframes celebration-pop{from{transform:scale(.7) translateY(30px);opacity:0}to{transform:scale(1) translateY(0);opacity:1}}
+.celebration-title{font-family:Georgia,"Times New Roman",serif;font-size:clamp(30px,6vw,44px);font-weight:800;
+  letter-spacing:.01em;margin:10px 0 12px;background:linear-gradient(180deg,#fff6d5,#f2cf5c 55%,#b8912a);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.celebration-card.big .celebration-title{font-size:clamp(38px,8vw,56px)}
+.celebration-text{font-size:clamp(17px,3.4vw,21px);line-height:1.55;margin:0}
+.celebration-value{color:#f2cf5c;font-variant-numeric:tabular-nums;white-space:nowrap}
+.celebration-detail{color:#ffe9a8;font-weight:700;line-height:1.5;margin:14px 0 0}
+.celebration-message{margin:18px auto 22px;padding:16px 20px;max-width:460px;
+  background:linear-gradient(180deg,rgba(212,175,55,.16),rgba(212,175,55,.05));
+  border:1px solid rgba(212,175,55,.55);border-radius:16px;
+  box-shadow:inset 0 1px 0 rgba(255,246,213,.35)}
+.celebration-message p{margin:0;font-size:clamp(16px,3.2vw,19px);line-height:1.55;color:#fff6d5;font-weight:600}
+.celebration-message.verse p{font-family:Georgia,"Times New Roman",serif;font-style:italic;font-weight:500}
+.celebration-message cite{display:block;margin-top:8px;font-style:normal;font-size:13px;
+  letter-spacing:.14em;text-transform:uppercase;color:#f2cf5c;font-weight:700}
+.celebration-test-note{border:1.5px dashed #d4af37;border-radius:12px;padding:10px 14px;color:#ffe9a8;
+  font-size:14px;line-height:1.5;margin:0 0 20px}
+@media (prefers-reduced-motion:reduce){.celebration-card{animation:none}}

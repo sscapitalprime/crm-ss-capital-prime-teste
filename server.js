@@ -513,6 +513,7 @@ function assertNoDuplicateSale(sale) {
   const norm = (v) => str(v).toUpperCase();
   if (!sale.administradoraId || !norm(sale.group) || !norm(sale.quota)) return;
   const dup = db.sales.some((other) => other.id !== sale.id
+    && !other.isTest
     && (other.status === 'aguardando' || other.status === 'aprovada')
     && other.administradoraId === sale.administradoraId
     && norm(other.group) === norm(sale.group)
@@ -535,9 +536,10 @@ function approvedIn(month) {
 function totalsBySeller(sales) {
   const map = new Map();
   for (const sale of sales) {
-    const t = map.get(sale.sellerId) || { total: 0, count: 0 };
+    const t = map.get(sale.sellerId) || { total: 0, count: 0, testTotal: 0, testCount: 0 };
     t.total += numOr(sale.value, 0);
     t.count += 1;
+    if (sale.isTest) { t.testTotal += numOr(sale.value, 0); t.testCount += 1; }
     map.set(sale.sellerId, t);
   }
   return map;
@@ -572,7 +574,9 @@ function buildState(user, month) {
     ...leads.map((l) => ({ type: 'lead', label: `Novo lead: ${l.name}`, at: l.createdAt })),
     ...sales.map((s) => ({
       type: 'sale',
-      label: `Venda ${s.status} — ${leadName(s.leadId)}`,
+      label: s.isTest
+        ? `🧪 Venda de teste (aprovada) — ${s.clientName || 'Cliente de teste'}`
+        : `Venda ${s.status} — ${leadName(s.leadId)}`,
       at: (s.review && s.review.at) || s.createdAt,
     })),
     ...activities.map((a) => ({ type: 'activity', label: `${a.type}: ${a.description}`, at: a.createdAt })),
@@ -583,11 +587,12 @@ function buildState(user, month) {
   const ranking = db.sellers
     .filter((s) => s.active || (cur.get(s.id) || {}).count > 0)
     .map((seller) => {
-      const t = cur.get(seller.id) || { total: 0, count: 0 };
+      const t = cur.get(seller.id) || { total: 0, count: 0, testTotal: 0, testCount: 0 };
       const p = prev.get(seller.id) || { total: 0, count: 0 };
       return {
         sellerId: seller.id, name: seller.name, teamId: seller.teamId,
         total: t.total, count: t.count, quotas: t.count,
+        testTotal: t.testTotal || 0, testCount: t.testCount || 0,
         goal: seller.goal, goalPct: pct(t.total, seller.goal),
         level: levelOf(t.total),
         growthPct: p.total > 0 ? Math.round(((t.total - p.total) / p.total) * 1000) / 10 : null,
@@ -597,16 +602,18 @@ function buildState(user, month) {
 
   const teamRanking = db.teams.map((team) => {
     const members = db.sellers.filter((s) => s.teamId === team.id);
-    let total = 0; let count = 0; let bestSellerId = null; let bestTotal = -1;
+    let total = 0; let count = 0; let testTotal = 0; let testCount = 0;
+    let bestSellerId = null; let bestTotal = -1;
     for (const member of members) {
       const t = cur.get(member.id) || { total: 0, count: 0 };
       total += t.total; count += t.count;
+      testTotal += t.testTotal || 0; testCount += t.testCount || 0;
       if (t.total > bestTotal) { bestTotal = t.total; bestSellerId = member.id; }
     }
     const teamGoal = team.goal > 0 ? team.goal
       : members.reduce((sum, m) => sum + numOr(m.goal, 0), 0);
     return {
-      teamId: team.id, name: team.name, total, count, quotas: count,
+      teamId: team.id, name: team.name, total, count, quotas: count, testTotal, testCount,
       goal: teamGoal, goalPct: pct(total, teamGoal),
       bestSellerId: members.length ? bestSellerId : null,
     };
@@ -654,6 +661,8 @@ function buildState(user, month) {
     leads, sales, surveys, activities,
     dashboard: {
       approvedTotal, approvedCount: approved.length, quotas: approved.length,
+      testCount: approved.filter((s) => s.isTest).length,
+      testTotal: approved.filter((s) => s.isTest).reduce((sum, s) => sum + numOr(s.value, 0), 0),
       goal, goalPct: pct(approvedTotal, goal),
       pendingCount: pending.length, preCheckPending, funnel, recent,
     },
@@ -874,6 +883,52 @@ route('POST', '/api/leads/:id/followup', (req, res, body, params) => {
 });
 
 // Vendas --------------------------------------------------------------------
+/**
+ * EXCEÇÃO DE TESTE (pedido do Flavio): só o gestor registra venda de teste
+ * para ver a Gamificação funcionando, sem documentos/CPF/grupo/cota e sem
+ * conferência do administrativo — nasce aprovada e conta no ranking.
+ * Fica marcada isTest em todo lugar e só pode ser excluída (não editada,
+ * não revisada, não vira venda real). A trava das vendas reais não muda.
+ */
+route('POST', '/api/sales/test', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pode registrar venda de teste.');
+  const sellerId = str(body.sellerId);
+  if (!sellerId || !db.sellers.some((s) => s.id === sellerId)) {
+    throw bad('Selecione o vendedor da venda de teste.');
+  }
+  const value = numField(body.value, 'Valor da venda de teste');
+  if (!value || value <= 0) throw bad('Informe o valor da venda de teste (maior que zero).');
+  const sale = {
+    id: uid(), leadId: null, sellerId, value,
+    clientName: capStr(body.clientName, 160, 'Cliente de teste') || 'Cliente de teste',
+    segment: enumOr(body.segment, SEGMENTS, 'veiculos', 'Segmento'),
+    date: todaySP(), group: '', quota: '', administradoraId: null,
+    bidPercent: null, bidValue: null, dm: null, entryValue: null,
+    installmentOriginal: null, installmentReduced: null,
+    status: 'aprovada', isTest: true, preCheckPending: false,
+    review: {
+      by: user.id, at: nowIso(),
+      reason: 'Venda de teste registrada pelo gestor para testar a Gamificação. Excluir depois do teste.',
+      checklist: { docs: false, preCheck: false, payment: false, receipt: false },
+    },
+    createdAt: nowIso(), updatedAt: nowIso(),
+  };
+  db.sales.push(sale);
+  saveDb();
+  return { status: 201, body: sale };
+});
+route('DELETE', '/api/sales/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pode excluir venda de teste.');
+  const sale = findOr404(db.sales, params.id, 'Venda');
+  if (!sale.isTest) {
+    throw forbidden('Só venda de teste pode ser excluída por aqui. Venda real não se apaga assim.');
+  }
+  db.sales = db.sales.filter((s) => s.id !== params.id);
+  saveDb();
+  return { ok: true, deletedTestSale: params.id };
+});
 route('POST', '/api/sales', (req, res, body) => {
   const user = requireUser(req);
   requireNotAdministrativo(user);
@@ -909,6 +964,7 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
   const user = requireUser(req);
   requireNotAdministrativo(user);
   const sale = findOr404(db.sales, params.id, 'Venda');
+  if (sale.isTest) throw new HttpError(409, 'Venda de teste não pode ser editada. Exclua a venda de teste e registre outra, se precisar.');
   assertOwns(user, sale.sellerId);
   let lead = findOr404(db.leads, sale.leadId, 'Lead');
   // Troca de lead: precisa existir; vendedor só para lead próprio.
@@ -958,6 +1014,7 @@ route('POST', '/api/sales/:id/resubmit', (req, res, body, params) => {
   const user = requireUser(req);
   requireNotAdministrativo(user);
   const sale = findOr404(db.sales, params.id, 'Venda');
+  if (sale.isTest) throw new HttpError(409, 'Venda de teste não passa por conferência. Ela já nasce aprovada só para o teste.');
   assertOwns(user, sale.sellerId);
   if (sale.status !== 'devolvida') throw new HttpError(409, 'Só venda devolvida pode ser reenviada.');
   const lead = findOr404(db.leads, sale.leadId, 'Lead');
@@ -980,6 +1037,7 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor', 'administrativo'], 'Só gestor ou administrativo pode revisar vendas.');
   const sale = findOr404(db.sales, params.id, 'Venda');
+  if (sale.isTest) throw new HttpError(409, 'Venda de teste não passa por conferência do administrativo.');
   if (sale.status !== 'aguardando') throw new HttpError(409, 'Esta venda não está aguardando revisão.');
   const decision = enumOr(body.decision, ['aprovada', 'devolvida'], null, 'Decisão');
   if (!decision) throw bad('Informe a decisão: aprovada ou devolvida.');

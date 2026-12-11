@@ -419,11 +419,21 @@ function syncSellerUserPhoto(seller, photo) {
   seller.photo = photo;
   for (const u of db.users) if (u.sellerId === seller.id) u.photo = photo;
 }
+function birthDateOrEmpty(value, label) {
+  if (value === undefined) return undefined;
+  const date = capStr(value, 10, label);
+  if (!date) return '';
+  if (!isDateStr(date)) throw bad(`${label} inválida.`);
+  if (date > todaySP()) throw bad(`${label} não pode ser futura.`);
+  return date;
+}
 function sanitizeSpouse(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const spouse = {
     name: capStr(raw.name, 160, 'Nome do cônjuge'), phone: capStr(raw.phone, 32, 'Telefone do cônjuge'),
     email: capStr(raw.email, 254, 'E-mail do cônjuge').toLowerCase(), cpf: digits(raw.cpf).slice(0, 11),
+    rg: capStr(raw.rg, 32, 'RG do cônjuge'),
+    birthDate: birthDateOrEmpty(raw.birthDate, 'Data de nascimento do cônjuge') || '',
   };
   return Object.values(spouse).some(Boolean) ? spouse : null;
 }
@@ -436,6 +446,26 @@ function applyLeadFields(lead, body, user) {
   set('phone', body.phone !== undefined ? capStr(body.phone, 32, 'Telefone') : undefined);
   set('email', body.email !== undefined ? capStr(body.email, 254, 'E-mail').toLowerCase() : undefined);
   set('cpf', body.cpf !== undefined ? digits(body.cpf).slice(0, 11) : undefined);
+  // Campos da Ficha Cadastral (preenchidos pelo administrativo junto à
+  // administradora): ficam salvos no cliente, sem virar trava nova.
+  set('rg', body.rg !== undefined ? capStr(body.rg, 32, 'RG') : undefined);
+  set('rgIssuer', body.rgIssuer !== undefined ? capStr(body.rgIssuer, 64, 'Órgão emissor do RG') : undefined);
+  set('birthDate', birthDateOrEmpty(body.birthDate, 'Data de nascimento'));
+  set('profession', body.profession !== undefined ? capStr(body.profession, 120, 'Profissão') : undefined);
+  set('monthlyIncome', body.monthlyIncome !== undefined
+    ? numField(body.monthlyIncome, 'Renda mensal') : undefined);
+  set('address', body.address !== undefined ? capStr(body.address, 200, 'Endereço') : undefined);
+  set('addressNumber', body.addressNumber !== undefined
+    ? capStr(body.addressNumber, 32, 'Número do endereço') : undefined);
+  set('addressComplement', body.addressComplement !== undefined
+    ? capStr(body.addressComplement, 120, 'Complemento do endereço') : undefined);
+  set('neighborhood', body.neighborhood !== undefined ? capStr(body.neighborhood, 120, 'Bairro') : undefined);
+  set('city', body.city !== undefined ? capStr(body.city, 120, 'Cidade') : undefined);
+  set('state', body.state !== undefined
+    ? capStr(body.state, 2, 'UF').toUpperCase() : undefined);
+  set('zipCode', body.zipCode !== undefined ? digits(body.zipCode).slice(0, 8) : undefined);
+  if (lead.state && !/^[A-Z]{2}$/.test(lead.state)) throw bad('UF inválida. Use a sigla com 2 letras.');
+  if (lead.zipCode && lead.zipCode.length !== 8) throw bad('CEP inválido. Informe os 8 dígitos.');
   set('maritalStatus', body.maritalStatus !== undefined
     ? enumOr(body.maritalStatus, MARITAL, 'solteiro', 'Estado civil') : undefined);
   if (body.spouse !== undefined) lead.spouse = sanitizeSpouse(body.spouse);
@@ -466,7 +496,10 @@ function applyLeadFields(lead, body, user) {
 }
 function newLead(body, user) {
   const lead = {
-    id: uid(), name: '', phone: '', email: '', cpf: '', maritalStatus: 'solteiro',
+    id: uid(), name: '', phone: '', email: '', cpf: '', rg: '', rgIssuer: '',
+    birthDate: '', profession: '', monthlyIncome: null,
+    address: '', addressNumber: '', addressComplement: '', neighborhood: '',
+    city: '', state: '', zipCode: '', maritalStatus: 'solteiro',
     spouse: null, segment: 'outros', credit: 0, source: 'captacao_propria',
     stage: 'novo', sellerId: null, administradoraId: null, group: '', quota: '',
     nextContact: null, notes: '', createdAt: nowIso(), updatedAt: nowIso(),
@@ -880,6 +913,142 @@ route('POST', '/api/leads/:id/followup', (req, res, body, params) => {
   lead.updatedAt = nowIso();
   saveDb();
   return lead;
+});
+
+// Ficha cadastral -----------------------------------------------------------
+/**
+ * A ficha é da SS Capital Prime (não é dentro do sistema da administradora):
+ * o administrativo abre a ficha no nosso CRM e usa os dados organizados
+ * como guia/fonte enquanto preenche no sistema da administradora.
+ * Gestor e administrativo preenchem; vendedor só vê a dos próprios clientes.
+ * Preencher RG/nascimento/endereço não mexe na aprovação; mudar dado
+ * crítico de venda já aprovada devolve a venda para nova conferência.
+ */
+const FICHA_LEAD_KEYS = [
+  'name', 'phone', 'email', 'cpf', 'rg', 'rgIssuer', 'birthDate', 'profession',
+  'monthlyIncome', 'address', 'addressNumber', 'addressComplement',
+  'neighborhood', 'city', 'state', 'zipCode', 'maritalStatus', 'spouse',
+  'segment', 'credit', 'administradoraId', 'group', 'quota', 'notes',
+];
+const FICHA_SALE_KEYS = [
+  'value', 'segment', 'date', 'group', 'quota', 'administradoraId',
+  'bidPercent', 'dm', 'entryValue', 'installmentOriginal', 'installmentReduced',
+];
+/* Completar cadastro (RG, nascimento, endereço...) não reabre a aprovação. */
+const FICHA_NON_CRITICAL_LEAD_KEYS = new Set([
+  'rg', 'rgIssuer', 'birthDate', 'profession', 'monthlyIncome', 'address',
+  'addressNumber', 'addressComplement', 'neighborhood', 'city', 'state',
+  'zipCode', 'notes',
+]);
+function pickKeys(raw, keys) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of keys) if (raw[key] !== undefined) out[key] = raw[key];
+  return out;
+}
+function fichaSaleFor(lead, saleId) {
+  const sales = db.sales.filter((s) => s.leadId === lead.id && !s.isTest);
+  if (saleId) {
+    const sale = sales.find((s) => s.id === saleId);
+    if (!sale) throw notFound('Venda não encontrada para este cliente.');
+    return sale;
+  }
+  return sales.slice().sort((a, b) => String(b.updatedAt || b.createdAt || '')
+    .localeCompare(String(a.updatedAt || a.createdAt || '')))[0] || null;
+}
+function fichaPayload(user, lead, sale, extra = {}) {
+  const checklist = (sale && sale.review && sale.review.checklist) || {};
+  const docStatus = (done) => (!sale ? 'sem_venda' : done ? 'conferido' : 'a_conferir');
+  const seller = db.sellers.find((s) => s.id === ((sale && sale.sellerId) || lead.sellerId));
+  const administradora = db.administradoras.find((a) => a.id
+    === ((sale && sale.administradoraId) || lead.administradoraId));
+  return {
+    lead, sale: sale || null,
+    seller: seller ? { id: seller.id, name: seller.name } : null,
+    administradora: administradora
+      ? { id: administradora.id, name: administradora.name } : null,
+    canEdit: isGestor(user) || isAdministrativo(user),
+    missing: sale ? closingMissing(lead, sale) : [],
+    documents: [
+      { key: 'documento_pessoal', label: 'Documento pessoal', status: docStatus(checklist.docs) },
+      { key: 'comprovante_residencia', label: 'Comprovante de residência', status: docStatus(checklist.docs) },
+      { key: 'comprovante_renda', label: 'Comprovante de renda', status: docStatus(checklist.docs) },
+      { key: 'contrato_proposta', label: 'Contrato ou proposta assinada', status: docStatus(checklist.docs) },
+      { key: 'comprovante_pagamento', label: 'Comprovante de pagamento', status: docStatus(checklist.receipt) },
+      {
+        key: 'pre_checagem', label: 'Áudio da pré-checagem',
+        status: !sale ? 'sem_venda' : sale.preCheckPending ? 'a_conferir' : 'conferido',
+      },
+    ],
+    ...extra,
+  };
+}
+route('GET', '/api/leads/:id/ficha', (req, res, body, params, query) => {
+  const user = requireUser(req);
+  const lead = findOr404(db.leads, params.id, 'Cliente');
+  assertOwns(user, lead.sellerId); // vendedor: só a ficha dos próprios clientes
+  const sale = fichaSaleFor(lead, str(query.get('saleId')));
+  return fichaPayload(user, lead, sale);
+});
+route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'],
+    'Só o gestor ou o administrativo pode preencher a ficha cadastral.');
+  const lead = findOr404(db.leads, params.id, 'Cliente');
+  const sale = fichaSaleFor(lead, str(body.saleId || query.get('saleId')));
+  const leadPatch = pickKeys(body.lead, FICHA_LEAD_KEYS);
+  const salePatch = pickKeys(body.sale, FICHA_SALE_KEYS);
+  if (!sale && Object.keys(salePatch).length) {
+    throw bad('Este cliente ainda não tem venda registrada para preencher os dados da venda.');
+  }
+  // Trabalha em cópias: erro de validação/trava não deixa nada pela metade.
+  const nextLead = structuredClone(lead);
+  const nextSale = sale ? structuredClone(sale) : null;
+  const beforeLead = structuredClone(lead);
+  const beforeSale = sale ? structuredClone(sale) : null;
+  applyLeadFields(nextLead, leadPatch, user);
+  if (!nextLead.name) throw bad('Informe o nome completo do cliente.');
+  if (nextSale) applySaleFields(nextSale, salePatch, nextLead);
+  if (nextSale) {
+    // A trava continua valendo: ficha de venda não pode ficar incompleta.
+    assertClosingComplete(nextLead, nextSale);
+    assertNoDuplicateSale(nextSale);
+  }
+  const changed = (before, after, keys) => keys.some((key) => JSON.stringify(
+    before ? before[key] ?? null : null) !== JSON.stringify(after ? after[key] ?? null : null));
+  const spouseMatters = ['casado', 'uniao_estavel'].includes(beforeLead.maritalStatus)
+    || ['casado', 'uniao_estavel'].includes(nextLead.maritalStatus);
+  const criticalLeadChange = changed(beforeLead, nextLead,
+    FICHA_LEAD_KEYS.filter((key) => !FICHA_NON_CRITICAL_LEAD_KEYS.has(key)
+      && key !== 'spouse'))
+    || (spouseMatters && JSON.stringify((beforeLead.spouse && {
+      name: beforeLead.spouse.name || null, phone: beforeLead.spouse.phone || null,
+      email: beforeLead.spouse.email || null, cpf: beforeLead.spouse.cpf || null,
+    }) || null) !== JSON.stringify((nextLead.spouse && {
+      name: nextLead.spouse.name || null, phone: nextLead.spouse.phone || null,
+      email: nextLead.spouse.email || null, cpf: nextLead.spouse.cpf || null,
+    }) || null));
+  const saleChange = nextSale ? changed(beforeSale, nextSale, FICHA_SALE_KEYS) : false;
+  let reopenedReview = false;
+  if (nextSale && nextSale.status === 'aprovada' && (criticalLeadChange || saleChange)) {
+    nextSale.status = 'aguardando';
+    nextSale.review = null;
+    nextSale.preCheckPending = true;
+    reopenedReview = true;
+  }
+  if (nextSale && nextSale.status !== 'devolvida') {
+    nextLead.group = nextSale.group;
+    nextLead.quota = nextSale.quota;
+    nextLead.administradoraId = nextSale.administradoraId;
+  }
+  nextLead.updatedAt = nowIso();
+  Object.assign(lead, nextLead);
+  if (sale) {
+    nextSale.updatedAt = nowIso();
+    Object.assign(sale, nextSale);
+  }
+  saveDb();
+  return fichaPayload(user, lead, sale, { reopenedReview });
 });
 
 // Vendas --------------------------------------------------------------------

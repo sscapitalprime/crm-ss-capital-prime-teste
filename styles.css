@@ -983,3 +983,79 @@ body.dark .badge-test{color:#3a2c02}
 .celebration-test-note{border:1.5px dashed #d4af37;border-radius:12px;padding:10px 14px;color:#ffe9a8;
   font-size:14px;line-height:1.5;margin:0 0 20px}
 @media (prefers-reduced-motion:reduce){.celebration-card{animation:none}}
+
+/* ---------- Ficha cadastral (guia junto à administradora) ---------- */
+.ficha-hero{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;
+  background:linear-gradient(120deg,var(--navy),var(--navy2));color:#fff;
+  border:1px solid #263d6e;border-radius:16px;padding:17px 19px;margin-bottom:14px;
+  box-shadow:var(--shadow-sm)}
+.ficha-hero .who{flex:1 1 260px;min-width:0}
+.ficha-hero .who strong{font-size:21px;color:var(--gold2);overflow-wrap:anywhere}
+.ficha-hero .who small{display:block;color:#dbe6f7;margin-top:3px;line-height:1.45;overflow-wrap:anywhere}
+.ficha-toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:14px 0 4px}
+.ficha-toolbar .spacer{flex:1}
+.ficha-note{margin:2px 0 10px}
+.ficha-grid{display:grid;grid-template-columns:1fr 1fr;gap:13px 16px;margin-bottom:8px}
+.ficha-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ficha-field.full{grid-column:1/-1}
+.ficha-field label{font-weight:700;font-size:13.5px;color:var(--muted);
+  text-transform:uppercase;letter-spacing:.04em}
+.ficha-control{display:flex;gap:8px;align-items:stretch;min-width:0}
+.ficha-control input,.ficha-control select,.ficha-control textarea{flex:1 1 auto;min-width:0;
+  width:100%;padding:11px 13px;border:1.5px solid var(--line);border-radius:12px;
+  background:#fbfdff;min-height:46px}
+.ficha-control textarea{min-height:84px;resize:vertical}
+.ficha-control input:focus,.ficha-control select:focus,.ficha-control textarea:focus{
+  border-color:var(--royal);outline:3px solid rgba(20,71,200,.18);background:#fff}
+.ficha-value{flex:1 1 auto;min-width:0;display:flex;align-items:center;padding:11px 13px;
+  border:1.5px solid var(--line);border-radius:12px;background:#f4f8fe;min-height:46px;
+  font-weight:600;overflow-wrap:anywhere;font-variant-numeric:lining-nums tabular-nums}
+.ficha-value.empty{color:var(--muted);font-weight:500;font-style:italic}
+.ficha-copy{flex:0 0 auto;border:1.5px solid var(--gold);border-radius:12px;
+  background:linear-gradient(180deg,#fff8e2,#fff3d6);color:#5c4303;font-weight:800;
+  font-size:13px;padding:0 14px;min-height:46px}
+.ficha-copy:hover{background:linear-gradient(180deg,#ffeeb0,#ffe27a)}
+.ficha-docs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.ficha-doc{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  background:#f4f8fe;border:1px solid var(--line);border-radius:13px;padding:12px 15px;
+  font-weight:600;min-width:0}
+.ficha-doc span:first-child{overflow-wrap:anywhere}
+body.dark .ficha-control input,body.dark .ficha-control select,body.dark .ficha-control textarea{
+  background:#0c1a31;border-color:var(--line);color:var(--ink)}
+body.dark .ficha-control input:focus,body.dark .ficha-control select:focus,
+body.dark .ficha-control textarea:focus{background:#0f2140;border-color:#4d83f5}
+body.dark .ficha-value,body.dark .ficha-doc{background:#0e1e38;border-color:var(--line)}
+body.dark .ficha-copy{background:#2a2110;color:#f2cf5c;border-color:#8a6d1c}
+@media (max-width:760px){
+  .ficha-grid,.ficha-docs{grid-template-columns:1fr}
+  .ficha-toolbar .btn{flex:1 1 auto;min-height:44px}
+  .ficha-copy{min-height:46px;padding:0 12px}
+  .ficha-hero{padding:15px 16px}
+}
+
+/* ---------- Impressão / PDF da ficha (layout limpo A4) ---------- */
+#print-root{display:none}
+@media print{
+  @page{size:A4;margin:14mm}
+  body.printing-ficha{padding:0!important;background:#fff!important}
+  body.printing-ficha #app,body.printing-ficha #modal-root,
+  body.printing-ficha #toast-root{display:none!important}
+  body.printing-ficha #print-root{display:block!important}
+  .print-sheet{font-family:"Segoe UI",system-ui,Arial,sans-serif;color:#12233f}
+  .print-sheet header{background:#0a1428;color:#fff;border-radius:10px;
+    padding:16px 20px;margin-bottom:16px}
+  .print-logo{font-family:Georgia,"Times New Roman",serif;font-size:30px;
+    font-weight:800;color:#f2cf5c;letter-spacing:.04em}
+  .print-logo span{color:#e8edf5;font-size:22px;letter-spacing:.14em}
+  .print-sheet header p{margin:4px 0 0;letter-spacing:.28em;font-size:10px;color:#dbe6f7}
+  .print-sheet h1{font-size:24px;margin:0 0 4px}
+  .print-sub{color:#5b6b82;margin:0 0 16px;font-size:12.5px}
+  .print-sheet h2{font-size:15px;margin:18px 0 8px;color:#0e35a0;
+    border-bottom:2px solid #d4af37;padding-bottom:5px;break-after:avoid}
+  .print-sheet table{width:100%;border-collapse:collapse;font-size:13px}
+  .print-sheet th,.print-sheet td{border:1px solid #d8e4f2;padding:7px 10px;
+    text-align:left;vertical-align:top;overflow-wrap:anywhere}
+  .print-sheet th{width:38%;background:#f4f8fe;color:#3d4657;font-weight:700}
+  .print-sheet footer{margin-top:22px;text-align:center;color:#5b6b82;
+    font-size:12px;border-top:1px solid #d8e4f2;padding-top:12px}
+}

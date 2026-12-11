@@ -1160,6 +1160,7 @@ function leadCardHtml(l, prePending) {
         : `<span class="badge badge-royal">Etapa: ${esc(STAGES[l.stage] || l.stage)}</span>`}
       <span class="spacer"></span>
       ${l.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, msg))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}
+      <button class="btn btn-royal btn-sm" data-action="ficha-lead" data-id="${esc(l.id)}">Ficha cadastral</button>
       ${canWrite() ? `<button class="btn btn-ghost btn-sm" data-action="survey-for-lead" data-id="${esc(l.id)}">Levantamento</button>
       <button class="btn btn-ghost btn-sm" data-action="sale-for-lead" data-id="${esc(l.id)}">Fechamento ganho</button>
       <button class="btn btn-ghost btn-sm" data-action="edit-lead" data-id="${esc(l.id)}">Editar</button>` : ""}
@@ -1398,7 +1399,10 @@ function saleCardHtml(sale, opts) {
       ? (isGestor() ? `<div class="record-actions"><span class="spacer"></span>
           <button class="btn btn-danger btn-sm" data-action="delete-test-sale" data-id="${esc(sale.id)}">Excluir venda de teste</button>
         </div>` : "")
-      : !canWrite() ? "" : `<div class="record-actions"><span class="spacer"></span>
+      : !canWrite() ? (sale.leadId ? `<div class="record-actions"><span class="spacer"></span>
+      <button class="btn btn-royal btn-sm" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>
+    </div>` : "") : `<div class="record-actions"><span class="spacer"></span>
+      ${sale.leadId ? `<button class="btn btn-royal btn-sm" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>` : ""}
       ${sale.status === "devolvida" ? `<button class="btn btn-gold btn-sm" data-action="resubmit-sale" data-id="${esc(sale.id)}">Corrigir e reenviar</button>` : ""}
       <button class="btn btn-ghost btn-sm" data-action="edit-sale" data-id="${esc(sale.id)}">Editar venda</button>
     </div>`}
@@ -1590,7 +1594,7 @@ function viewAdministrativo() {
   return `
   <section class="admin-hero">${icon("administrativo")}
     <div><h3>Conferência do administrativo</h3>
-    <p>Antes de a venda entrar na Gamificação, no ranking e nas metas, o administrativo confere a <strong>documentação</strong>, a <strong>pré-checagem</strong>, se o <strong>pagamento foi feito</strong> e o <strong>comprovante de pagamento</strong>. Aprovada, a venda conta; devolvida, volta ao vendedor com o motivo para corrigir e reenviar.</p></div>
+    <p>Antes de a venda entrar na Gamificação, no ranking e nas metas, o administrativo confere a <strong>documentação</strong>, a <strong>pré-checagem</strong>, se o <strong>pagamento foi feito</strong> e o <strong>comprovante de pagamento</strong>. Aprovada, a venda conta; devolvida, volta ao vendedor com o motivo para corrigir e reenviar. A <strong>ficha cadastral</strong> é da SS Capital Prime: abra aqui e use os dados como guia enquanto preenche no sistema da administradora.</p></div>
   </section>
   <div class="admin-stats">
     <div class="admin-stat warn"><span class="admin-stat-num">${fmtNum(queue.length)}</span><span class="admin-stat-label">Aguardando conferência</span></div>
@@ -1601,6 +1605,7 @@ function viewAdministrativo() {
   ${queue.length ? `<div class="grid grid-2">${queue.map((sale) => `
       <div>${saleCardHtml(sale, { actions: false })}
       <div class="record-actions" style="margin-top:10px">
+        ${sale.leadId ? `<button class="btn btn-royal" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>` : ""}
         ${canReview()
           ? `<button class="btn btn-gold" data-action="review-sale" data-id="${esc(sale.id)}">Conferir e decidir</button>`
           : `<span class="badge badge-gray">Aguardando o administrativo conferir</span>`}
@@ -1633,7 +1638,11 @@ function reviewModal(sale) {
       <div><dt>DM / Entrada</dt><dd>${sale.dm == null ? "—" : fmtMoney(sale.dm)} / ${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
       <div><dt>Parcelas</dt><dd>${fmtMoney(sale.installmentOriginal)} → ${fmtMoney(sale.installmentReduced)}</dd></div>
       <div><dt>Pré-checagem</dt><dd>${sale.preCheckPending ? "Pendente (alerta ativo)" : "Conferida"}</dd></div>
-    </dl></div>
+    </dl>
+    ${sale.leadId ? `<div class="record-actions" style="margin-top:12px">
+      <button type="button" class="btn btn-royal btn-sm" id="rv-ficha">Abrir ficha cadastral</button>
+      <span class="small muted">Guia da SS Capital Prime para preencher junto à administradora.</span>
+    </div>` : ""}</div>
     <form id="review-form" novalidate>
       <div class="form-section" style="margin-top:18px">Lista de conferência</div>
       <div class="checklist">
@@ -1687,6 +1696,339 @@ function reviewModal(sale) {
   };
   $("#review-form", root).addEventListener("submit", (ev) => { ev.preventDefault(); decide("aprovada"); });
   $("#rv-return", root).addEventListener("click", () => decide("devolvida"));
+  const fichaBtn = $("#rv-ficha", root);
+  if (fichaBtn) fichaBtn.addEventListener("click", () => fichaModal(sale.leadId, sale.id));
+}
+
+/* ============================================================
+   FICHA CADASTRAL — guia do administrativo junto à administradora
+   A ficha é da SS Capital Prime: os dados ficam organizados aqui
+   para copiar/preencher no sistema da administradora, sem redigitar.
+   Gestor e administrativo preenchem; vendedor só vê a dos próprios.
+   ============================================================ */
+const fichaFieldId = (path) => "ficha-" + path.replace(/[^a-z0-9]+/gi, "-");
+function fichaGet(data, path) {
+  return path.split(".").reduce((obj, key) => (obj == null ? null : obj[key]), data);
+}
+function fichaSections(data) {
+  const sale = data.sale;
+  const saleOrLead = (key) => (sale ? "sale." + key : "lead." + key);
+  return [
+    { title: "Dados pessoais", fields: [
+      { path: "lead.name", label: "Nome completo", type: "text" },
+      { path: "lead.cpf", label: "CPF", type: "cpf" },
+      { path: "lead.rg", label: "RG", type: "text" },
+      { path: "lead.rgIssuer", label: "Órgão emissor do RG", type: "text" },
+      { path: "lead.birthDate", label: "Data de nascimento", type: "date" },
+      { path: "lead.maritalStatus", label: "Estado civil", type: "select", options: MARITAL },
+      { path: "lead.profession", label: "Profissão", type: "text" },
+      { path: "lead.monthlyIncome", label: "Renda mensal (R$)", type: "money" }
+    ] },
+    { title: "Contato e endereço", fields: [
+      { path: "lead.phone", label: "Telefone / WhatsApp", type: "phone" },
+      { path: "lead.email", label: "E-mail", type: "email" },
+      { path: "lead.address", label: "Endereço", type: "text" },
+      { path: "lead.addressNumber", label: "Número", type: "text" },
+      { path: "lead.addressComplement", label: "Complemento", type: "text" },
+      { path: "lead.neighborhood", label: "Bairro", type: "text" },
+      { path: "lead.city", label: "Cidade", type: "text" },
+      { path: "lead.state", label: "UF", type: "text" },
+      { path: "lead.zipCode", label: "CEP", type: "zip" }
+    ] },
+    { title: "Cônjuge", fields: [
+      { path: "lead.spouse.name", label: "Nome do cônjuge", type: "text" },
+      { path: "lead.spouse.cpf", label: "CPF do cônjuge", type: "cpf" },
+      { path: "lead.spouse.rg", label: "RG do cônjuge", type: "text" },
+      { path: "lead.spouse.birthDate", label: "Nascimento do cônjuge", type: "date" },
+      { path: "lead.spouse.phone", label: "Telefone do cônjuge", type: "phone" },
+      { path: "lead.spouse.email", label: "E-mail do cônjuge", type: "email" }
+    ] },
+    { title: "Dados da venda", fields: [
+      { path: "seller.name", label: "Vendedor responsável", type: "readonly" },
+      { path: saleOrLead("administradoraId"), label: "Administradora", type: "adm" },
+      { path: saleOrLead("segment"), label: "Segmento", type: "select", options: SEGMENTS },
+      { path: "lead.credit", label: "Crédito desejado (R$)", type: "money" },
+      ...(sale ? [
+        { path: "sale.value", label: "Valor da venda / crédito (R$)", type: "money" },
+        { path: "sale.group", label: "Grupo", type: "text" },
+        { path: "sale.quota", label: "Cota", type: "text" },
+        { path: "sale.bidPercent", label: "Lance (%)", type: "percent" },
+        { path: "sale.bidValue", label: "Valor estimado do lance", type: "readonly", format: "money" },
+        { path: "sale.dm", label: "DM (R$)", type: "money" },
+        { path: "sale.entryValue", label: "Valor de entrada (R$)", type: "money" },
+        { path: "sale.installmentOriginal", label: "Parcela original (R$)", type: "money" },
+        { path: "sale.installmentReduced", label: "Parcela reduzida (R$)", type: "money" },
+        { path: "sale.date", label: "Data da venda", type: "date" },
+        { path: "sale.status", label: "Situação no CRM", type: "readonly", format: "saleStatus" }
+      ] : [
+        { path: "lead.group", label: "Grupo", type: "text" },
+        { path: "lead.quota", label: "Cota", type: "text" }
+      ])
+    ] },
+    { title: "Observações", fields: [
+      { path: "lead.notes", label: "Observações", type: "textarea", full: true }
+    ] }
+  ];
+}
+function fichaDisplay(field, raw) {
+  if (raw == null || raw === "") return "";
+  if (field.type === "money" || field.format === "money") return fmtMoney(raw);
+  if (field.type === "cpf") return maskCpf(raw);
+  if (field.type === "phone") return maskPhone(raw);
+  if (field.type === "zip") {
+    const d = onlyDigits(raw);
+    return d.length === 8 ? d.slice(0, 5) + "-" + d.slice(5) : String(raw);
+  }
+  if (field.type === "date") return fmtDate(raw);
+  if (field.type === "percent") return fmtPct(raw);
+  if (field.type === "select") return (field.options && field.options[raw]) || String(raw);
+  if (field.type === "adm") {
+    const adm = admById(raw);
+    return adm ? adm.name : String(raw);
+  }
+  if (field.format === "saleStatus") return (SALE_STATUS[raw] || [raw])[0];
+  return String(raw);
+}
+function fichaInputHtml(field, data) {
+  const id = fichaFieldId(field.path);
+  const raw = fichaGet(data, field.path);
+  if (!data.canEdit || field.type === "readonly") {
+    const display = fichaDisplay(field, raw);
+    return `<div class="ficha-value${display ? "" : " empty"}" id="${id}">${esc(display || "Não informado")}</div>`;
+  }
+  if (field.type === "select")
+    return `<select id="${id}" data-ficha-path="${esc(field.path)}">${optionsHtml(field.options, raw || "")}</select>`;
+  if (field.type === "adm")
+    return `<select id="${id}" data-ficha-path="${esc(field.path)}">${admOptions(raw)}</select>`;
+  if (field.type === "textarea")
+    return `<textarea id="${id}" data-ficha-path="${esc(field.path)}" placeholder="Combinados, prazos, detalhes para a administradora…">${esc(raw || "")}</textarea>`;
+  if (field.type === "money")
+    return `<input id="${id}" data-ficha-path="${esc(field.path)}" data-mask="money" value="${esc(moneyInputValue(raw))}" placeholder="0,00" autocomplete="off">`;
+  if (field.type === "date")
+    return `<input id="${id}" data-ficha-path="${esc(field.path)}" type="date" value="${esc(raw ? String(raw).slice(0, 10) : "")}">`;
+  if (field.type === "cpf")
+    return `<input id="${id}" data-ficha-path="${esc(field.path)}" data-mask="cpf" value="${esc(maskCpf(raw))}" placeholder="000.000.000-00">`;
+  if (field.type === "phone")
+    return `<input id="${id}" data-ficha-path="${esc(field.path)}" data-mask="phone" value="${esc(maskPhone(raw))}" placeholder="(94) 99999-9999">`;
+  if (field.type === "percent")
+    return `<input id="${id}" data-ficha-path="${esc(field.path)}" type="number" min="0" max="100" step="0.1" value="${raw == null ? "" : esc(raw)}" placeholder="Ex.: 30">`;
+  if (field.type === "zip")
+    return `<input id="${id}" data-ficha-path="${esc(field.path)}" inputmode="numeric" value="${esc(fichaDisplay(field, raw))}" placeholder="00000-000">`;
+  return `<input id="${id}" data-ficha-path="${esc(field.path)}" type="${field.type === "email" ? "email" : "text"}" value="${esc(raw || "")}">`;
+}
+function fichaCurrentDisplay(root, data, field) {
+  const el = $("#" + fichaFieldId(field.path), root);
+  if (!el || el.tagName === "DIV") return fichaDisplay(field, fichaGet(data, field.path));
+  if (field.type === "money") return el.value ? fmtMoney(parseMoney(el.value)) : "";
+  if (field.type === "select" || field.type === "adm")
+    return el.options[el.selectedIndex] ? el.options[el.selectedIndex].textContent.trim() : "";
+  if (field.type === "date") return el.value ? fmtDate(el.value) : "";
+  if (field.type === "percent") return el.value ? fmtPct(parseFloat(el.value.replace(",", "."))) : "";
+  return el.value.trim();
+}
+function fichaText(root, data) {
+  const lines = [
+    "FICHA CADASTRAL — SS CAPITAL PRIME",
+    "Cliente: " + (fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "—"),
+    ""
+  ];
+  for (const section of fichaSections(data)) {
+    lines.push(section.title.toUpperCase());
+    for (const field of section.fields)
+      lines.push(field.label + ": " + (fichaCurrentDisplay(root, data, field) || "Não informado"));
+    lines.push("");
+  }
+  lines.push("DOCUMENTOS E LISTA DE CONFERÊNCIA");
+  for (const doc of data.documents || [])
+    lines.push(doc.label + ": " + (doc.status === "conferido" ? "Conferido"
+      : doc.status === "sem_venda" ? "Sem venda registrada" : "A conferir"));
+  return lines.join("\n");
+}
+async function copyText(text, successMsg) {
+  if (!text) { toast("Nada para copiar: o campo está vazio.", true); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed"; area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand && document.execCommand("copy");
+    area.remove();
+    if (!ok) { toast("Não consegui copiar automaticamente. Selecione o texto e copie manualmente.", true); return; }
+  }
+  toast(successMsg);
+}
+function printFicha(root, data) {
+  let printRoot = $("#print-root");
+  if (!printRoot) {
+    printRoot = document.createElement("div");
+    printRoot.id = "print-root";
+    document.body.appendChild(printRoot);
+  }
+  const sections = fichaSections(data).map((section) => `
+    <h2>${esc(section.title)}</h2>
+    <table>${section.fields.map((field) => `<tr>
+      <th>${esc(field.label)}</th>
+      <td>${esc(fichaCurrentDisplay(root, data, field) || "Não informado")}</td></tr>`).join("")}
+    </table>`).join("");
+  const docs = (data.documents || []).map((doc) => `<tr>
+    <th>${esc(doc.label)}</th>
+    <td>${doc.status === "conferido" ? "Conferido" : doc.status === "sem_venda" ? "Sem venda registrada" : "A conferir"}</td></tr>`).join("");
+  printRoot.innerHTML = `<div class="print-sheet">
+    <header><div class="print-logo">SS <span>CAPITAL PRIME</span></div>
+      <p>SOLUÇÕES EM CONSÓRCIO · Ficha cadastral</p></header>
+    <h1>${esc(fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "Cliente")}</h1>
+    <p class="print-sub">Ficha da SS Capital Prime para preenchimento junto à administradora · Emitida em ${esc(fmtDateTime(new Date().toISOString()))}</p>
+    ${sections}
+    <h2>Documentos e lista de conferência</h2>
+    <table>${docs}</table>
+    <footer>SS Capital Prime — Soluções em Consórcio · Realizando sonhos, conquistando você!</footer>
+  </div>`;
+  document.body.classList.add("printing-ficha");
+  const cleanup = () => {
+    document.body.classList.remove("printing-ficha");
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+  setTimeout(() => { window.print(); setTimeout(cleanup, 600); }, 60);
+}
+function fichaCollect(root, data) {
+  const lead = {}, sale = {};
+  const setPath = (obj, path, value) => {
+    const parts = path.split(".");
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) cur = cur[parts[i]] = cur[parts[i]] || {};
+    cur[parts[parts.length - 1]] = value;
+  };
+  for (const section of fichaSections(data)) {
+    for (const field of section.fields) {
+      if (field.type === "readonly") continue;
+      const el = $("#" + fichaFieldId(field.path), root);
+      if (!el || el.tagName === "DIV") continue;
+      let value = el.value.trim();
+      if (field.type === "money") value = value ? parseMoney(value) : null;
+      else if (field.type === "percent") value = value ? parseFloat(value.replace(",", ".")) : null;
+      else if (field.type === "cpf" || field.type === "phone" || field.type === "zip")
+        value = onlyDigits(value);
+      else if (field.path === "lead.state") value = value.toUpperCase();
+      if (field.path.startsWith("lead.")) setPath(lead, field.path.slice(5), value);
+      else if (field.path.startsWith("sale.")) setPath(sale, field.path.slice(5), value);
+    }
+  }
+  return { lead, sale, saleId: data.sale ? data.sale.id : null };
+}
+function renderFicha(root, data) {
+  const lead = data.lead, sale = data.sale;
+  const statusBadge = sale
+    ? `<span class="badge ${(SALE_STATUS[sale.status] || ["", "badge-gray"])[1]}">${esc((SALE_STATUS[sale.status] || [sale.status])[0])}</span>`
+    : `<span class="badge badge-gray">Sem venda registrada</span>`;
+  const docBadge = (doc) => doc.status === "conferido"
+    ? `<span class="badge badge-ok">✓ Conferido</span>`
+    : doc.status === "sem_venda"
+      ? `<span class="badge badge-gray">Sem venda registrada</span>`
+      : `<span class="badge badge-warn">A conferir</span>`;
+  $(".modal-body", root).innerHTML = `
+  <div class="ficha-hero">
+    <div class="who"><strong>${esc(lead.name)}</strong>
+      <small>${esc(data.administradora ? data.administradora.name : "Administradora a definir")}
+      ${sale && (sale.group || sale.quota) ? " · Grupo " + esc(sale.group || "—") + " · Cota " + esc(sale.quota || "—") : ""}
+      ${data.seller ? " · Vendedor: " + esc(data.seller.name) : ""}</small></div>
+    ${statusBadge}
+  </div>
+  <p class="form-note">Ficha da <strong>SS Capital Prime</strong>: use os dados abaixo como guia enquanto preenche no sistema da administradora. Copie campo a campo ou a ficha inteira, sem redigitar.${data.canEdit ? " Complete o que faltar (RG, nascimento, endereço…) e salve: fica guardado no cadastro do cliente." : " Você está vendo a ficha do seu cliente em leitura."}</p>
+  ${data.missing && data.missing.length ? `<div class="missing-box" role="alert"><strong>Para a venda ficar completa, ainda falta:</strong>
+    <ul>${data.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul></div>` : ""}
+  <div class="ficha-toolbar">
+    <button type="button" class="btn btn-royal btn-sm" data-ficha-copy-all>Copiar ficha inteira</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-ficha-print>Imprimir / PDF</button>
+    <span class="spacer"></span>
+    ${data.canEdit ? `<button type="button" class="btn btn-gold btn-sm" data-ficha-save>Salvar ficha</button>` : ""}
+  </div>
+  <form id="ficha-form" novalidate>
+    ${fichaSections(data).map((section) => `
+      <div class="form-section">${esc(section.title)}</div>
+      ${section.title === "Cônjuge" && !["casado", "uniao_estavel"].includes(lead.maritalStatus)
+        ? `<p class="muted small ficha-note">Preencha se o cliente for casado(a) ou estiver em união estável.</p>` : ""}
+      ${section.title === "Dados da venda" && !sale
+        ? `<p class="muted small ficha-note">Ainda sem venda registrada: os dados de lance, parcelas e fechamento aparecem aqui quando a venda for fechada.</p>` : ""}
+      <div class="ficha-grid">
+        ${section.fields.map((field) => `<div class="ficha-field${field.full ? " full" : ""}">
+          <label for="${fichaFieldId(field.path)}">${esc(field.label)}</label>
+          <div class="ficha-control">${fichaInputHtml(field, data)}
+            <button type="button" class="ficha-copy" data-ficha-copy="${esc(field.path)}"
+              title="Copiar ${esc(field.label)}" aria-label="Copiar ${esc(field.label)}">Copiar</button>
+          </div>
+        </div>`).join("")}
+      </div>`).join("")}
+    <div class="form-section">Documentos e lista de conferência</div>
+    <p class="muted small ficha-note">Situação conforme a conferência do administrativo. Documento fixado no cadastro entra na próxima fase; por enquanto, o selo mostra o que já foi conferido na fila.</p>
+    <div class="ficha-docs">
+      ${(data.documents || []).map((doc) => `<div class="ficha-doc">
+        <span>${esc(doc.label)}</span>${docBadge(doc)}</div>`).join("")}
+    </div>
+    <div id="form-error" style="margin-top:16px"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-ficha-close>Fechar</button>
+      <button type="button" class="btn btn-royal" data-ficha-copy-all>Copiar ficha inteira</button>
+      <button type="button" class="btn btn-ghost" data-ficha-print>Imprimir / PDF</button>
+      ${data.canEdit ? `<button type="submit" class="btn btn-gold">Salvar ficha</button>` : ""}
+    </div>
+  </form>`;
+  bindMasks(root);
+  const fieldByPath = {};
+  fichaSections(data).forEach((s) => s.fields.forEach((f) => { fieldByPath[f.path] = f; }));
+  $$("[data-ficha-copy]", root).forEach((btn) => btn.addEventListener("click", () => {
+    const field = fieldByPath[btn.dataset.fichaCopy];
+    copyText(fichaCurrentDisplay(root, data, field),
+      field.label + " copiado. É só colar no sistema da administradora.");
+  }));
+  $$("[data-ficha-copy-all]", root).forEach((btn) => btn.addEventListener("click", () =>
+    copyText(fichaText(root, data), "Ficha inteira copiada. É só colar onde precisar.")));
+  $$("[data-ficha-print]", root).forEach((btn) => btn.addEventListener("click", () => printFicha(root, data)));
+  $("[data-ficha-close]", root).addEventListener("click", closeModal);
+  const save = async (btn) => {
+    const errBox = $("#form-error", root);
+    if (btn) btn.disabled = true;
+    if (errBox) errBox.innerHTML = "";
+    try {
+      const saved = await put("/api/leads/" + lead.id + "/ficha", fichaCollect(root, data));
+      await refresh(true);
+      renderFicha(root, saved);
+      toast(saved.reopenedReview
+        ? "Ficha salva. Como um dado crítico da venda aprovada mudou, ela voltou para conferência do administrativo."
+        : "Ficha cadastral salva no cadastro do cliente.");
+    } catch (e) {
+      if (errBox) {
+        errBox.innerHTML = formErrorHtml(e);
+        errBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } else toast(e.message, true);
+      if (btn) btn.disabled = false;
+    }
+  };
+  $$("[data-ficha-save]", root).forEach((btn) =>
+    btn.addEventListener("click", () => save(btn)));
+  $("#ficha-form", root).addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    save($("[type=submit]", root));
+  });
+}
+async function fichaModal(leadId, saleId) {
+  if (!leadId) { toast("Cliente não encontrado para abrir a ficha.", true); return; }
+  const root = openModal("Ficha cadastral",
+    "Dados do cliente organizados para preencher junto à administradora, sem redigitar.",
+    `<div class="empty" style="padding:34px 18px"><strong>Carregando a ficha…</strong>
+     <p>Buscando os dados do cliente e da venda.</p></div>`, { wide: true });
+  try {
+    const data = await api("/api/leads/" + encodeURIComponent(leadId) + "/ficha"
+      + (saleId ? "?saleId=" + encodeURIComponent(saleId) : ""));
+    renderFicha(root, data);
+  } catch (e) {
+    $(".modal-body", root).innerHTML = formErrorHtml(e)
+      + `<div class="modal-actions"><button class="btn btn-ghost" data-ficha-close>Fechar</button></div>`;
+    $("[data-ficha-close]", root).addEventListener("click", closeModal);
+  }
 }
 
 /* ============================================================
@@ -2024,6 +2366,12 @@ function bindScreen() {
         }
         case "survey-for-lead": surveyFormModal(null, id); break;
         case "sale-for-lead": saleFormModal(null, id); break;
+        case "ficha-lead": await fichaModal(id, null); break;
+        case "ficha-sale": {
+          const sale = saleById(id);
+          await fichaModal(sale && sale.leadId, id);
+          break;
+        }
         case "new-survey": surveyFormModal(null, null); break;
         case "edit-survey": surveyFormModal((D().surveys || []).find((s) => s.id === id), null); break;
         case "delete-survey":

@@ -122,21 +122,112 @@ const ICON_PATHS = {
 };
 const icon = (name, cls) =>
   `<svg class="${cls || ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON_PATHS[name] || ICON_PATHS.painel}"/></svg>`;
-function trophySvg(color) {
-  return `<svg class="trophy" viewBox="0 0 64 64" aria-hidden="true"><path d="M18 6h28v14a14 14 0 0 1-28 0V6z" fill="${color}"/><path d="M18 10H8a2 2 0 0 0-2 2c0 8 5 13 13 14M46 10h10a2 2 0 0 1 2 2c0 8-5 13-13 14" fill="none" stroke="${color}" stroke-width="4"/><path d="M32 34v8M22 54h20M26 42h12l2 12H24l2-12z" fill="${color}"/></svg>`;
+/* Metais da premiação: gradientes reutilizados por troféu, louros e coroa */
+const METALS = {
+  gold:   { hi: "#fff6d5", light: "#ffe27a", mid: "#d4af37", deep: "#a87f1d", dark: "#6e520e", ink: "#4d3903" },
+  silver: { hi: "#ffffff", light: "#eef2f8", mid: "#c7cedb", deep: "#8f9bb3", dark: "#5b6b82", ink: "#3d4657" },
+  bronze: { hi: "#ffe8d2", light: "#f0c49a", mid: "#cd8a52", deep: "#9c5f2c", dark: "#6b3f18", ink: "#4d2c0d" }
+};
+const metalOf = (m) => METALS[m] || METALS.gold;
+function metalDefs(id, c) {
+  return `<defs>
+    <linearGradient id="${id}-body" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="${c.deep}"/><stop offset=".22" stop-color="${c.light}"/>
+      <stop offset=".45" stop-color="${c.hi}"/><stop offset=".62" stop-color="${c.mid}"/>
+      <stop offset=".85" stop-color="${c.deep}"/><stop offset="1" stop-color="${c.dark}"/>
+    </linearGradient>
+    <linearGradient id="${id}-vert" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="${c.hi}"/><stop offset=".45" stop-color="${c.mid}"/>
+      <stop offset="1" stop-color="${c.deep}"/>
+    </linearGradient>
+    <radialGradient id="${id}-glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="${c.light}" stop-opacity=".55"/>
+      <stop offset=".6" stop-color="${c.mid}" stop-opacity=".18"/>
+      <stop offset="1" stop-color="${c.mid}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>`;
 }
-function crownSvg() {
-  return `<svg class="crown" viewBox="0 0 64 44" aria-hidden="true"><path d="M4 38L2 12l16 12L32 4l14 20 16-12-2 26H4z" fill="#f2cf5c" stroke="#a87f1d" stroke-width="2"/><circle cx="32" cy="30" r="4" fill="#b3261e"/><circle cx="15" cy="32" r="3" fill="#1447c8"/><circle cx="49" cy="32" r="3" fill="#12805c"/><rect x="4" y="38" width="56" height="5" rx="2" fill="#d4af37"/></svg>`;
+/* Troféu grande metálico (peça central do cartão), desenhado em SVG */
+function trophySvg(metal) {
+  const c = metalOf(metal), id = "trophy-" + (METALS[metal] ? metal : "gold");
+  const spark = (x, y, s, d) =>
+    `<path class="spark" style="animation-delay:${d}s" transform="translate(${x} ${y}) scale(${s})" d="M0-7 L1.8-1.8 L7 0 L1.8 1.8 L0 7 L-1.8 1.8 L-7 0 L-1.8-1.8 Z" fill="${c.hi}"/>`;
+  return `<svg class="trophy" viewBox="0 0 120 122" aria-hidden="true">${metalDefs(id, c)}
+    <ellipse cx="60" cy="58" rx="56" ry="54" fill="url(#${id}-glow)"/>
+    <path d="M36 30 C16 26 10 44 19 56 C25 64 34 66 42 64" fill="none" stroke="url(#${id}-vert)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M84 30 C104 26 110 44 101 56 C95 64 86 66 78 64" fill="none" stroke="url(#${id}-vert)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M34 20 h52 v20 c0 19 -11.5 32 -26 32 s-26 -13 -26 -32 z" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.4"/>
+    <path d="M34 20 h52 v7 c-8 4 -17 6 -26 6 s-18 -2 -26 -6 z" fill="${c.dark}" opacity=".28"/>
+    <path d="M43 27 c-1 14 2 26 9 34 c-8 -3 -13 -12 -13 -24 z" fill="#ffffff" opacity=".38"/>
+    <path d="M78 27 c1 12 -1 22 -6 29 c6 -4 9 -12 9 -21 z" fill="${c.dark}" opacity=".22"/>
+    <rect x="30" y="13" width="60" height="11" rx="5.5" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.4"/>
+    <rect x="34" y="15.5" width="52" height="3" rx="1.5" fill="#ffffff" opacity=".55"/>
+    <path d="M60 36 l3.4 7.2 7.9 1 -5.8 5.5 1.5 7.8 -7 -3.8 -7 3.8 1.5 -7.8 -5.8 -5.5 7.9 -1 z"
+      fill="${c.hi}" stroke="${c.deep}" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M54 72 h12 l3 14 h-18 z" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.2"/>
+    <rect x="42" y="86" width="36" height="7" rx="3" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
+    <rect x="34" y="93" width="52" height="16" rx="4" fill="#0a1830" stroke="url(#${id}-body)" stroke-width="2"/>
+    <rect x="45" y="98.5" width="30" height="5" rx="2.5" fill="url(#${id}-body)"/>
+    ${spark(20, 16, 1, 0)}${spark(102, 22, .8, .7)}${spark(94, 84, .65, 1.3)}${spark(24, 80, .55, 1.9)}
+  </svg>`;
 }
-function laurelSvg(color) {
-  const leaf = (x, y, r) => `<ellipse cx="${x}" cy="${y}" rx="5.2" ry="10" fill="${color}" transform="rotate(${r} ${x} ${y})"/>`;
-  let left = "", right = "";
-  for (let i = 0; i < 6; i++) {
-    const a = -58 + i * 23, rad = (a * Math.PI) / 180;
-    left += leaf(50 - 42 * Math.cos(rad), 50 + 42 * Math.sin(rad), a - 38);
-    right += leaf(50 + 42 * Math.cos(rad), 50 + 42 * Math.sin(rad), 38 - a);
+/* Coroa detalhada do campeão (e do título do cartaz) */
+function crownSvg(cls) {
+  const c = METALS.gold, id = "crown-gold" + (cls ? "-" + cls : "");
+  return `<svg class="crown ${cls || ""}" viewBox="0 0 96 66" aria-hidden="true">${metalDefs(id, c)}
+    <path d="M10 52 L6 18 L30 34 L48 10 L66 34 L90 18 L86 52 Z" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M10 52 L6 18 L30 34 L26 52 Z" fill="${c.dark}" opacity=".20"/>
+    <path d="M86 52 L90 18 L66 34 L70 52 Z" fill="${c.dark}" opacity=".20"/>
+    <path d="M48 10 L66 34 L62 52 L48 52 Z" fill="#ffffff" opacity=".20"/>
+    <path d="M18 44 Q48 34 78 44 L77 52 L19 52 Z" fill="#7a1420" opacity=".88"/>
+    <circle cx="6" cy="15" r="5" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
+    <circle cx="48" cy="7" r="6" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
+    <circle cx="90" cy="15" r="5" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1.2"/>
+    <circle cx="4.5" cy="13.5" r="1.6" fill="#ffffff" opacity=".85"/>
+    <circle cx="46" cy="5" r="1.9" fill="#ffffff" opacity=".9"/>
+    <circle cx="88.5" cy="13.5" r="1.6" fill="#ffffff" opacity=".85"/>
+    <path d="M48 38 l5 6 -5 6 -5 -6 z" fill="#d43a3a" stroke="#7a1420" stroke-width="1.2"/>
+    <circle cx="28" cy="45" r="3.4" fill="#2f6fe4" stroke="#123a7a" stroke-width="1.1"/>
+    <circle cx="68" cy="45" r="3.4" fill="#1fa36b" stroke="#0b5c3a" stroke-width="1.1"/>
+    <rect x="8" y="52" width="80" height="10" rx="4" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.4"/>
+    <rect x="12" y="54.5" width="72" height="2.6" rx="1.3" fill="#ffffff" opacity=".5"/>
+    <circle cx="24" cy="57" r="2" fill="${c.dark}"/><circle cx="48" cy="57" r="2.4" fill="${c.dark}"/><circle cx="72" cy="57" r="2" fill="${c.dark}"/>
+  </svg>`;
+}
+/* Louros desenhados: folhas pontudas com veio, ramos, bagas e laço */
+function laurelSvg(metal) {
+  const c = metalOf(metal), id = "laurel-" + (METALS[metal] ? metal : "gold");
+  const cx = 60, cy = 58, r = 45;
+  const leaf = (x, y, rot, s) =>
+    `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(0)}) scale(${s.toFixed(2)})">
+       <path d="M0 0 Q9 -8 22 0 Q9 8 0 0 Z" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width=".9"/>
+       <path d="M2 0 L19 0" stroke="${c.dark}" stroke-width="1" opacity=".55"/>
+     </g>`;
+  let leaves = "", berries = "";
+  for (let i = 0; i < 8; i++) {
+    const t = i / 7, s = 1.05 - t * 0.38;
+    const aL = (78 + t * 158) * Math.PI / 180;          /* ramo esquerdo: base → topo */
+    const aR = (102 - t * 158) * Math.PI / 180;         /* ramo direito espelhado */
+    leaves += leaf(cx + r * Math.cos(aL), cy + r * Math.sin(aL), 78 + t * 158 + 52, s);
+    leaves += leaf(cx + r * Math.cos(aR), cy + r * Math.sin(aR), 102 - t * 158 - 52, s);
+    if (i % 2 === 0) {
+      berries += `<circle cx="${(cx + (r - 7) * Math.cos(aL)).toFixed(1)}" cy="${(cy + (r - 7) * Math.sin(aL)).toFixed(1)}" r="2.6" fill="${c.light}" stroke="${c.dark}" stroke-width=".8"/>`;
+      berries += `<circle cx="${(cx + (r - 7) * Math.cos(aR)).toFixed(1)}" cy="${(cy + (r - 7) * Math.sin(aR)).toFixed(1)}" r="2.6" fill="${c.light}" stroke="${c.dark}" stroke-width=".8"/>`;
+    }
   }
-  return `<svg class="laurel" viewBox="0 0 100 100" aria-hidden="true">${left}${right}</svg>`;
+  const arc = (a0, a1) => {
+    const p0 = [cx + r * Math.cos(a0 * Math.PI / 180), cy + r * Math.sin(a0 * Math.PI / 180)];
+    const p1 = [cx + r * Math.cos(a1 * Math.PI / 180), cy + r * Math.sin(a1 * Math.PI / 180)];
+    return `M${p0[0].toFixed(1)} ${p0[1].toFixed(1)} A${r} ${r} 0 0 ${a1 > a0 ? 1 : 0} ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
+  };
+  return `<svg class="laurel" viewBox="0 0 120 120" aria-hidden="true">${metalDefs(id, c)}
+    <path d="${arc(78, 236)}" fill="none" stroke="${c.deep}" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="${arc(102, -56)}" fill="none" stroke="${c.deep}" stroke-width="2.4" stroke-linecap="round"/>
+    ${leaves}${berries}
+    <path d="M60 104 L44 114 L48 102 Z" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1"/>
+    <path d="M60 104 L76 114 L72 102 Z" fill="url(#${id}-vert)" stroke="${c.dark}" stroke-width="1"/>
+    <circle cx="60" cy="104" r="5" fill="url(#${id}-body)" stroke="${c.dark}" stroke-width="1.2"/>
+  </svg>`;
 }
 /* Prédio de vidro ao entardecer, desenhado em SVG (sem imagem externa).
    Cena determinística (seed fixa): céu laranja→azul, sol com halo,
@@ -539,57 +630,107 @@ function levelBadge(level) {
 }
 function rankRowHtml(r, i) {
   const team = r.teamId ? teamById(r.teamId) : null;
+  const seller = sellerById(r.sellerId);
+  const leader = D().ranking[0] ? D().ranking[0].total : 0;
   const missing = i >= 3 && D().ranking[2] ? D().ranking[2].total - r.total : 0;
-  return `<div class="rank-row">
+  const rel = leader > 0 ? Math.max(0, Math.min(100, (r.total / leader) * 100)) : 0;
+  return `<div class="rank-row ${i === 0 && r.total > 0 ? "leader" : ""}">
     <span class="rank-pos p${i + 1}">${i + 1}º</span>
+    ${avatarHtml(seller || { name: r.name }, "rank-avatar")}
     <div class="rank-who"><strong>${esc(r.name)}</strong> ${levelBadge(r.level)}
-      <small>${team ? esc(team.name) + " · " : ""}${fmtNum(r.quotas)} cota(s) · ${fmtPct(r.goalPct)} da meta${r.growthPct != null ? " · " + (r.growthPct >= 0 ? "▲ " : "▼ ") + fmtPct(Math.abs(r.growthPct)) + " vs. mês anterior" : ""}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para o pódio" : ""}</small></div>
+      <small>${team ? esc(team.name) + " · " : ""}${fmtNum(r.count)} venda(s) · ${fmtNum(r.quotas)} cota(s) · ${fmtPct(r.goalPct)} da meta${r.growthPct != null ? " · " + (r.growthPct >= 0 ? "▲ " : "▼ ") + fmtPct(Math.abs(r.growthPct)) + " vs. mês anterior" : ""}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para o pódio" : ""}</small>
+      ${r.total > 0 ? `<div class="rank-bar" aria-hidden="true"><div style="width:${rel}%"></div></div>` : ""}</div>
     <div class="rank-val"><strong>${fmtMoney(r.total)}</strong><small>meta ${fmtMoney(r.goal)}</small></div>
   </div>`;
 }
 
 /* ============================================================
-   GAMIFICAÇÃO — cartaz preto TOP 3 DO CICLO
+   GAMIFICAÇÃO — cartaz premium TOP 3 DO CICLO
    ============================================================ */
 function viewGamificacao() {
   const d = D();
   const ranking = d.ranking || [];
   const top5 = ranking.slice(0, 5);
+  const totalApproved = ranking.reduce((s, r) => s + (r.total || 0), 0);
+  const totalQuotas = ranking.reduce((s, r) => s + (r.quotas || 0), 0);
+  const hasSales = totalApproved > 0;
+  /* "Melhor crescimento" é de quem realmente teve a maior alta no ciclo */
+  const growthLeader = ranking
+    .filter((r) => r.growthPct != null && r.growthPct > 0)
+    .sort((a, b) => b.growthPct - a.growthPct)[0] || null;
   const medals = [
-    { cls: "first", pos: "1º", laurel: "#d4af37", trophy: "#d4af37", label: "Campeão do ciclo" },
-    { cls: "second", pos: "2º", laurel: "#c7cedb", trophy: "#c7cedb", label: "" },
-    { cls: "third", pos: "3º", laurel: "#cd8a52", trophy: "#cd8a52", label: "" }
+    { cls: "first", metal: "gold", pos: "1º", place: "1º lugar" },
+    { cls: "second", metal: "silver", pos: "2º", place: "2º lugar" },
+    { cls: "third", metal: "bronze", pos: "3º", place: "3º lugar" }
   ];
+  const ghostCard = (m) => `<div class="podium-card ghost ${m.cls}">
+      <div class="podium-plaque">${m.pos}</div>
+      ${m.cls === "first" ? crownSvg() : `<div class="crown-space" aria-hidden="true"></div>`}
+      <div class="laurel-wrap">${laurelSvg(m.metal)}<span class="avatar">?</span></div>
+      <div class="podium-name">Lugar aberto</div>
+      <div class="podium-team">Aguardando o próximo campeão</div>
+      <div class="trophy-wrap ghost-trophy">${trophySvg(m.metal)}</div>
+    </div>`;
   const podiumCard = (r, m) => {
-    if (!r) return `<div class="podium-card ${m.cls}"><div class="podium-pos">${m.pos}</div>
-      <div class="laurel-wrap">${laurelSvg(m.laurel)}<span class="avatar">?</span></div>
-      <div class="podium-name">Aguardando vendedor</div><div class="podium-meta">Este lugar do pódio está aberto.</div></div>`;
+    if (!r) return ghostCard(m);
     const seller = sellerById(r.sellerId);
     const team = r.teamId ? teamById(r.teamId) : null;
-    return `<div class="podium-card ${m.cls}">
-      ${m.cls === "first" ? crownSvg() : ""}
-      <div class="podium-pos">${m.pos}</div>
-      <div class="laurel-wrap">${laurelSvg(m.laurel)}${avatarHtml(seller || { name: r.name })}</div>
+    const badges = [
+      m.cls === "first" ? `<span class="badge badge-champion">★ Campeão do ciclo</span>` : "",
+      growthLeader && growthLeader.sellerId === r.sellerId
+        ? `<span class="badge badge-growth">Melhor crescimento ▲ ${fmtPct(r.growthPct)}</span>` : "",
+      r.goal > 0 && r.goalPct >= 100 ? `<span class="badge badge-goal">✓ Bateu a meta</span>` : ""
+    ].join("");
+    return `<article class="podium-card ${m.cls}" aria-label="${m.place}: ${esc(r.name)}">
+      <div class="podium-plaque">${m.pos}</div>
+      ${m.cls === "first" ? crownSvg() : `<div class="crown-space" aria-hidden="true"></div>`}
+      <div class="laurel-wrap">${laurelSvg(m.metal)}${avatarHtml(seller || { name: r.name })}</div>
       <div class="podium-name">${esc(r.name)}</div>
-      <div class="podium-team">${team ? esc(team.name) : "Sem equipe"}</div>
-      ${m.label ? `<div style="margin-top:7px"><span class="badge badge-gold">★ ${m.label}</span>${r.growthPct != null && r.growthPct > 0 ? ` <span class="badge badge-royal">Melhor crescimento ▲ ${fmtPct(r.growthPct)}</span>` : ""}</div>` : ""}
+      <div class="podium-team">${team ? esc(team.name) : "Sem equipe"} · Nível ${esc(r.level || "Bronze")}</div>
+      <div class="podium-badges">${badges}</div>
+      <div class="podium-value-label">Vendido no ciclo</div>
       <div class="podium-value">${fmtMoney(r.total)}</div>
-      <div class="podium-meta">${fmtNum(r.quotas)} cota(s) vendida(s) · ${fmtPct(r.goalPct)} da meta de ${fmtMoney(r.goal)}</div>
-      <div class="progress" role="progressbar" aria-valuenow="${Math.round(pct(r.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Meta de ${esc(r.name)}"><div style="width:${pct(r.goalPct)}%"></div></div>
-      ${r.goalPct >= 100 ? `<div style="margin-top:9px"><span class="badge badge-ok">✓ Bateu a meta</span></div>` : ""}
-      <div style="margin-top:10px">${trophySvg(m.trophy)}</div>
-    </div>`;
+      <div class="podium-stats">
+        <div><strong>${fmtNum(r.count)}</strong><span>venda(s)</span></div>
+        <div><strong>${fmtNum(r.quotas)}</strong><span>cota(s)</span></div>
+        <div><strong>${r.growthPct != null ? (r.growthPct >= 0 ? "▲ " : "▼ ") + fmtPct(Math.abs(r.growthPct)) : "—"}</strong><span>vs. mês anterior</span></div>
+      </div>
+      ${r.goal > 0
+        ? `<div class="podium-goal"><span>Meta: <strong>${fmtMoney(r.goal)}</strong></span><strong class="podium-goal-pct">${fmtPct(r.goalPct)}</strong></div>
+           <div class="progress podium-progress" role="progressbar" aria-valuenow="${Math.round(pct(r.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Meta de ${esc(r.name)}"><div style="width:${pct(r.goalPct)}%"></div></div>`
+        : `<div class="podium-goal podium-goal-none"><span>Meta individual não definida</span></div>`}
+      <div class="trophy-wrap">${trophySvg(m.metal)}</div>
+    </article>`;
   };
   const order = [ranking[1], ranking[0], ranking[2]];
   const orderMedals = [medals[1], medals[0], medals[2]];
+  const ghostOrder = [medals[1], medals[0], medals[2]];
+  const posterBody = hasSales
+    ? `<div class="poster-chips">
+         <span>${fmtNum(ranking.length)} vendedor(es) na disputa</span>
+         <span>${fmtNum(totalQuotas)} cota(s) vendida(s) no ciclo</span>
+         <span>${fmtMoney(totalApproved)} aprovado(s)</span>
+       </div>
+       <div class="podium">${order.map((r, i) => podiumCard(r, orderMedals[i])).join("")}</div>`
+    : `<div class="podium podium-ghost">${ghostOrder.map(ghostCard).join("")}</div>
+       <div class="poster-empty">
+         <strong>${ranking.length ? "O pódio está esperando a primeira venda aprovada" : "O pódio está pronto para a estreia"}</strong>
+         <p>${ranking.length
+           ? "Assim que o administrativo aprovar a primeira venda do ciclo, o campeão sobe ao pódio com coroa, louros e troféu."
+           : "Cadastre a equipe e os vendedores; na primeira venda aprovada, o Top 3 do Ciclo ganha vida aqui."}</p>
+         <div class="poster-empty-actions">
+           ${ranking.length ? ctaTab("vendas", "+ Fechamento ganho") : ctaTab("equipe", "Cadastrar a equipe")}
+           ${ranking.length ? ctaTab("equipe", "Ver a equipe") : ""}
+         </div>
+       </div>`;
+  const teamLeaderTotal = (d.teamRanking || [])[0] ? d.teamRanking[0].total : 0;
   return `
   <section class="poster" aria-label="Cartaz Top 3 do Ciclo">
     <div class="poster-kicker">Ranking de vendedores · ${esc(monthLabel(S.month))}</div>
+    ${crownSvg("poster-crown")}
     <h2>TOP 3 DO CICLO</h2>
     <div class="poster-sub">Ranking das Premiações</div>
-    ${ranking.length
-      ? `<div class="podium">${order.map((r, i) => podiumCard(r, orderMedals[i])).join("")}</div>`
-      : `<p style="color:#dbe6f7;max-width:520px;margin:22px auto 6px">Nenhum vendedor cadastrado ainda. Cadastre a equipe na aba Equipe e o pódio aparece aqui, com coroa, louros e troféus.</p>`}
+    ${posterBody}
     <p class="poster-phrase">CADA LIGAÇÃO, CADA CONVERSA E CADA VENDA FAZEM A DIFERENÇA!<br><em>PRA CIMA, TIME SS CAPITAL PRIME!</em></p>
   </section>
   <div class="grid grid-2" style="margin-top:18px">
@@ -600,11 +741,14 @@ function viewGamificacao() {
     <section class="card"><h3>Ranking das Equipes</h3><p class="hint">Pelo total aprovado da equipe no mês. Vendedor sem equipe não entra nesta disputa.</p>
       ${(d.teamRanking || []).length ? d.teamRanking.map((t, i) => {
         const team = teamById(t.teamId);
-        return `<div class="rank-row"><span class="rank-pos p${i + 1}">${i + 1}º</span>
-          <div class="rank-who"><strong>${esc(t.name)}</strong> ${i === 0 ? `<span class="badge badge-gold">★ Equipe líder</span>` : ""} ${t.goalPct >= 100 ? `<span class="badge badge-ok">✓ Bateu a meta</span>` : ""}
-            <small>${fmtNum(t.quotas)} cota(s)${t.bestSellerId ? " · melhor vendedor: " + esc(sellerName(t.bestSellerId)) : ""} · ${fmtPct(t.goalPct)} da meta de ${fmtMoney(t.goal)}</small>
-            <div class="progress royal" style="margin-top:7px"><div style="width:${pct(t.goalPct)}%"></div></div></div>
-          <div class="rank-val"><strong>${fmtMoney(t.total)}</strong><small>${team && team.logo ? "com logo da equipe" : ""}</small></div></div>`;
+        const missing = i > 0 && teamLeaderTotal > t.total ? teamLeaderTotal - t.total : 0;
+        const rel = teamLeaderTotal > 0 ? Math.max(0, Math.min(100, (t.total / teamLeaderTotal) * 100)) : 0;
+        return `<div class="rank-row ${i === 0 && t.total > 0 ? "leader" : ""}"><span class="rank-pos p${i + 1}">${i + 1}º</span>
+          ${avatarHtml(team || { name: t.name }, "rank-avatar")}
+          <div class="rank-who"><strong>${esc(t.name)}</strong> ${i === 0 && t.total > 0 ? `<span class="badge badge-gold">★ Equipe líder</span>` : ""} ${t.goal > 0 && t.goalPct >= 100 ? `<span class="badge badge-ok">✓ Bateu a meta</span>` : ""}
+            <small>${fmtNum(t.count)} venda(s) · ${fmtNum(t.quotas)} cota(s)${t.bestSellerId && t.total > 0 ? " · melhor vendedor: " + esc(sellerName(t.bestSellerId)) : ""} · ${fmtPct(t.goalPct)} da meta de ${fmtMoney(t.goal)}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para a liderança" : ""}</small>
+            ${t.total > 0 ? `<div class="rank-bar gold" aria-hidden="true"><div style="width:${rel}%"></div></div>` : ""}</div>
+          <div class="rank-val"><strong>${fmtMoney(t.total)}</strong><small>meta ${fmtMoney(t.goal)}</small></div></div>`;
       }).join("") : emptyState("Sem equipes ainda", "Crie equipes na aba Equipe, vincule os vendedores e a disputa entre equipes começa.", "equipe", ctaTab("equipe", "Criar equipes"))}
     </section>
   </div>`;

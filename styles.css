@@ -1337,3 +1337,29 @@ body.dark .ficha-copy:hover{color:var(--gold2);border-color:var(--gold)}
 .toast-close:hover{background:rgba(255,255,255,.22)}
 .discard-confirm{border:1.5px solid #e8b93e;background:linear-gradient(180deg,#fff8e2,var(--warn-bg));border-radius:14px;padding:14px 16px;color:#5c4300}
 body.dark .discard-confirm{background:linear-gradient(180deg,#3a2d08,#2c2206);color:#ffe9a8}
+
+/* ---------- Correção selects: seta única, sem zigue-zague ----------
+   Causa do bug: regras antigas de modo escuro/foco usam o atalho
+   `background:<cor>`, que reseta background-repeat/position/size
+   (especificidade maior) e fazia a setinha SVG repetir em ladrilho
+   cobrindo o texto. Este bloco final, com !important só nas
+   propriedades da seta, garante seta única à direita em TODOS os
+   selects (formulários, ficha, filtros e etapa), claro/escuro/foco,
+   sem alterar as cores de fundo de cada estado. */
+select,.field select,.ficha-control select,.select-pill,.stage-select,
+body.dark select,body.dark .field select,body.dark .ficha-control select,
+body.dark .select-pill,body.dark .stage-select,
+.field select:focus,.ficha-control select:focus,.select-pill:focus,.stage-select:focus,
+body.dark .field select:focus,body.dark .ficha-control select:focus,
+body.dark .select-pill:focus,body.dark .stage-select:focus{
+  appearance:none;-webkit-appearance:none;padding-right:40px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%235b6b82' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
+  background-repeat:no-repeat!important;
+  background-position:right 15px center!important;
+  background-size:14px 9px!important}
+.stage-select,body.dark .stage-select{padding-right:36px;background-position:right 13px center!important}
+body.dark select,body.dark .field select,body.dark .ficha-control select,
+body.dark .select-pill,body.dark .stage-select,
+body.dark .field select:focus,body.dark .ficha-control select:focus,
+body.dark .select-pill:focus,body.dark .stage-select:focus{
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23a9bad2' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important}

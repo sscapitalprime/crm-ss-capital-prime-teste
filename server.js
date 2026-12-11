@@ -14,6 +14,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = '0.0.0.0';
@@ -25,8 +26,17 @@ const DATA_DIR = process.env.CRM_DATA_DIR
   ? path.resolve(process.env.CRM_DATA_DIR)
   : path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+// Marcador de bloqueio: db.json corrompido NUNCA reabre o setup. Enquanto o
+// marcador existir a API responde 503; remoção é manual, após recuperar o banco.
+const DB_BLOCK_FILE = path.join(DATA_DIR, 'db.BLOQUEADO.txt');
 const SESSION_DAYS = 30;
-const MAX_BODY_BYTES = 10 * 1024 * 1024; // fotos/logos em base64 cabem aqui
+const MAX_BODY_BYTES = Math.max(1024, Number(process.env.CRM_MAX_BODY_BYTES) || 10 * 1024 * 1024);
+const MAX_VALUE = 999999999; // teto são para crédito/metas/valores (R$)
+const LOGIN_MAX_FAILURES = Math.max(1, Number(process.env.CRM_LOGIN_MAX_FAILURES) || 10);
+const LOGIN_WINDOW_MS = Math.max(1000, Number(process.env.CRM_LOGIN_WINDOW_MS) || 10 * 60 * 1000);
+let dbBlocked = false;
+const DB_BLOCKED_MSG = 'CRM em manutenção: o banco de dados está ilegível e foi preservado para recuperação. '
+  + 'Nenhum dado foi apagado. Contate o suporte antes de continuar.';
 
 const SEGMENTS = ['veiculos', 'imoveis', 'pesados', 'rural', 'outros'];
 const STAGES = ['novo', 'contato', 'qualificacao', 'proposta', 'negociacao', 'fechado_ganho', 'fechado_perdido'];
@@ -51,6 +61,12 @@ const notFound = (msg) => new HttpError(404, msg || 'Registro não encontrado.')
 const uid = () => crypto.randomUUID();
 const nowIso = () => new Date().toISOString();
 const str = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
+/** Texto com teto de tamanho (rejeita em vez de truncar silenciosamente). */
+function capStr(v, max, label) {
+  const text = str(v);
+  if (text.length > max) throw bad(`${label} muito longo (máximo ${max} caracteres).`);
+  return text;
+}
 
 /** Aceita número ou texto ("1234.56" / "1.234,56"); devolve null se vazio/inválido. */
 function num(v) {
@@ -66,6 +82,15 @@ const numOr = (v, fallback) => {
   return n === null ? fallback : n;
 };
 const bool = (v, fallback = false) => (typeof v === 'boolean' ? v : fallback);
+/** Número validado: rejeita negativo, não-numérico e acima do teto. null/'' = ausente. */
+function numField(v, label, { min = 0, max = MAX_VALUE } = {}) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = num(v);
+  if (n === null) throw bad(`${label} inválido.`);
+  if (n < min) throw bad(`${label} não pode ser negativo.`);
+  if (n > max) throw bad(`${label} acima do limite permitido.`);
+  return n;
+}
 
 /** Data de hoje (YYYY-MM-DD) no fuso de São Paulo. */
 function todaySP() {
@@ -78,8 +103,13 @@ function addDays(dateStr, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-const isDateStr = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
-  && !Number.isNaN(Date.parse(`${v}T12:00:00Z`));
+function isDateStr(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [y, m, d] = v.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  // Rejeita data inexistente (ex.: 2026-02-31 rolaria para março).
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
 const isMonthStr = (v) => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 function shiftMonth(month, delta) {
   const [y, m] = month.split('-').map(Number);
@@ -147,7 +177,14 @@ function seedDemo(db) {
 
 let db;
 function loadDb() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(DATA_DIR, { recursive: true }); // mkdir só aqui, não a cada save
+  if (fs.existsSync(DB_BLOCK_FILE)) {
+    // Bloqueio manual pendente: não lê nem sobrescreve nada até remoção manual.
+    dbBlocked = true;
+    db = emptyDb();
+    console.error(`Banco bloqueado: remova ${DB_BLOCK_FILE} somente após recuperar o db.json.`);
+    return;
+  }
   if (!fs.existsSync(DB_FILE)) {
     db = emptyDb();
     if (process.env.CRM_SEED_DEMO === '1') seedDemo(db);
@@ -156,13 +193,23 @@ function loadDb() {
   }
   try {
     db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    if (!db || typeof db !== 'object' || Array.isArray(db)) throw new Error('formato inesperado');
+    for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
+      'surveys', 'activities', 'administradoras']) {
+      if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
+    }
   } catch (err) {
-    // Banco corrompido: preserva o arquivo para recuperação e começa vazio.
+    // Banco corrompido: preserva o original, grava marcador e BLOQUEIA a API
+    // (503). Nunca reabre setup nem sobrescreve com banco vazio.
     const backup = path.join(DATA_DIR, `db.corrompido-${Date.now()}.json`);
-    fs.renameSync(DB_FILE, backup);
-    console.error(`db.json ilegível (${err.message}); original preservado em ${backup}`);
+    try { fs.renameSync(DB_FILE, backup); } catch { /* mantém onde está */ }
+    fs.writeFileSync(DB_BLOCK_FILE,
+      `db.json ilegível em ${nowIso()} (${err.message}).\n`
+      + `Original preservado como ${path.basename(backup)}.\n`
+      + 'Para voltar: restaure um db.json válido nesta pasta e apague este marcador.\n');
+    dbBlocked = true;
     db = emptyDb();
-    saveDb();
+    console.error(`db.json ilegível (${err.message}); preservado em ${backup}; API bloqueada (503).`);
     return;
   }
   // Garante as coleções esperadas mesmo em bancos antigos/parciais.
@@ -173,10 +220,20 @@ function loadDb() {
 
 /** Escrita atômica: grava em arquivo temporário e renomeia por cima. */
 function saveDb() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (dbBlocked) throw new HttpError(503, DB_BLOCKED_MSG);
   const tmp = `${DB_FILE}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeSync(fd, JSON.stringify(db)); // compacto
+    fs.fsyncSync(fd); // garante os bytes em disco antes do rename
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, DB_FILE);
+  try { // fsync do diretório (durabilidade do rename), quando o SO permite
+    const dirFd = fs.openSync(DATA_DIR, 'r');
+    try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+  } catch { /* alguns sistemas não permitem; rename já é atômico */ }
 }
 
 // ------------------------------------------------------------- autenticação
@@ -192,9 +249,14 @@ function verifyPassword(password, user) {
 }
 const tokenHash = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
-function publicUser(user) {
+function publicUser(user, { omitPhoto = false } = {}) {
   if (!user) return null;
   const { passHash, salt, ...rest } = user;
+  if (omitPhoto) {
+    // Dedupe: em users[] a foto de quem tem sellerId já viaja em sellers[].
+    delete rest.photo;
+    return rest;
+  }
   // Vendedor vinculado sem foto própria herda a foto do cadastro (ranking/pódio).
   if (!rest.photo && rest.sellerId && typeof db !== 'undefined' && db) {
     const seller = db.sellers.find((x) => x.id === rest.sellerId);
@@ -238,10 +300,26 @@ function requireRole(user, roles, msg) {
 }
 const isGestor = (u) => u.role === 'gestor';
 const isVendedor = (u) => u.role === 'vendedor';
-/** Vendedor só enxerga/edita registros do próprio sellerId. */
+const isAdministrativo = (u) => u.role === 'administrativo';
+/** Administrativo só lê e revisa: nunca cria/edita/exclui registros de venda. */
+function requireNotAdministrativo(user) {
+  if (isAdministrativo(user)) {
+    throw forbidden('O administrativo só consulta e revisa vendas; não cria nem edita registros.');
+  }
+}
+/**
+ * Vendedor só enxerga/edita registros do próprio sellerId.
+ * Registro com sellerId null (sem dono) NÃO é acessível ao vendedor.
+ */
 function assertOwns(user, sellerId) {
-  if (isVendedor(user) && sellerId !== user.sellerId) {
+  if (isVendedor(user) && (!user.sellerId || !sellerId || sellerId !== user.sellerId)) {
     throw forbidden('Você só pode acessar os seus próprios registros.');
+  }
+}
+/** Acesso de vendedor sem vínculo não opera registros (legado/corrompido). */
+function requireSellerLink(user) {
+  if (isVendedor(user) && !user.sellerId) {
+    throw forbidden('Seu acesso de vendedor não está vinculado a um cadastro. Fale com o gestor.');
   }
 }
 
@@ -294,12 +372,14 @@ function enumOr(value, allowed, fallback, label) {
   if (!allowed.includes(value)) throw bad(`${label} inválido.`);
   return value;
 }
+const MAX_IMAGE_CHARS = 1000000;
 function imageOrNull(value, label) {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
-  if (typeof value !== 'string' || value.length > 3 * 1024 * 1024
-    || !(value.startsWith('data:image/') || value.startsWith('https://'))) {
-    throw bad(`${label} inválida.`);
+  // Só data URL JPG/PNG/WebP em base64: sem https (SSRF/rastreio) e sem SVG (script).
+  if (typeof value !== 'string' || value.length > MAX_IMAGE_CHARS
+    || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    throw bad(`${label} inválida. Envie uma imagem JPG, PNG ou WebP.`);
   }
   return value;
 }
@@ -342,38 +422,39 @@ function syncSellerUserPhoto(seller, photo) {
 function sanitizeSpouse(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const spouse = {
-    name: str(raw.name), phone: str(raw.phone),
-    email: str(raw.email).toLowerCase(), cpf: digits(raw.cpf),
+    name: capStr(raw.name, 160, 'Nome do cônjuge'), phone: capStr(raw.phone, 32, 'Telefone do cônjuge'),
+    email: capStr(raw.email, 254, 'E-mail do cônjuge').toLowerCase(), cpf: digits(raw.cpf).slice(0, 11),
   };
   return Object.values(spouse).some(Boolean) ? spouse : null;
 }
 
 /** Monta/atualiza um lead a partir do corpo, respeitando o papel do usuário. */
 function applyLeadFields(lead, body, user) {
+  requireSellerLink(user);
   const set = (key, value) => { if (value !== undefined) lead[key] = value; };
-  set('name', body.name !== undefined ? str(body.name) : undefined);
-  set('phone', body.phone !== undefined ? str(body.phone) : undefined);
-  set('email', body.email !== undefined ? str(body.email).toLowerCase() : undefined);
-  set('cpf', body.cpf !== undefined ? digits(body.cpf) : undefined);
+  set('name', body.name !== undefined ? capStr(body.name, 160, 'Nome') : undefined);
+  set('phone', body.phone !== undefined ? capStr(body.phone, 32, 'Telefone') : undefined);
+  set('email', body.email !== undefined ? capStr(body.email, 254, 'E-mail').toLowerCase() : undefined);
+  set('cpf', body.cpf !== undefined ? digits(body.cpf).slice(0, 11) : undefined);
   set('maritalStatus', body.maritalStatus !== undefined
     ? enumOr(body.maritalStatus, MARITAL, 'solteiro', 'Estado civil') : undefined);
   if (body.spouse !== undefined) lead.spouse = sanitizeSpouse(body.spouse);
   set('segment', body.segment !== undefined
     ? enumOr(body.segment, SEGMENTS, 'outros', 'Segmento') : undefined);
-  set('credit', body.credit !== undefined ? numOr(body.credit, 0) : undefined);
+  set('credit', body.credit !== undefined ? (numField(body.credit, 'Crédito') ?? 0) : undefined);
   set('source', body.source !== undefined
     ? enumOr(body.source, SOURCES, 'captacao_propria', 'Captação') : undefined);
   set('stage', body.stage !== undefined
     ? enumOr(body.stage, STAGES, 'novo', 'Etapa') : undefined);
   set('administradoraId', body.administradoraId !== undefined
     ? (str(body.administradoraId) || null) : undefined);
-  set('group', body.group !== undefined ? str(body.group) : undefined);
-  set('quota', body.quota !== undefined ? str(body.quota) : undefined);
+  set('group', body.group !== undefined ? capStr(body.group, 64, 'Grupo') : undefined);
+  set('quota', body.quota !== undefined ? capStr(body.quota, 64, 'Cota') : undefined);
   if (body.nextContact !== undefined) {
     if (body.nextContact && !isDateStr(body.nextContact)) throw bad('Data de retorno inválida.');
     lead.nextContact = body.nextContact || null;
   }
-  set('notes', body.notes !== undefined ? str(body.notes) : undefined);
+  set('notes', body.notes !== undefined ? capStr(body.notes, 2000, 'Observações') : undefined);
   // Vendedor nunca transfere lead: o dono é sempre ele mesmo.
   if (isVendedor(user)) lead.sellerId = user.sellerId;
   else if (body.sellerId !== undefined) lead.sellerId = str(body.sellerId) || null;
@@ -396,21 +477,51 @@ function newLead(body, user) {
 }
 
 /** Campos de fechamento vindos do corpo (venda nova, edição ou reenvio). */
+const SALE_NUM_LABELS = {
+  value: 'Valor da venda', bidValue: 'Valor do lance', dm: 'DM',
+  entryValue: 'Valor de entrada', installmentOriginal: 'Parcela original',
+  installmentReduced: 'Parcela reduzida',
+};
 function applySaleFields(sale, body, lead) {
-  const setNum = (key) => { if (body[key] !== undefined) sale[key] = num(body[key]); };
-  ['value', 'bidPercent', 'bidValue', 'dm', 'entryValue',
-    'installmentOriginal', 'installmentReduced'].forEach(setNum);
+  // Ausência (undefined) preserva; null explícito volta a "faltando" na trava
+  // (DM/entrada zerados de propósito são aceitos, ausentes não).
+  for (const key of Object.keys(SALE_NUM_LABELS)) {
+    if (body[key] !== undefined) sale[key] = numField(body[key], SALE_NUM_LABELS[key]);
+  }
+  if (body.bidPercent !== undefined) {
+    sale.bidPercent = numField(body.bidPercent, 'Lance (%)', { max: 100 });
+  }
   if (body.segment !== undefined) sale.segment = enumOr(body.segment, SEGMENTS, lead.segment, 'Segmento');
-  if (body.date !== undefined) sale.date = str(body.date);
-  if (body.group !== undefined) sale.group = str(body.group);
-  if (body.quota !== undefined) sale.quota = str(body.quota);
+  if (body.date !== undefined) {
+    sale.date = capStr(body.date, 10, 'Data da venda');
+    if (sale.date && !isDateStr(sale.date)) throw bad('Data da venda inválida.');
+    if (sale.date && sale.date > todaySP()) throw bad('A data da venda não pode ser futura.');
+  }
+  if (body.group !== undefined) sale.group = capStr(body.group, 64, 'Grupo');
+  if (body.quota !== undefined) sale.quota = capStr(body.quota, 64, 'Cota');
   if (body.administradoraId !== undefined) sale.administradoraId = str(body.administradoraId) || null;
-  if (body.preCheckPending !== undefined) sale.preCheckPending = bool(body.preCheckPending, sale.preCheckPending);
-  // Valor estimado do lance sobre o crédito, quando não informado.
-  if (body.bidValue === undefined && num(sale.bidPercent) > 0 && num(lead.credit) > 0) {
-    sale.bidValue = Math.round(lead.credit * sale.bidPercent) / 100;
+  // preCheckPending NUNCA vem do cliente: só a revisão (checklist) altera.
+  // Lance recalculado no servidor: percentual x valor da venda.
+  if (num(sale.bidPercent) > 0 && num(sale.value) > 0) {
+    sale.bidValue = Math.round(sale.value * sale.bidPercent) / 100;
   }
   return sale;
+}
+
+/** Unicidade: mesma administradora+grupo+cota em venda ativa (aguardando/aprovada). */
+function assertNoDuplicateSale(sale) {
+  const norm = (v) => str(v).toUpperCase();
+  if (!sale.administradoraId || !norm(sale.group) || !norm(sale.quota)) return;
+  const dup = db.sales.some((other) => other.id !== sale.id
+    && (other.status === 'aguardando' || other.status === 'aprovada')
+    && other.administradoraId === sale.administradoraId
+    && norm(other.group) === norm(sale.group)
+    && norm(other.quota) === norm(sale.quota));
+  if (dup) {
+    throw new HttpError(409,
+      'Já existe uma venda ativa (aguardando ou aprovada) para esta administradora, grupo e cota. '
+      + 'Confira se não é lançamento duplicado.');
+  }
 }
 
 // ------------------------------------------------------------ estado / KPIs
@@ -433,7 +544,8 @@ function totalsBySeller(sales) {
 }
 
 function buildState(user, month) {
-  const mine = (sellerId) => !isVendedor(user) || sellerId === user.sellerId;
+  // Vendedor: só os próprios; sellerId null (sem dono) fica invisível para ele.
+  const mine = (sellerId) => !isVendedor(user) || (!!user.sellerId && !!sellerId && sellerId === user.sellerId);
   const leads = db.leads.filter((l) => mine(l.sellerId));
   const sales = db.sales.filter((s) => mine(s.sellerId));
   const surveys = db.surveys.filter((s) => mine(s.sellerId));
@@ -454,7 +566,8 @@ function buildState(user, month) {
     return { stage, count: inStage.length, credit: inStage.reduce((sum, l) => sum + numOr(l.credit, 0), 0) };
   });
 
-  const leadName = (id) => (db.leads.find((l) => l.id === id) || {}).name || 'cliente';
+  const leadNames = new Map(db.leads.map((l) => [l.id, l.name]));
+  const leadName = (id) => leadNames.get(id) || 'cliente';
   const recent = [
     ...leads.map((l) => ({ type: 'lead', label: `Novo lead: ${l.name}`, at: l.createdAt })),
     ...sales.map((s) => ({
@@ -531,7 +644,11 @@ function buildState(user, month) {
     month,
     settings: db.settings,
     administradoras: db.administradoras,
-    users: isGestor(user) ? db.users.map(publicUser) : [publicUser(user)],
+    // users[] sem foto de quem tem sellerId (já vai em sellers[]); o logado
+    // mantém a foto em `user` acima.
+    users: isGestor(user)
+      ? db.users.map((u) => publicUser(u, { omitPhoto: !!u.sellerId }))
+      : [publicUser(user, { omitPhoto: !!user.sellerId })],
     sellers: db.sellers,
     teams: db.teams,
     leads, sales, surveys, activities,
@@ -552,19 +669,32 @@ function findOr404(list, id, label) {
   return item;
 }
 function validateNewAccount(body, { requireRoleField = false } = {}) {
-  const name = str(body.name);
-  const email = str(body.email).toLowerCase();
+  const name = capStr(body.name, 160, 'Nome');
+  const email = capStr(body.email, 254, 'E-mail').toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
   if (!name) throw bad('Informe o nome.');
   if (!validEmail(email)) throw bad('Informe um e-mail válido.');
   if (password.length < 6) throw bad('A senha precisa ter pelo menos 6 caracteres.');
+  if (password.length > 200) throw bad('Senha muito longa (máximo 200 caracteres).');
   if (db.users.some((u) => u.email === email)) throw new HttpError(409, 'Já existe um acesso com este e-mail.');
   let role = 'gestor';
   if (requireRoleField) role = enumOr(body.role, ROLES, null, 'Perfil');
   if (!role) throw bad('Informe o perfil (gestor, administrativo ou vendedor).');
   const sellerId = str(body.sellerId) || null;
-  if (sellerId && !db.sellers.some((s) => s.id === sellerId)) throw bad('Vendedor não encontrado.');
-  return { name, email, password, role, sellerId: role === 'vendedor' ? sellerId : sellerId };
+  assertSellerLink(role, sellerId, null);
+  return { name, email, password, role, sellerId };
+}
+
+/** Vendedor exige sellerId; um cadastro de vendedor só pode ter um acesso. */
+function assertSellerLink(role, sellerId, exceptUserId) {
+  if (role === 'vendedor' && !sellerId) {
+    throw bad('Acesso de vendedor exige o vendedor vinculado (sellerId).');
+  }
+  if (!sellerId) return;
+  if (!db.sellers.some((s) => s.id === sellerId)) throw bad('Vendedor não encontrado.');
+  if (db.users.some((u) => u.id !== exceptUserId && u.sellerId === sellerId)) {
+    throw new HttpError(409, 'Este vendedor já tem um acesso vinculado. Cada vendedor só pode ter um login.');
+  }
 }
 
 const routes = [];
@@ -591,14 +721,45 @@ route('POST', '/api/setup', (req, res, body) => {
   createSession(res, req, user.id); // já salva o banco
   return { status: 201, body: { user: publicUser(user) } };
 });
+// Rate limit de login em memória, por e-mail+IP (janela deslizante).
+const loginFailures = new Map();
+const dummyPassword = hashPassword(crypto.randomBytes(24).toString('hex'));
+function loginKey(req, email) {
+  const forwarded = str(req.headers['x-forwarded-for']).split(',')[0].trim();
+  const ip = forwarded || (req.socket && req.socket.remoteAddress) || 'sem-ip';
+  return `${email}|${ip}`;
+}
+function recentLoginFailures(key) {
+  const cutoff = Date.now() - LOGIN_WINDOW_MS;
+  if (loginFailures.size > 10000) { // poda ocasional p/ não crescer sem fim
+    for (const [k, list] of loginFailures) {
+      if (!list.some((t) => t > cutoff)) loginFailures.delete(k);
+    }
+  }
+  const list = (loginFailures.get(key) || []).filter((t) => t > cutoff);
+  if (list.length) loginFailures.set(key, list); else loginFailures.delete(key);
+  return list;
+}
 route('POST', '/api/login', (req, res, body) => {
-  const email = str(body.email).toLowerCase();
+  const email = capStr(body.email, 254, 'E-mail').toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
+  const key = loginKey(req, email);
+  if (recentLoginFailures(key).length >= LOGIN_MAX_FAILURES) {
+    throw new HttpError(429,
+      'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.');
+  }
   const user = db.users.find((u) => u.email === email);
-  if (!user || !verifyPassword(password, user)) {
+  // Senha dummy quando o e-mail não existe: mesmo custo, sem revelar existência.
+  const passwordOk = password.length <= 200
+    && verifyPassword(password, user || dummyPassword);
+  if (!user || !passwordOk) {
+    const list = recentLoginFailures(key);
+    list.push(Date.now());
+    loginFailures.set(key, list);
     throw new HttpError(401, 'E-mail ou senha incorretos.');
   }
   if (!user.active) throw forbidden('Este acesso está desativado. Fale com o gestor.');
+  loginFailures.delete(key);
   createSession(res, req, user.id);
   return { user: publicUser(user) };
 });
@@ -630,8 +791,8 @@ route('POST', '/api/change-password', (req, res, body) => {
   if (!verifyPassword(typeof body.current === 'string' ? body.current : '', user)) {
     throw new HttpError(401, 'Senha atual incorreta.');
   }
-  if (typeof body.next !== 'string' || body.next.length < 6) {
-    throw bad('A nova senha precisa ter pelo menos 6 caracteres.');
+  if (typeof body.next !== 'string' || body.next.length < 6 || body.next.length > 200) {
+    throw bad('A nova senha precisa ter entre 6 e 200 caracteres.');
   }
   Object.assign(user, hashPassword(body.next));
   const keep = tokenHash(sessionToken(req) || '');
@@ -648,6 +809,7 @@ route('GET', '/api/state', (req, res, body, params, query) => {
 // Leads ---------------------------------------------------------------------
 route('POST', '/api/leads', (req, res, body) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const lead = newLead(body, user);
   if (lead.stage === 'fechado_ganho') assertClosingComplete(lead, body);
   db.leads.push(lead);
@@ -656,6 +818,7 @@ route('POST', '/api/leads', (req, res, body) => {
 });
 route('PUT', '/api/leads/:id', (req, res, body, params) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const lead = findOr404(db.leads, params.id, 'Lead');
   assertOwns(user, lead.sellerId);
   const before = lead.stage;
@@ -691,6 +854,7 @@ route('DELETE', '/api/leads/:id', (req, res, body, params) => {
 });
 route('POST', '/api/leads/:id/followup', (req, res, body, params) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const lead = findOr404(db.leads, params.id, 'Lead');
   assertOwns(user, lead.sellerId);
   if (body.action === 'postpone') {
@@ -712,6 +876,8 @@ route('POST', '/api/leads/:id/followup', (req, res, body, params) => {
 // Vendas --------------------------------------------------------------------
 route('POST', '/api/sales', (req, res, body) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
+  requireSellerLink(user);
   if (!str(body.leadId)) {
     throw new HttpError(422, 'Ficha incompleta. Falta: lead vinculado.', ['lead vinculado']);
   }
@@ -729,6 +895,8 @@ route('POST', '/api/sales', (req, res, body) => {
   if (sale.sellerId && !db.sellers.some((s) => s.id === sale.sellerId)) throw bad('Vendedor não encontrado.');
   applySaleFields(sale, body, lead);
   assertClosingComplete(lead, sale); // TRAVA: 422 + missing[]
+  if (!sale.sellerId) sale.sellerId = lead.sellerId;
+  assertNoDuplicateSale(sale);
   db.sales.push(sale);
   lead.stage = 'fechado_ganho';
   lead.group = sale.group; lead.quota = sale.quota;
@@ -739,16 +907,48 @@ route('POST', '/api/sales', (req, res, body) => {
 });
 route('PUT', '/api/sales/:id', (req, res, body, params) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const sale = findOr404(db.sales, params.id, 'Venda');
   assertOwns(user, sale.sellerId);
-  const lead = findOr404(db.leads, sale.leadId, 'Lead');
-  const snapshot = { ...sale };
-  applySaleFields(sale, body, lead); // status nunca muda por edição
-  try {
-    assertClosingComplete(lead, sale);
-  } catch (err) {
-    Object.assign(sale, snapshot);
-    throw err;
+  let lead = findOr404(db.leads, sale.leadId, 'Lead');
+  // Troca de lead: precisa existir; vendedor só para lead próprio.
+  if (body.leadId !== undefined && str(body.leadId) !== sale.leadId) {
+    if (!str(body.leadId)) {
+      throw new HttpError(422, 'Ficha incompleta. Falta: lead vinculado.', ['lead vinculado']);
+    }
+    lead = findOr404(db.leads, str(body.leadId), 'Lead');
+    assertOwns(user, lead.sellerId);
+    sale.leadId = lead.id;
+  }
+  // Troca de vendedor: vendedor só para si mesmo; gestor transfere.
+  if (body.sellerId !== undefined) {
+    const wanted = str(body.sellerId) || null;
+    if (isVendedor(user)) {
+      if (wanted && wanted !== user.sellerId) {
+        throw forbidden('Você só pode atribuir a venda a você mesmo.');
+      }
+      sale.sellerId = user.sellerId;
+    } else {
+      if (wanted && !db.sellers.some((x) => x.id === wanted)) throw bad('Vendedor não encontrado.');
+      sale.sellerId = wanted;
+    }
+  }
+  applySaleFields(sale, body, lead);
+  assertClosingComplete(lead, sale);
+  if (!sale.sellerId) sale.sellerId = lead.sellerId;
+  assertNoDuplicateSale(sale);
+  if (sale.status === 'aprovada') {
+    // Editou venda aprovada: volta para nova conferência do administrativo,
+    // decisão e checklist zerados, pré-checagem pendente de novo.
+    sale.status = 'aguardando';
+    sale.review = null;
+    sale.preCheckPending = true;
+  }
+  if (sale.status !== 'devolvida') {
+    lead.stage = 'fechado_ganho';
+    lead.group = sale.group; lead.quota = sale.quota;
+    lead.administradoraId = sale.administradoraId;
+    lead.updatedAt = nowIso();
   }
   sale.updatedAt = nowIso();
   saveDb();
@@ -756,6 +956,7 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
 });
 route('POST', '/api/sales/:id/resubmit', (req, res, body, params) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const sale = findOr404(db.sales, params.id, 'Venda');
   assertOwns(user, sale.sellerId);
   if (sale.status !== 'devolvida') throw new HttpError(409, 'Só venda devolvida pode ser reenviada.');
@@ -766,6 +967,8 @@ route('POST', '/api/sales/:id/resubmit', (req, res, body, params) => {
     applySaleFields(sale, body, lead);
   }
   assertClosingComplete(lead, sale);
+  if (!sale.sellerId) sale.sellerId = lead.sellerId;
+  assertNoDuplicateSale(sale);
   sale.status = 'aguardando';
   sale.updatedAt = nowIso();
   lead.stage = 'fechado_ganho';
@@ -780,13 +983,25 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   if (sale.status !== 'aguardando') throw new HttpError(409, 'Esta venda não está aguardando revisão.');
   const decision = enumOr(body.decision, ['aprovada', 'devolvida'], null, 'Decisão');
   if (!decision) throw bad('Informe a decisão: aprovada ou devolvida.');
-  const reason = str(body.reason);
+  const reason = capStr(body.reason, 2000, 'Motivo');
   if (decision === 'devolvida' && !reason) throw bad('Informe o motivo da devolução.');
   const raw = body.checklist && typeof body.checklist === 'object' ? body.checklist : {};
   const checklist = {
     docs: bool(raw.docs), preCheck: bool(raw.preCheck),
     payment: bool(raw.payment), receipt: bool(raw.receipt),
   };
+  if (decision === 'aprovada') {
+    // Aprovar exige documentação + pagamento + comprovante conferidos
+    // (pré-checagem continua só alerta) e a ficha completa na trava.
+    const leadForCheck = db.leads.find((l) => l.id === sale.leadId);
+    const missing = closingMissing(leadForCheck, sale);
+    if (!checklist.docs) missing.push('documentação conferida');
+    if (!checklist.payment) missing.push('pagamento conferido');
+    if (!checklist.receipt) missing.push('comprovante de pagamento conferido');
+    if (missing.length) {
+      throw new HttpError(422, `Não dá para aprovar. Falta: ${missing.join(', ')}.`, missing);
+    }
+  }
   sale.status = decision;
   sale.review = { by: user.id, at: nowIso(), reason, checklist };
   sale.preCheckPending = !checklist.preCheck; // alerta, não trava
@@ -802,11 +1017,16 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
 
 // Levantamentos e atividades -------------------------------------------------
 function applySurveyFields(survey, body, user) {
-  const setStr = (key) => { if (body[key] !== undefined) survey[key] = str(body[key]); };
-  ['want', 'wantDetails', 'urgency', 'deadline', 'decisor', 'restrictionWhat', 'bank', 'guarantorWho']
-    .forEach(setStr);
-  if (body.value !== undefined) survey.value = numOr(body.value, 0);
-  if (body.installment !== undefined) survey.installment = numOr(body.installment, 0);
+  requireSellerLink(user);
+  const caps = {
+    want: 160, wantDetails: 2000, urgency: 160, deadline: 160, decisor: 160,
+    restrictionWhat: 2000, bank: 160, guarantorWho: 160,
+  };
+  for (const [key, max] of Object.entries(caps)) {
+    if (body[key] !== undefined) survey[key] = capStr(body[key], max, 'Campo do levantamento');
+  }
+  if (body.value !== undefined) survey.value = numField(body.value, 'Valor do levantamento') ?? 0;
+  if (body.installment !== undefined) survey.installment = numField(body.installment, 'Parcela') ?? 0;
   if (body.maritalStatus !== undefined) {
     survey.maritalStatus = enumOr(body.maritalStatus, MARITAL, 'solteiro', 'Estado civil');
   }
@@ -830,6 +1050,7 @@ function applySurveyFields(survey, body, user) {
 }
 route('POST', '/api/surveys', (req, res, body) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const survey = applySurveyFields({
     id: uid(), leadId: null, sellerId: null, want: '', wantDetails: '', value: 0,
     installment: 0, urgency: '', deadline: '', decisor: '', maritalStatus: 'solteiro',
@@ -843,6 +1064,7 @@ route('POST', '/api/surveys', (req, res, body) => {
 });
 route('PUT', '/api/surveys/:id', (req, res, body, params) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const survey = findOr404(db.surveys, params.id, 'Levantamento');
   assertOwns(user, survey.sellerId);
   applySurveyFields(survey, body, user);
@@ -859,10 +1081,12 @@ route('DELETE', '/api/surveys/:id', (req, res, body, params) => {
 });
 
 function applyActivityFields(activity, body, user) {
+  requireSellerLink(user);
   if (body.type !== undefined) activity.type = enumOr(body.type, ACTIVITY_TYPES, 'ligacao', 'Tipo de atividade');
-  if (body.description !== undefined) activity.description = str(body.description);
+  if (body.description !== undefined) activity.description = capStr(body.description, 2000, 'Descrição');
   if (body.date !== undefined) {
     if (body.date && !isDateStr(body.date)) throw bad('Data da atividade inválida.');
+    if (body.date && body.date > todaySP()) throw bad('A data da atividade não pode ser futura.');
     activity.date = body.date || todaySP();
   }
   if (body.leadId !== undefined) {
@@ -876,6 +1100,7 @@ function applyActivityFields(activity, body, user) {
 }
 route('POST', '/api/activities', (req, res, body) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const activity = applyActivityFields({
     id: uid(), sellerId: null, type: 'ligacao', description: '',
     date: todaySP(), leadId: null, createdAt: nowIso(),
@@ -887,6 +1112,7 @@ route('POST', '/api/activities', (req, res, body) => {
 });
 route('PUT', '/api/activities/:id', (req, res, body, params) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const activity = findOr404(db.activities, params.id, 'Atividade');
   assertOwns(user, activity.sellerId);
   applyActivityFields(activity, body, user);
@@ -896,6 +1122,7 @@ route('PUT', '/api/activities/:id', (req, res, body, params) => {
 });
 route('DELETE', '/api/activities/:id', (req, res, body, params) => {
   const user = requireUser(req);
+  requireNotAdministrativo(user);
   const activity = findOr404(db.activities, params.id, 'Atividade');
   if (!isGestor(user)) assertOwns(user, activity.sellerId); // gestor ou dono
   if (user.role === 'administrativo') throw forbidden('Administrativo não exclui atividades.');
@@ -905,13 +1132,23 @@ route('DELETE', '/api/activities/:id', (req, res, body, params) => {
 });
 
 // Equipe: vendedores, equipes, administradoras, acessos, configurações ------
+/** Excluir/desativar vendedor desativa o login vinculado e derruba as sessões. */
+function deactivateSellerLogin(sellerId) {
+  const linked = db.users.filter((u) => u.sellerId === sellerId);
+  for (const u of linked) u.active = false;
+  if (linked.length) {
+    const ids = new Set(linked.map((u) => u.id));
+    db.sessions = db.sessions.filter((sess) => !ids.has(sess.userId));
+  }
+}
 route('POST', '/api/sellers', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor cadastra vendedores.');
   const seller = {
-    id: uid(), name: str(body.name), email: str(body.email).toLowerCase(),
-    phone: str(body.phone), teamId: str(body.teamId) || null,
-    goal: numOr(body.goal, 0), photo: imageOrNull(body.photo, 'Foto') ?? null, active: true,
+    id: uid(), name: capStr(body.name, 160, 'Nome'),
+    email: capStr(body.email, 254, 'E-mail').toLowerCase(),
+    phone: capStr(body.phone, 32, 'Telefone'), teamId: str(body.teamId) || null,
+    goal: numField(body.goal, 'Meta') ?? 0, photo: imageOrNull(body.photo, 'Foto') ?? null, active: true,
   };
   if (!seller.name) throw bad('Informe o nome do vendedor.');
   if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
@@ -932,12 +1169,13 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
     return seller;
   }
   requireRole(user, ['gestor'], 'Só o gestor edita vendedores.');
-  if (body.name !== undefined) seller.name = str(body.name);
-  if (body.email !== undefined) seller.email = str(body.email).toLowerCase();
-  if (body.phone !== undefined) seller.phone = str(body.phone);
+  if (body.name !== undefined) seller.name = capStr(body.name, 160, 'Nome');
+  if (body.email !== undefined) seller.email = capStr(body.email, 254, 'E-mail').toLowerCase();
+  if (body.phone !== undefined) seller.phone = capStr(body.phone, 32, 'Telefone');
   if (body.teamId !== undefined) seller.teamId = str(body.teamId) || null;
-  if (body.goal !== undefined) seller.goal = numOr(body.goal, 0);
+  if (body.goal !== undefined) seller.goal = numField(body.goal, 'Meta') ?? 0;
   if (body.active !== undefined) seller.active = bool(body.active, seller.active);
+  if (!seller.active) deactivateSellerLogin(seller.id);
   const photo = imageOrNull(body.photo, 'Foto');
   if (photo !== undefined) syncSellerUserPhoto(seller, photo);
   if (!seller.name) throw bad('Informe o nome do vendedor.');
@@ -955,11 +1193,12 @@ route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
   if (hasHistory) {
     // Com histórico, desativa em vez de apagar (preserva ranking e auditoria).
     seller.active = false;
+    deactivateSellerLogin(seller.id);
     saveDb();
     return { ok: true, deactivated: true };
   }
   db.sellers = db.sellers.filter((s) => s.id !== seller.id);
-  for (const u of db.users) if (u.sellerId === seller.id) u.sellerId = null;
+  deactivateSellerLogin(seller.id); // login vinculado cai junto
   saveDb();
   return { ok: true };
 });
@@ -968,7 +1207,8 @@ route('POST', '/api/teams', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor cadastra equipes.');
   const team = {
-    id: uid(), name: str(body.name), goal: numOr(body.goal, 0),
+    id: uid(), name: capStr(body.name, 160, 'Nome da equipe'),
+    goal: numField(body.goal, 'Meta da equipe') ?? 0,
     logo: imageOrNull(body.logo, 'Logo') ?? null,
   };
   if (!team.name) throw bad('Informe o nome da equipe.');
@@ -980,8 +1220,8 @@ route('PUT', '/api/teams/:id', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor edita equipes.');
   const team = findOr404(db.teams, params.id, 'Equipe');
-  if (body.name !== undefined) team.name = str(body.name);
-  if (body.goal !== undefined) team.goal = numOr(body.goal, 0);
+  if (body.name !== undefined) team.name = capStr(body.name, 160, 'Nome da equipe');
+  if (body.goal !== undefined) team.goal = numField(body.goal, 'Meta da equipe') ?? 0;
   const logo = imageOrNull(body.logo, 'Logo');
   if (logo !== undefined) team.logo = logo;
   if (!team.name) throw bad('Informe o nome da equipe.');
@@ -1001,7 +1241,7 @@ route('DELETE', '/api/teams/:id', (req, res, body, params) => {
 route('POST', '/api/administradoras', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor cadastra administradoras.');
-  const name = str(body.name);
+  const name = capStr(body.name, 160, 'Nome da administradora');
   if (!name) throw bad('Informe o nome da administradora.');
   if (db.administradoras.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
     throw new HttpError(409, 'Esta administradora já está cadastrada.');
@@ -1015,7 +1255,7 @@ route('PUT', '/api/administradoras/:id', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor edita administradoras.');
   const admin = findOr404(db.administradoras, params.id, 'Administradora');
-  if (body.name !== undefined) admin.name = str(body.name);
+  if (body.name !== undefined) admin.name = capStr(body.name, 160, 'Nome da administradora');
   if (!admin.name) throw bad('Informe o nome da administradora.');
   saveDb();
   return admin;
@@ -1048,9 +1288,9 @@ route('PUT', '/api/users/:id', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor edita acessos.');
   const target = findOr404(db.users, params.id, 'Acesso');
-  if (body.name !== undefined) target.name = str(body.name) || target.name;
+  if (body.name !== undefined) target.name = capStr(body.name, 160, 'Nome') || target.name;
   if (body.email !== undefined) {
-    const email = str(body.email).toLowerCase();
+    const email = capStr(body.email, 254, 'E-mail').toLowerCase();
     if (!validEmail(email)) throw bad('E-mail inválido.');
     if (db.users.some((u) => u.id !== target.id && u.email === email)) {
       throw new HttpError(409, 'Já existe um acesso com este e-mail.');
@@ -1058,10 +1298,8 @@ route('PUT', '/api/users/:id', (req, res, body, params) => {
     target.email = email;
   }
   if (body.role !== undefined) target.role = enumOr(body.role, ROLES, target.role, 'Perfil');
-  if (body.sellerId !== undefined) {
-    target.sellerId = str(body.sellerId) || null;
-    if (target.sellerId && !db.sellers.some((s) => s.id === target.sellerId)) throw bad('Vendedor não encontrado.');
-  }
+  if (body.sellerId !== undefined) target.sellerId = str(body.sellerId) || null;
+  assertSellerLink(target.role, target.sellerId, target.id);
   if (body.active !== undefined) target.active = bool(body.active, target.active);
   // Proteções: não se trancar para fora nem deixar a empresa sem gestor ativo.
   const activeGestores = db.users.filter((u) => u.role === 'gestor' && u.active);
@@ -1070,8 +1308,8 @@ route('PUT', '/api/users/:id', (req, res, body, params) => {
     throw bad('Você não pode desativar nem rebaixar o seu próprio acesso de gestor.');
   }
   if (body.password !== undefined && body.password !== '') {
-    if (typeof body.password !== 'string' || body.password.length < 6) {
-      throw bad('A senha precisa ter pelo menos 6 caracteres.');
+    if (typeof body.password !== 'string' || body.password.length < 6 || body.password.length > 200) {
+      throw bad('A senha precisa ter entre 6 e 200 caracteres.');
     }
     Object.assign(target, hashPassword(body.password));
     db.sessions = db.sessions.filter((s) => s.userId !== target.id);
@@ -1085,7 +1323,7 @@ route('PUT', '/api/settings', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor altera as configurações.');
   if (body.companyGoal !== undefined) {
-    const goal = num(body.companyGoal);
+    const goal = numField(body.companyGoal, 'Meta da empresa');
     if (!(goal > 0)) throw bad('Informe uma meta da empresa maior que zero.');
     db.settings.companyGoal = goal;
   }
@@ -1094,69 +1332,116 @@ route('PUT', '/api/settings', (req, res, body) => {
 });
 
 // ------------------------------------------------------------- HTTP / static
-const MIME = {
-  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp',
-  '.woff2': 'font/woff2',
-};
-function sendJson(res, status, payload) {
-  const text = JSON.stringify(payload);
-  res.writeHead(status, {
+const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+  + "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+function securityHeaders(req) {
+  const headers = {
+    'Content-Security-Policy': CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+  };
+  const proto = str(req && req.headers['x-forwarded-proto']).split(',')[0].trim();
+  if (proto === 'https') {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+  return headers;
+}
+const acceptsGzip = (req) => /\bgzip\b/.test(str(req && req.headers['accept-encoding']));
+
+function sendJson(req, res, status, payload) {
+  let body = Buffer.from(JSON.stringify(payload));
+  const headers = {
+    ...securityHeaders(req),
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-  });
-  res.end(text);
+    Vary: 'Accept-Encoding',
+  };
+  // JSON grande (state com fotos) vai gzipado quando o cliente aceita.
+  if (body.length > 1024 && acceptsGzip(req)) {
+    body = zlib.gzipSync(body, { level: 6 });
+    headers['Content-Encoding'] = 'gzip';
+  }
+  headers['Content-Length'] = body.length;
+  res.writeHead(status, headers);
+  res.end(req && req.method === 'HEAD' ? undefined : body);
+}
+
+// Estáticos por WHITELIST, pré-carregados em memória no boot (com gzip
+// pré-computado p/ texto). Qualquer outro caminho — data/db.json, server.js,
+// package.json, *.json — é 404, inclusive na publicação achatada na raiz.
+const STATIC_FILES = {
+  '/': { file: 'index.html', type: 'text/html; charset=utf-8', cache: 'no-cache', gzip: true },
+  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8', cache: 'no-cache', gzip: true },
+  '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', cache: 'public, max-age=86400', gzip: true },
+  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', cache: 'public, max-age=86400', gzip: true },
+  '/banner-predio.jpg': { file: 'banner-predio.jpg', type: 'image/jpeg', cache: 'public, max-age=86400', gzip: false },
+};
+const staticAssets = new Map();
+function loadStaticAssets() {
+  const byFile = new Map();
+  for (const [routePath, spec] of Object.entries(STATIC_FILES)) {
+    if (!byFile.has(spec.file)) {
+      let content = null;
+      try { content = fs.readFileSync(path.join(PUBLIC_DIR, spec.file)); } catch { content = null; }
+      byFile.set(spec.file, content && {
+        content,
+        gzipped: spec.gzip ? zlib.gzipSync(content, { level: 9 }) : null,
+        etag: `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 32)}"`,
+      });
+    }
+    const asset = byFile.get(spec.file);
+    if (asset) staticAssets.set(routePath, { ...spec, ...asset });
+  }
 }
 function serveStatic(req, res, pathname) {
-  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const filePath = path.normalize(path.join(PUBLIC_DIR, relative));
-  // Proteção contra path traversal: só serve dentro de public/.
-  if (!filePath.startsWith(PUBLIC_DIR + path.sep) && filePath !== PUBLIC_DIR) {
-    return sendJson(res, 404, { error: 'Página não encontrada.' });
+  const asset = staticAssets.get(pathname);
+  if (!asset) return sendJson(req, res, 404, { error: 'Página não encontrada.' });
+  const headers = {
+    ...securityHeaders(req),
+    'Content-Type': asset.type,
+    'Cache-Control': asset.cache,
+    ETag: asset.etag,
+    Vary: 'Accept-Encoding',
+  };
+  const ifNoneMatch = str(req.headers['if-none-match']);
+  if (ifNoneMatch && ifNoneMatch.split(',').map((t) => t.trim().replace(/^W\//, ''))
+    .some((t) => t === '*' || t === asset.etag)) {
+    res.writeHead(304, headers);
+    return res.end();
   }
-  fs.readFile(filePath, (err, content) => {
-    if (err) {
-      // Asset com extensão conhecida que não existe é 404 de verdade
-      // (ex.: banner-predio.jpg), nunca o index disfarçado de imagem.
-      if (MIME[path.extname(relative).toLowerCase()]) {
-        return sendJson(res, 404, { error: 'Arquivo não encontrado.' });
-      }
-      // Rota desconhecida do frontend: entrega o index (SPA), se existir.
-      const index = path.join(PUBLIC_DIR, 'index.html');
-      if (relative !== 'index.html' && fs.existsSync(index)) {
-        return serveStatic(req, res, '/');
-      }
-      return sendJson(res, 404, { error: 'Página não encontrada.' });
-    }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
-    });
-    res.end(req.method === 'HEAD' ? undefined : content);
-  });
+  let body = asset.content;
+  if (asset.gzipped && acceptsGzip(req)) {
+    body = asset.gzipped; // nunca gzipa o jpg (já comprimido)
+    headers['Content-Encoding'] = 'gzip';
+  }
+  headers['Content-Length'] = body.length;
+  res.writeHead(200, headers);
+  return res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let tooLarge = false;
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new HttpError(413, 'Envio muito grande.'));
-        req.destroy();
+        // Drena o resto sem guardar (413 limpo, sem resetar a conexão).
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) return reject(new HttpError(413, 'Envio muito grande.'));
       const text = Buffer.concat(chunks).toString('utf8');
       if (!text.trim()) return resolve({});
       try {
         const parsed = JSON.parse(text);
-        resolve(parsed && typeof parsed === 'object' ? parsed : {});
+        resolve(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {});
       } catch {
         reject(bad('JSON inválido no corpo da requisição.'));
       }
@@ -1166,15 +1451,30 @@ function readBody(req) {
 }
 
 async function handle(req, res) {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return sendJson(req, res, 400, { error: 'URL inválida.' });
+  }
   const isApi = pathname.startsWith('/api/') || pathname === '/health';
   if (!isApi) {
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, pathname);
-    return sendJson(res, 404, { error: 'Rota não encontrada.' });
+    return sendJson(req, res, 404, { error: 'Rota não encontrada.' });
+  }
+  if (dbBlocked) {
+    // Banco corrompido/bloqueado: setup e login fechados até recuperação manual.
+    if (pathname === '/health') {
+      return sendJson(req, res, 503, {
+        ok: false, app: 'crm-ss-capital-prime-oficial', maintenance: true, error: DB_BLOCKED_MSG,
+      });
+    }
+    return sendJson(req, res, 503, { error: DB_BLOCKED_MSG, maintenance: true });
   }
   const matched = routes.find((r) => r.method === req.method && r.regex.test(pathname));
-  if (!matched) return sendJson(res, 404, { error: 'Rota não encontrada.' });
+  if (!matched) return sendJson(req, res, 404, { error: 'Rota não encontrada.' });
   const params = {};
   matched.keys.forEach((key, i) => { params[key] = matched.regex.exec(pathname)[i + 1]; });
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
@@ -1183,9 +1483,9 @@ async function handle(req, res) {
   try {
     const result = matched.handler(req, res, body, params, url.searchParams);
     if (result && typeof result === 'object' && 'status' in result && 'body' in result) {
-      return sendJson(res, result.status, result.body);
+      return sendJson(req, res, result.status, result.body);
     }
-    return sendJson(res, 200, result === undefined ? { ok: true } : result);
+    return sendJson(req, res, 200, result === undefined ? { ok: true } : result);
   } catch (err) {
     if (snapshot) db = snapshot;
     throw err;
@@ -1193,15 +1493,17 @@ async function handle(req, res) {
 }
 
 loadDb();
+loadStaticAssets();
 const server = http.createServer((req, res) => {
   handle(req, res).catch((err) => {
+    if (res.headersSent || res.destroyed || res.writableEnded) return undefined;
     if (err instanceof HttpError) {
       const payload = { error: err.message };
       if (err.missing) payload.missing = err.missing;
-      return sendJson(res, err.status, payload);
+      return sendJson(req, res, err.status, payload);
     }
     console.error('Erro interno:', err);
-    return sendJson(res, 500, { error: 'Erro interno do servidor. Tente novamente.' });
+    return sendJson(req, res, 500, { error: 'Erro interno do servidor. Tente novamente.' });
   });
 });
 server.listen(PORT, HOST, () => {

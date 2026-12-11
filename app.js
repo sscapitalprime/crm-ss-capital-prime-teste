@@ -13,7 +13,7 @@ const SOURCES = { tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram"
 const MARITAL = { solteiro: "Solteiro(a)", casado: "Casado(a)", uniao_estavel: "União estável", divorciado: "Divorciado(a)", viuvo: "Viúvo(a)" };
 const ROLES = { gestor: "Gestor", administrativo: "Administrativo", vendedor: "Vendedor" };
 const ACTIVITY_TYPES = { ligacao: "Ligação", whatsapp: "WhatsApp", reuniao: "Reunião", visita: "Visita" };
-const SALE_STATUS = { aguardando: ["Aguardando administrativo", "badge-warn"], aprovada: ["Aprovada", "badge-ok"], devolvida: ["Devolvida", "badge-bad"] };
+const SALE_STATUS = { aguardando: ["Aguardando o administrativo", "badge-warn"], aprovada: ["Aprovada", "badge-ok"], devolvida: ["Devolvida", "badge-bad"] };
 const TABS = [
   ["painel", "Painel"], ["gamificacao", "Gamificação"], ["graficos", "Gráficos"], ["leads", "Leads"],
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
@@ -21,21 +21,25 @@ const TABS = [
 ];
 const TAB_SUB = {
   painel: "O resultado do mês em um só lugar: meta, funil, retornos e movimento recente.",
-  gamificacao: "Ranking de vendedores e equipes pelo valor aprovado no mês. Pra cima, time!",
+  gamificacao: "Ranking de vendedores e equipes pelo valor aprovado no mês.",
   graficos: "Resultado aprovado por vendedor, equipe e segmento, com a evolução dos últimos 6 meses.",
   leads: "Todos os clientes e interessados, da captação ao fechamento.",
-  retornos: "Central de lembretes de remarketing: quem precisa de retorno e quando.",
+  retornos: "Central de lembretes de retorno: quem precisa de contato e quando.",
   levantamento: "Levantamento de necessidade: o que o cliente quer, quanto pode e quem decide.",
-  vendas: "Fechamento ganho e vendas registradas, aguardando ou aprovadas pelo administrativo.",
-  administrativo: "Conferência de documentações, pré-checagem, pagamento e comprovante antes da Gamificação.",
+  vendas: "Fechamento ganho e vendas registradas, aguardando conferência do administrativo ou já aprovadas.",
+  administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
   diaadia: "Registro das atividades da equipe: ligações, WhatsApp, reuniões e visitas.",
   equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio."
 };
 
 /* ---------- Estado global ---------- */
+/* "Hoje" sempre no fuso de Brasília (America/Sao_Paulo), nunca em UTC. */
+function todaySP() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
 const S = {
   user: null, data: null, tab: "painel",
-  month: new Date().toISOString().slice(0, 7),
+  month: todaySP().slice(0, 7),
   leadSearch: "", leadStage: "", leadSegment: "", leadSeller: "",
   loading: false
 };
@@ -55,12 +59,26 @@ function fmtDate(iso) {
 function fmtDateTime(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
-  return isNaN(d) ? "—" : d.toLocaleDateString("pt-BR") + " às " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const tz = { timeZone: "America/Sao_Paulo" };
+  return isNaN(d) ? "—" : d.toLocaleDateString("pt-BR", tz) + " às " + d.toLocaleTimeString("pt-BR", Object.assign({ hour: "2-digit", minute: "2-digit" }, tz));
 }
 function monthLabel(ym) {
   const [y, m] = ym.split("-").map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" }).replace(" de ", " de ");
+  const label = new Date(y, m - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  return label.charAt(0).toUpperCase() + label.slice(1); /* "Dezembro de 2026", só a 1ª letra */
 }
+/* Plural de verdade: plural(1, "venda", "vendas") → "1 venda". */
+const plural = (n, one, many) => fmtNum(n) + " " + (Number(n) === 1 ? one : many);
+/* Valor abreviado p/ espaços estreitos: R$ 1,5 mi · R$ 850 mil */
+function fmtMoneyShort(v) {
+  const n = Number(v) || 0, abs = Math.abs(n);
+  const trim = (x) => x.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+  if (abs >= 1e6) return "R$ " + trim(n / 1e6) + " mi";
+  if (abs >= 1e5) return "R$ " + trim(n / 1e3) + " mil";
+  return fmtMoney(n);
+}
+/* Busca sem acento e sem caixa: "joao" encontra "João". */
+const normalizeText = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 function shiftMonth(ym, delta) {
   const [y, m] = ym.split("-").map(Number);
   const d = new Date(y, m - 1 + delta, 1);
@@ -315,15 +333,27 @@ function avatarHtml(person, cls) {
   const name = person ? person.name : "?";
   return `<span class="avatar ${cls || ""}">${photo ? `<img src="${esc(photo)}" alt="Foto de ${esc(name)}">` : esc(initials(name))}</span>`;
 }
-/* Preferências do aparelho: tema e som (guardadas no navegador). */
-function prefGet(key, fallback) {
-  try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }
+/* Preferência do aparelho: tema (guardado no navegador). Sem escolha
+   salva, segue o modo claro/escuro do próprio aparelho. */
+function prefGet(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
 }
 function prefSet(key, value) {
   try { localStorage.setItem(key, value); } catch (e) { /* sem armazenamento: vale só nesta sessão */ }
 }
-const isDarkTheme = () => prefGet("ss-theme", "light") === "dark";
-const isSoundOn = () => prefGet("ss-sound", "on") !== "off";
+function isDarkTheme() {
+  const saved = prefGet("ss-theme");
+  if (saved) return saved === "dark";
+  return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+/* users[] pode vir sem photo quando há sellerId: a foto é a do vendedor vinculado. */
+function userPhoto(u) {
+  if (!u) return null;
+  if (u.photo) return u.photo;
+  const seller = u.sellerId && S.data ? sellerById(u.sellerId) : null;
+  return seller ? seller.photo : null;
+}
+const canWrite = () => !isAdmin(); /* administrativo só lê e revisa */
 function applyTheme() { document.body.classList.toggle("dark", isDarkTheme()); }
 function emptyState(title, text, iconName, actionHtml) {
   return `<div class="empty">${icon(iconName || "painel")}<strong>${esc(title)}</strong><p>${esc(text)}</p>${actionHtml || ""}</div>`;
@@ -362,7 +392,7 @@ async function boot() {
       <div class="auth-card"><h2>Não foi possível carregar</h2>
       <div class="error-box">${esc(e.message)}</div>
       <p class="hint" style="margin-top:14px">Confira se o servidor do CRM está no ar e tente novamente.</p>
-      <button class="btn btn-gold" onclick="location.reload()">Tentar de novo</button></div></div></div>`;
+      <button class="btn btn-gold" data-action="reload-page">Tentar de novo</button></div></div></div>`;
     bindScreen();
   }
 }
@@ -379,15 +409,13 @@ async function refresh(keepTab) {
 /* ---------- Banner (login e CRM) ---------- */
 function bannerHtml(user) {
   applyTheme();
-  const dark = isDarkTheme(), sound = isSoundOn();
+  const dark = isDarkTheme();
   return `<header class="banner${user ? "" : " banner-auth"}">${bannerArtHtml()}
     <div class="banner-topbar">
       <div class="banner-chips">
         <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "Modo claro" : "Modo escuro"} ${dark ? SUN_ICON : MOON_ICON}</button>
         <span class="banner-top-div" aria-hidden="true"></span>
-        ${user ? `<button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${sound}" title="Alternar o som de comemoração">${sound ? "Som ligado" : "Som desligado"}</button>
-        <span class="banner-top-div" aria-hidden="true"></span>
-        <div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: user.photo })}</div>`
+        ${user ? `<div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: userPhoto(user) })}</div>`
         : `<span class="banner-chip banner-chip-static">Sem login ${PERSON_ICON}</span>`}
       </div>
     </div>
@@ -415,7 +443,7 @@ function renderAuth(isSetup) {
       <h2>${isSetup ? 'Primeiro acesso ao <span class="auth-title-crm">CRM</span>' : 'Entrar no <span class="auth-title-crm">CRM</span>'}</h2>
       <p class="hint">${isSetup
         ? "Crie a conta do gestor dono da empresa. Depois, dentro do CRM, você cadastra os vendedores, o administrativo e o restante da equipe."
-        : "Gestores, administrativo e vendedores entram com e-mail e senha próprios. Se ainda não tem acesso, peça ao Flavio."}</p>
+        : "Gestores, administrativo e vendedores entram com e-mail e senha próprios. Se ainda não tem acesso, peça ao Flávio."}</p>
       <form id="auth-form" novalidate>
         ${isSetup ? `<div class="field"><label for="auth-name">Seu nome completo</label>
           <input id="auth-name" name="name" autocomplete="name" required placeholder="Ex.: Flávio Souza"></div>` : ""}
@@ -428,7 +456,7 @@ function renderAuth(isSetup) {
         <button class="btn btn-gold" type="submit" id="auth-submit" style="padding:14px;font-size:16px">
           ${isSetup ? "Criar conta do gestor e entrar" : "Entrar"}</button>
       </form>
-      ${isSetup ? `<div class="auth-note">O CRM começa vazio, sem nenhum dado inventado: só a meta da empresa e a administradora Promove Consórcio já vêm cadastradas — tudo editável depois na aba Equipe.</div>` : ""}
+      ${isSetup ? `<div class="auth-note">O CRM começa vazio, sem dados inventados: só a meta da empresa e a administradora Promove Consórcio já vêm cadastradas — tudo editável depois na aba Equipe.</div>` : ""}
     </main>
     <footer class="footer"><strong>SS Capital Prime</strong> • Juntos por grandes conquistas!</footer>
   </div></div>`;
@@ -463,14 +491,14 @@ function renderApp() {
   $("#app").innerHTML = `<div class="wrap">
     ${bannerHtml(u)}
     <section class="session" aria-label="Sessão">
-      <div class="session-photo">${avatarHtml({ name: u.name, photo: u.photo }, "session-avatar")}</div>
+      <div class="session-photo">${avatarHtml({ name: u.name, photo: userPhoto(u) }, "session-avatar")}</div>
       <div class="session-main">
         <strong>Você entrou como ${esc(u.name)} <span class="muted">|</span> ${esc(ROLES[u.role] || u.role)}</strong>
         <small>${esc(u.email)} · SS Capital Prime — Soluções em Consórcio</small>
       </div>
       <div class="session-actions">
-        <button class="btn btn-ghost btn-sm" data-action="change-my-photo">${u.photo ? "Trocar foto" : "Adicionar foto"}</button>
-        ${u.photo ? `<button class="btn btn-ghost btn-sm" data-action="remove-my-photo">Remover foto</button>` : ""}
+        <button class="btn btn-ghost btn-sm" data-action="change-my-photo">${userPhoto(u) ? "Trocar foto" : "Adicionar foto"}</button>
+        ${userPhoto(u) ? `<button class="btn btn-ghost btn-sm" data-action="remove-my-photo">Remover foto</button>` : ""}
         <button class="btn btn-ghost btn-sm" data-action="change-password">Minha senha</button>
         <button class="btn btn-gold btn-sm" data-action="logout">Sair</button>
         <input id="my-photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Escolher sua foto">
@@ -489,7 +517,7 @@ function renderApp() {
       ${TABS.map(([id, label]) => `<button class="tab ${S.tab === id ? "active" : ""}" data-action="tab" data-tab="${id}" aria-current="${S.tab === id ? "page" : "false"}">${icon(id)}<span>${esc(label)}</span></button>`).join("")}
     </nav>
     ${pendingPre.length ? `<div class="alert-amber" role="alert">${icon("alerta")}
-      <div><strong>Pré-checagem pendente em ${pendingPre.length} venda(s)</strong>
+      <div><strong>Pré-checagem pendente em ${plural(pendingPre.length, "venda", "vendas")}</strong>
       <p>A venda fecha sem o áudio da pré-checagem, mas ele precisa ser fixado o quanto antes (a pré-checagem costuma ser feita de 2 a 4 dias após o contrato assinado). Veja os selos na aba Vendas.</p></div></div>` : ""}
     <main id="screen">${renderScreen()}</main>
     <footer class="footer">
@@ -535,14 +563,14 @@ function viewPainel() {
       <div class="progress" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da meta"><div style="width:${pct(db.goalPct)}%"></div></div></div>
     <div class="kpi"><div class="kpi-label">${icon("cota")} Cotas aprovadas</div>
       <div class="kpi-value">${fmtNum(db.quotas)}</div>
-      <div class="kpi-sub">${fmtNum(db.approvedCount)} venda(s) aprovada(s) em ${esc(monthLabel(S.month))}</div></div>
-    <div class="kpi"><div class="kpi-label">${icon("administrativo")} Aguardando administrativo</div>
+      <div class="kpi-sub">${plural(db.approvedCount, "venda aprovada", "vendas aprovadas")} em ${esc(monthLabel(S.month))}</div></div>
+    <div class="kpi"><div class="kpi-label">${icon("administrativo")} Aguardando o administrativo</div>
       <div class="kpi-value">${fmtNum(db.pendingCount)}</div>
-      <div class="kpi-sub">${db.pendingCount ? "Venda(s) esperando conferência para entrar no ranking." : "Nenhuma venda esperando conferência."}</div>
+      <div class="kpi-sub">${db.pendingCount ? plural(db.pendingCount, "venda esperando", "vendas esperando") + " conferência para entrar no ranking." : "Nenhuma venda esperando conferência."}</div>
       ${db.pendingCount ? `<button class="btn btn-royal btn-sm" style="margin-top:10px" data-action="tab" data-tab="administrativo">Ver a fila</button>` : ""}</div>
     <div class="kpi"><div class="kpi-label">${icon("retornos")} Retornos pendentes</div>
       <div class="kpi-value">${fmtNum(fuPending)}</div>
-      <div class="kpi-sub">${fu.overdue.length} atrasado(s) · ${fu.today.length} para hoje · ${fu.next7.length} nos próximos 7 dias</div>
+      <div class="kpi-sub">${plural(fu.overdue.length, "atrasado", "atrasados")} · ${fu.today.length} para hoje · ${fu.next7.length} nos próximos 7 dias</div>
       ${fuPending ? `<button class="btn btn-royal btn-sm" style="margin-top:10px" data-action="tab" data-tab="retornos">Fazer retornos</button>` : ""}</div>
   </div>
   <div class="grid grid-2" style="margin-top:16px">
@@ -551,7 +579,7 @@ function viewPainel() {
         ? db.funnel.map((f) => `<div class="funnel-row"><span><strong>${esc(STAGES[f.stage] || f.stage)}</strong></span>
             <div class="funnel-bar"><div style="width:${(f.count / funnelMax) * 100}%"></div></div>
             <span class="small muted">${fmtNum(f.count)} · ${fmtMoney(f.credit)}</span></div>`).join("")
-        : emptyState("Nenhum lead ainda", "Cadastre o primeiro lead na aba Leads para o funil começar a se movimentar.", "leads", ctaTab("leads", "+ Cadastrar lead"))}
+        : emptyState("Nenhum lead ainda", "Cadastre o primeiro lead na aba Leads para o funil começar a se movimentar.", "leads", canWrite() ? ctaTab("leads", "Novo lead") : ctaTab("leads", "Ver os leads"))}
     </section>
     <section class="card"><h3>Pódio do mês</h3><p class="hint">Top 3 vendedores pelo valor aprovado. O cartaz completo está na Gamificação.</p>
       ${top3.length ? top3.map((r, i) => rankRowHtml(r, i)).join("")
@@ -580,7 +608,7 @@ function rankRowHtml(r, i) {
     <span class="rank-pos p${i + 1}">${i + 1}º</span>
     ${avatarHtml(seller || { name: r.name }, "rank-avatar")}
     <div class="rank-who"><strong>${esc(r.name)}</strong> ${levelBadge(r.level)}
-      <small>${team ? esc(team.name) + " · " : ""}${fmtNum(r.count)} venda(s) · ${fmtNum(r.quotas)} cota(s) · ${fmtPct(r.goalPct)} da meta${r.growthPct != null ? " · " + (r.growthPct >= 0 ? "▲ " : "▼ ") + fmtPct(Math.abs(r.growthPct)) + " vs. mês anterior" : ""}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para o pódio" : ""}</small>
+      <small>${team ? esc(team.name) + " · " : ""}${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")} · ${fmtPct(r.goalPct)} da meta${r.growthPct != null ? " · " + (r.growthPct >= 0 ? "▲ " : "▼ ") + fmtPct(Math.abs(r.growthPct)) + " vs. mês anterior" : ""}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para o pódio" : ""}</small>
       ${r.total > 0 ? `<div class="rank-bar" aria-hidden="true"><div style="width:${rel}%"></div></div>` : ""}</div>
     <div class="rank-val"><strong>${fmtMoney(r.total)}</strong><small>meta ${fmtMoney(r.goal)}</small></div>
   </div>`;
@@ -633,8 +661,8 @@ function viewGamificacao() {
       <div class="podium-value-label">Vendido no ciclo</div>
       <div class="podium-value">${fmtMoney(r.total)}</div>
       <div class="podium-stats">
-        <div><strong>${fmtNum(r.count)}</strong><span>venda(s)</span></div>
-        <div><strong>${fmtNum(r.quotas)}</strong><span>cota(s)</span></div>
+        <div><strong>${fmtNum(r.count)}</strong><span>${Number(r.count) === 1 ? "venda" : "vendas"}</span></div>
+        <div><strong>${fmtNum(r.quotas)}</strong><span>${Number(r.quotas) === 1 ? "cota" : "cotas"}</span></div>
         <div><strong>${r.growthPct != null ? (r.growthPct >= 0 ? "▲ " : "▼ ") + fmtPct(Math.abs(r.growthPct)) : "—"}</strong><span>vs. mês anterior</span></div>
       </div>
       ${r.goal > 0
@@ -649,9 +677,9 @@ function viewGamificacao() {
   const ghostOrder = [medals[1], medals[0], medals[2]];
   const posterBody = hasSales
     ? `<div class="poster-chips">
-         <span>${fmtNum(ranking.length)} vendedor(es) na disputa</span>
-         <span>${fmtNum(totalQuotas)} cota(s) vendida(s) no ciclo</span>
-         <span>${fmtMoney(totalApproved)} aprovado(s)</span>
+         <span>${plural(ranking.length, "vendedor", "vendedores")} na disputa</span>
+         <span>${plural(totalQuotas, "cota vendida", "cotas vendidas")} no ciclo</span>
+         <span>${fmtMoney(totalApproved)} ${Number(totalQuotas) === 1 ? "aprovado" : "aprovados"}</span>
        </div>
        <div class="podium">${order.map((r, i) => podiumCard(r, orderMedals[i])).join("")}</div>`
     : `<div class="podium podium-ghost">${ghostOrder.map(ghostCard).join("")}</div>
@@ -661,7 +689,7 @@ function viewGamificacao() {
            ? "Assim que o administrativo aprovar a primeira venda do ciclo, o campeão sobe ao pódio com coroa, louros e troféu."
            : "Cadastre a equipe e os vendedores; na primeira venda aprovada, o Top 3 do Ciclo ganha vida aqui."}</p>
          <div class="poster-empty-actions">
-           ${ranking.length ? ctaTab("vendas", "+ Fechamento ganho") : ctaTab("equipe", "Cadastrar a equipe")}
+           ${ranking.length ? (canWrite() ? ctaTab("vendas", "Fechamento ganho") : ctaTab("vendas", "Ver as vendas")) : ctaTab("equipe", "Cadastrar a equipe")}
            ${ranking.length ? ctaTab("equipe", "Ver a equipe") : ""}
          </div>
        </div>`;
@@ -688,7 +716,7 @@ function viewGamificacao() {
         return `<div class="rank-row ${i === 0 && t.total > 0 ? "leader" : ""}"><span class="rank-pos p${i + 1}">${i + 1}º</span>
           ${avatarHtml(team || { name: t.name }, "rank-avatar")}
           <div class="rank-who"><strong>${esc(t.name)}</strong> ${i === 0 && t.total > 0 ? `<span class="badge badge-gold">★ Equipe líder</span>` : ""} ${t.goal > 0 && t.goalPct >= 100 ? `<span class="badge badge-ok">✓ Bateu a meta</span>` : ""}
-            <small>${fmtNum(t.count)} venda(s) · ${fmtNum(t.quotas)} cota(s)${t.bestSellerId && t.total > 0 ? " · melhor vendedor: " + esc(sellerName(t.bestSellerId)) : ""} · ${fmtPct(t.goalPct)} da meta de ${fmtMoney(t.goal)}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para a liderança" : ""}</small>
+            <small>${plural(t.count, "venda", "vendas")} · ${plural(t.quotas, "cota", "cotas")}${t.bestSellerId && t.total > 0 ? " · melhor vendedor: " + esc(sellerName(t.bestSellerId)) : ""} · ${fmtPct(t.goalPct)} da meta de ${fmtMoney(t.goal)}${missing > 0 ? " · faltam " + fmtMoney(missing) + " para a liderança" : ""}</small>
             ${t.total > 0 ? `<div class="rank-bar gold" aria-hidden="true"><div style="width:${rel}%"></div></div>` : ""}</div>
           <div class="rank-val"><strong>${fmtMoney(t.total)}</strong><small>meta ${fmtMoney(t.goal)}</small></div></div>`;
       }).join("") : emptyState("Sem equipes ainda", "Crie equipes na aba Equipe, vincule os vendedores e a disputa entre equipes começa.", "equipe", ctaTab("equipe", "Criar equipes"))}
@@ -705,11 +733,14 @@ function barChart(rows, gold) {
   const max = Math.max(1, ...rows.map((r) => r.total));
   return rows.map((r) => `<div class="chart-row"><span class="chart-name">${esc(r.name)}</span>
     <div class="chart-track"><div class="chart-fill ${gold ? "gold" : ""}" style="width:${(r.total / max) * 100}%"></div></div>
-    <span class="chart-val">${fmtMoney(r.total)}${r.count != null ? ` <span class="muted">(${fmtNum(r.count)} cota(s))</span>` : ""}</span></div>`).join("");
+    <span class="chart-val">${fmtMoney(r.total)}${r.count != null ? ` <span class="muted">(${plural(r.count, "cota", "cotas")})</span>` : ""}</span></div>`).join("");
 }
 function viewGraficos() {
   const c = D().charts || { bySeller: [], byTeam: [], bySegment: [], evolution: [] };
   const evo = c.evolution || [];
+  const allZero = [c.bySeller, c.byTeam, c.bySegment, evo].every((rows) => !(rows || []).some((r) => r.total > 0));
+  if (allZero)
+    return emptyState("Nenhuma venda aprovada ainda", "Quando o administrativo aprovar a primeira venda, os gráficos por vendedor, equipe e segmento e a evolução dos últimos 6 meses aparecem aqui.", "graficos", canWrite() ? ctaTab("vendas", "Fechamento ganho") : ctaTab("vendas", "Ver as vendas"));
   const evoMax = Math.max(1, ...evo.map((e) => e.total));
   return `<div class="grid grid-2">
     <section class="card"><h3>Vendido por vendedor</h3><p class="hint">Vendas aprovadas em ${esc(monthLabel(S.month))}.</p>
@@ -720,11 +751,11 @@ function viewGraficos() {
       ${barChart((c.bySegment || []).map((s) => ({ name: SEGMENTS[s.segment] || s.segment, total: s.total, count: s.count })))}</section>
     <section class="card"><h3>Evolução dos últimos 6 meses</h3><p class="hint">Total aprovado mês a mês. A barra dourada é o mês selecionado.</p>
       ${evo.some((e) => e.total > 0) ? `<div class="evo">${evo.map((e) => `<div class="evo-col">
-          <span class="evo-val">${e.total ? fmtMoney(e.total) : ""}</span>
+          <span class="evo-val">${e.total ? fmtMoneyShort(e.total) : ""}</span>
           <div class="evo-bar ${e.month === S.month ? "current" : ""}" style="height:${Math.max(2, (e.total / evoMax) * 118)}px" title="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)}"></div>
           <span class="evo-label">${esc(new Date(e.month + "-15T12:00:00").toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""))}</span>
         </div>`).join("")}</div>`
-      : emptyState("Sem histórico ainda", "A evolução aparece conforme as vendas aprovadas forem se acumulando mês a mês.", "graficos", ctaTab("vendas", "Registrar venda"))}
+      : emptyState("Sem histórico ainda", "A evolução aparece conforme as vendas aprovadas forem se acumulando mês a mês.", "graficos", ctaTab("vendas", "Ver as vendas"))}
     </section>
   </div>`;
 }
@@ -788,13 +819,13 @@ const dateIn = (id, val) => `<input id="${id}" name="${id}" type="date" value="$
 const selectIn = (id, options) => `<select id="${id}" name="${id}">${options}</select>`;
 function formErrorHtml(e) {
   if (e && e.missing && e.missing.length)
-    return `<div class="missing-box" role="alert"><strong>Para finalizar, ainda falta:</strong>
+    return `<div class="missing-box" role="alert"><strong>Para finalizar, ainda ${e.missing.length === 1 ? "falta" : "faltam"}:</strong>
       <ul>${e.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
       <p style="margin:8px 0 0">Complete os itens acima e tente de novo. Nada foi perdido.</p></div>`;
   return `<div class="error-box" role="alert">${esc(e ? e.message : "Algo deu errado. Tente de novo.")}</div>`;
 }
 /* Envia formulário do modal: fn(dados) faz a chamada; sucesso fecha, recarrega e avisa. */
-function wireForm(formId, collect, submit, successMsg, celebrateIt) {
+function wireForm(formId, collect, submit, successMsg) {
   const form = $("#" + formId);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -806,7 +837,6 @@ function wireForm(formId, collect, submit, successMsg, celebrateIt) {
       closeModal();
       await refresh(true);
       toast(successMsg);
-      if (celebrateIt) celebrate();
     } catch (e) {
       if (errBox) { errBox.innerHTML = formErrorHtml(e); errBox.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
       else toast(e.message, true);
@@ -866,25 +896,29 @@ function readPhotoFile(file, cb) {
 function viewLeads() {
   const d = D();
   let leads = d.leads || [];
-  const q = S.leadSearch.toLowerCase();
-  if (q) leads = leads.filter((l) => [l.name, l.phone, l.email, l.cpf].join(" ").toLowerCase().includes(q));
+  const q = normalizeText(S.leadSearch.trim());
+  const qDigits = onlyDigits(S.leadSearch);
+  if (q) leads = leads.filter((l) =>
+    normalizeText([l.name, l.email, maskPhone(l.phone), maskCpf(l.cpf)].join(" ")).includes(q) ||
+    (qDigits && (onlyDigits(l.phone).includes(qDigits) || onlyDigits(l.cpf).includes(qDigits))));
   if (S.leadStage) leads = leads.filter((l) => l.stage === S.leadStage);
   if (S.leadSegment) leads = leads.filter((l) => l.segment === S.leadSegment);
   if (S.leadSeller) leads = leads.filter((l) => l.sellerId === S.leadSeller);
   const prePendingLeadIds = new Set((d.sales || []).filter((s) => s.preCheckPending).map((s) => s.leadId));
   return `
+  <h2 class="section-title" style="margin-top:2px">Clientes e interessados <span class="badge badge-royal">${(d.leads || []).length}</span></h2>
   <div class="toolbar">
     <div class="search">${icon("busca")}<input id="lead-search" type="search" placeholder="Buscar por nome, telefone, e-mail ou CPF…" value="${esc(S.leadSearch)}" aria-label="Buscar leads"></div>
     <select class="select-pill" id="lead-stage" aria-label="Filtrar por etapa">${optionsHtml(STAGES, S.leadStage, "Todas as etapas")}</select>
     <select class="select-pill" id="lead-segment" aria-label="Filtrar por segmento">${optionsHtml(SEGMENTS, S.leadSegment, "Todos os segmentos")}</select>
     ${d.sellers.length ? `<select class="select-pill" id="lead-seller" aria-label="Filtrar por vendedor">${sellerOptions(S.leadSeller, "Todos os vendedores")}</select>` : ""}
     <span class="spacer"></span>
-    <button class="btn btn-gold" data-action="new-lead">+ Novo lead</button>
+    ${canWrite() ? `<button class="btn btn-gold" data-action="new-lead">Novo lead</button>` : ""}
   </div>
   ${leads.length ? `<div class="grid grid-2">${leads.map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>`
     : (d.leads || []).length
       ? emptyState("Nenhum lead com esses filtros", "Ajuste a busca ou limpe os filtros para ver os demais leads.", "busca")
-      : emptyState("Nenhum lead cadastrado ainda", "Clique em “+ Novo lead” e cadastre o primeiro cliente. O CRM começa vazio, sem dado inventado — tudo aqui é da sua operação real.", "leads", `<button class="btn btn-gold btn-sm" data-action="new-lead">+ Novo lead</button>`)}`;
+      : emptyState("Nenhum lead cadastrado ainda", canWrite() ? "Use o botão “Novo lead” e cadastre o primeiro cliente. O CRM começa vazio, sem dados inventados — tudo aqui é da sua operação real." : "Ainda não há leads cadastrados. O administrativo acompanha os cadastros por aqui, em leitura.", "leads")}`;
 }
 function leadCardHtml(l, prePending) {
   const adm = l.administradoraId ? admById(l.administradoraId) : null;
@@ -897,6 +931,7 @@ function leadCardHtml(l, prePending) {
     </div>
     <div class="record-meta">
       <span class="badge badge-royal">${esc(SEGMENTS[l.segment] || l.segment || "Segmento a definir")}</span>
+      ${l.maritalStatus && MARITAL[l.maritalStatus] ? `<span class="badge badge-gray">${esc(MARITAL[l.maritalStatus])}</span>` : ""}
       ${l.source ? `<span class="badge badge-gray">Captação: ${esc(SOURCES[l.source] || l.source)}</span>` : ""}
       ${l.sellerId ? `<span class="badge badge-gray">Vendedor: ${esc(sellerName(l.sellerId))}</span>` : `<span class="badge badge-warn">Sem vendedor</span>`}
       ${adm ? `<span class="badge badge-gray">${esc(adm.name)}</span>` : ""}
@@ -906,14 +941,15 @@ function leadCardHtml(l, prePending) {
     </div>
     ${l.notes ? `<p class="small muted" style="margin:11px 0 0">${esc(l.notes)}</p>` : ""}
     <div class="record-actions">
-      <label class="small muted" for="stage-${esc(l.id)}">Etapa:</label>
+      ${canWrite() ? `<label class="small muted" for="stage-${esc(l.id)}">Etapa:</label>
       <select class="stage-select" id="stage-${esc(l.id)}" data-stage-for="${esc(l.id)}" aria-label="Etapa de ${esc(l.name)}">
-        ${optionsHtml(STAGES, l.stage)}</select>
+        ${optionsHtml(STAGES, l.stage)}</select>`
+        : `<span class="badge badge-royal">Etapa: ${esc(STAGES[l.stage] || l.stage)}</span>`}
       <span class="spacer"></span>
       ${l.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, msg))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}
-      <button class="btn btn-ghost btn-sm" data-action="survey-for-lead" data-id="${esc(l.id)}">Levantamento</button>
+      ${canWrite() ? `<button class="btn btn-ghost btn-sm" data-action="survey-for-lead" data-id="${esc(l.id)}">Levantamento</button>
       <button class="btn btn-ghost btn-sm" data-action="sale-for-lead" data-id="${esc(l.id)}">Fechamento ganho</button>
-      <button class="btn btn-ghost btn-sm" data-action="edit-lead" data-id="${esc(l.id)}">Editar</button>
+      <button class="btn btn-ghost btn-sm" data-action="edit-lead" data-id="${esc(l.id)}">Editar</button>` : ""}
       ${isGestor() ? `<button class="btn btn-danger btn-sm" data-action="delete-lead" data-id="${esc(l.id)}">Excluir</button>` : ""}
     </div>
   </article>`;
@@ -922,7 +958,7 @@ function leadFormModal(lead) {
   const l = lead || {};
   const spouse = l.spouse || {};
   const root = openModal(lead ? "Editar lead" : "Novo lead",
-    "Dados do cliente. Se for casado(a) ou união estável, os dados do cônjuge aparecem automaticamente.",
+    "Dados do cliente. Se for casado(a) ou estiver em união estável, os dados do cônjuge aparecem automaticamente.",
     `<form id="lead-form" novalidate><div class="form-grid">
       ${field("Nome completo", textIn("lf-name", l.name, "Nome e sobrenome"), { id: "lf-name", required: true })}
       ${field("Telefone / WhatsApp", `<input id="lf-phone" data-mask="phone" value="${esc(maskPhone(l.phone))}" placeholder="(94) 99999-9999">`, { id: "lf-phone", required: true })}
@@ -970,11 +1006,11 @@ function leadFormModal(lead) {
       nextContact: val(form, "lf-next") || null, notes: val(form, "lf-notes")
     };
   }, (data) => lead ? put("/api/leads/" + lead.id, data) : post("/api/leads", data),
-  lead ? "Lead atualizado." : "Lead cadastrado. Pra cima!");
+  lead ? "Lead atualizado." : "Lead cadastrado.");
 }
 
 /* ============================================================
-   RETORNOS (remarketing)
+   RETORNOS
    ============================================================ */
 function viewRetornos() {
   const d = D(), fu = d.followUps || { overdue: [], today: [], next7: [], noDate: [] };
@@ -998,17 +1034,17 @@ function followUpCardHtml(l) {
     <div class="record-head">${avatarHtml({ name: l.name }, "md")}
       <div class="who"><strong>${esc(l.name)}</strong>
       <small>${esc(maskPhone(l.phone) || "sem telefone")} · ${esc(STAGES[l.stage] || l.stage)}${l.sellerId ? " · " + esc(sellerName(l.sellerId)) : ""}</small></div>
-      <span class="badge ${l.nextContact && l.nextContact < new Date().toISOString().slice(0, 10) ? "badge-bad" : "badge-royal"}">${l.nextContact ? fmtDate(l.nextContact) : "Sem data"}</span>
+      <span class="badge ${l.nextContact && l.nextContact < todaySP() ? "badge-bad" : "badge-royal"}">${l.nextContact ? fmtDate(l.nextContact) : "Sem data"}</span>
     </div>
     <div class="record-meta">
       <span class="badge badge-gray">${esc(SEGMENTS[l.segment] || "")}</span>
       ${l.credit ? `<span class="badge badge-gold">Crédito ${fmtMoney(l.credit)}</span>` : ""}
     </div>
     <div class="record-actions">
-      ${l.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, msg))}" target="_blank" rel="noopener">WhatsApp de retomada</a>` : ""}
-      <button class="btn btn-royal btn-sm" data-action="followup-done" data-id="${esc(l.id)}">✓ Retorno feito</button>
+      ${l.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, msg))}" target="_blank" rel="noopener">Retomar no WhatsApp</a>` : ""}
+      ${canWrite() ? `<button class="btn btn-royal btn-sm" data-action="followup-done" data-id="${esc(l.id)}">✓ Retorno feito</button>
       <span class="small muted">Adiar:</span>
-      ${[1, 3, 7, 30].map((days) => `<button class="btn btn-ghost btn-sm" data-action="followup-postpone" data-id="${esc(l.id)}" data-days="${days}">${days}d</button>`).join("")}
+      ${[1, 3, 7, 30].map((days) => `<button class="btn btn-ghost btn-sm" data-action="followup-postpone" data-id="${esc(l.id)}" data-days="${days}">+${days} ${days === 1 ? "dia" : "dias"}</button>`).join("")}` : ""}
     </div>
   </article>`;
 }
@@ -1032,10 +1068,11 @@ const YES_NO = { sim: "Sim", nao: "Não" };
 function viewLevantamento() {
   const surveys = D().surveys || [];
   return `
+  <h2 class="section-title" style="margin-top:2px">Levantamentos de necessidade <span class="badge badge-royal">${surveys.length}</span></h2>
   <div class="toolbar"><p class="muted" style="margin:0;flex:1 1 300px">Registre o que o cliente quer, quanto pode pagar, a pressa, quem decide — e se tem fiador.</p>
-    <button class="btn btn-gold" data-action="new-survey">+ Novo levantamento</button></div>
+    ${canWrite() ? `<button class="btn btn-gold" data-action="new-survey">Novo levantamento</button>` : ""}</div>
   ${surveys.length ? `<div class="grid grid-2">${surveys.map(surveyCardHtml).join("")}</div>`
-    : emptyState("Nenhum levantamento ainda", "Faça o primeiro levantamento de necessidade para entender o cliente antes da proposta.", "levantamento", `<button class="btn btn-gold btn-sm" data-action="new-survey">+ Novo levantamento</button>`)}`;
+    : emptyState("Nenhum levantamento ainda", canWrite() ? "Faça o primeiro levantamento de necessidade para entender o cliente antes da proposta." : "Ainda não há levantamentos registrados.", "levantamento")}`;
 }
 function surveyCardHtml(s) {
   const lead = s.leadId ? leadById(s.leadId) : null;
@@ -1047,14 +1084,16 @@ function surveyCardHtml(s) {
     <div class="record-meta">
       <span class="badge badge-royal">Quer: ${esc(WANTS[s.want] || s.want || "—")}</span>
       ${s.installment ? `<span class="badge badge-gold">Parcela até ${fmtMoney(s.installment)}</span>` : ""}
-      ${s.urgency ? `<span class="badge badge-gray">Pressa: ${esc(s.urgency)}</span>` : ""}
+      ${s.urgency ? `<span class="badge badge-gray">Pressa: ${esc({ alta: "alta", media: "média", baixa: "baixa" }[s.urgency] || s.urgency)}</span>` : ""}
+      ${s.decisor ? `<span class="badge badge-gray">Decisor: ${esc(s.decisor)}</span>` : ""}
+      ${s.deadline ? `<span class="badge badge-gray">Prazo: ${esc(s.deadline)}</span>` : ""}
       ${guarantor ? `<span class="badge ${s.hasGuarantor === "sim" ? "badge-ok" : "badge-warn"}">${esc(guarantor)}${s.guarantorWho ? ": " + esc(s.guarantorWho) : ""}</span>` : ""}
       ${s.bank ? `<span class="badge badge-gray">Banco: ${esc(s.bank)}</span>` : ""}
       ${s.restriction ? `<span class="badge badge-bad">Tem restrição${s.restrictionWhat ? ": " + esc(s.restrictionWhat) : ""}</span>` : ""}
     </div>
     ${s.wantDetails ? `<p class="small muted" style="margin:11px 0 0">${esc(s.wantDetails)}</p>` : ""}
     <div class="record-actions"><span class="spacer"></span>
-      <button class="btn btn-ghost btn-sm" data-action="edit-survey" data-id="${esc(s.id)}">Editar</button>
+      ${canWrite() ? `<button class="btn btn-ghost btn-sm" data-action="edit-survey" data-id="${esc(s.id)}">Editar</button>` : ""}
       ${isGestor() ? `<button class="btn btn-danger btn-sm" data-action="delete-survey" data-id="${esc(s.id)}">Excluir</button>` : ""}
     </div>
   </article>`;
@@ -1127,12 +1166,12 @@ function saleCardHtml(sale, opts) {
       <span class="badge badge-royal">${esc(SEGMENTS[sale.segment] || sale.segment || "")}</span>
       <span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}</span>
       <span class="badge badge-gray">1 cota</span>
-      ${sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem ok</span>`}
+      ${sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem conferida</span>`}
     </div>
     <dl class="kv">
       <div><dt>Lance</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
-      <div><dt>DM</dt><dd>${fmtMoney(sale.dm)}</dd></div>
-      <div><dt>Entrada</dt><dd>${fmtMoney(sale.entryValue)}</dd></div>
+      <div><dt>DM</dt><dd>${sale.dm == null ? "—" : fmtMoney(sale.dm)}</dd></div>
+      <div><dt>Entrada</dt><dd>${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
       <div><dt>Parcela original</dt><dd>${fmtMoney(sale.installmentOriginal)}</dd></div>
       <div><dt>Parcela reduzida</dt><dd>${fmtMoney(sale.installmentReduced)}</dd></div>
     </dl>
@@ -1140,7 +1179,7 @@ function saleCardHtml(sale, opts) {
       ? `<div class="missing-box" style="margin-top:13px"><strong>Devolvida pelo administrativo:</strong>${esc(sale.review.reason)}<br><span class="small">Corrija e reenvie para nova conferência.</span></div>` : ""}
     ${sale.status === "aprovada" && sale.review
       ? `<p class="small muted" style="margin:11px 0 0">Aprovada em ${fmtDateTime(sale.review.at)} — já conta no Painel, na Gamificação e nos Gráficos.</p>` : ""}
-    ${opts.actions === false ? "" : `<div class="record-actions"><span class="spacer"></span>
+    ${opts.actions === false || !canWrite() ? "" : `<div class="record-actions"><span class="spacer"></span>
       ${sale.status === "devolvida" ? `<button class="btn btn-gold btn-sm" data-action="resubmit-sale" data-id="${esc(sale.id)}">Corrigir e reenviar</button>` : ""}
       <button class="btn btn-ghost btn-sm" data-action="edit-sale" data-id="${esc(sale.id)}">Editar venda</button>
     </div>`}
@@ -1151,16 +1190,17 @@ function viewVendas() {
   const counts = { aguardando: 0, aprovada: 0, devolvida: 0 };
   sales.forEach((s) => { if (counts[s.status] != null) counts[s.status]++; });
   return `
+  <h2 class="section-title" style="margin-top:2px">Vendas registradas <span class="badge badge-royal">${sales.length}</span></h2>
   <div class="toolbar">
-    <span class="badge badge-warn">${counts.aguardando} aguardando</span>
-    <span class="badge badge-ok">${counts.aprovada} aprovada(s)</span>
-    <span class="badge badge-bad">${counts.devolvida} devolvida(s)</span>
+    <span class="badge badge-warn">${counts.aguardando} aguardando conferência</span>
+    <span class="badge badge-ok">${plural(counts.aprovada, "aprovada", "aprovadas")}</span>
+    <span class="badge badge-bad">${plural(counts.devolvida, "devolvida", "devolvidas")}</span>
     <span class="spacer"></span>
-    <button class="btn btn-gold" data-action="new-sale">+ Fechamento ganho</button>
+    ${canWrite() ? `<button class="btn btn-gold" data-action="new-sale">Fechamento ganho</button>` : ""}
   </div>
-  <p class="muted small" style="margin:0 0 16px">Toda venda nasce <strong>aguardando o administrativo</strong>: só depois da conferência ela entra na Gamificação, no ranking e nas metas. A ficha só finaliza com cliente, fechamento e valores completos — se faltar algo, o CRM mostra a lista.</p>
+  <p class="muted small" style="margin:0 0 16px">Toda venda nasce <strong>aguardando conferência do administrativo</strong>: só depois da aprovação ela entra na Gamificação, no ranking e nas metas. A ficha só finaliza com cliente, fechamento e valores completos — se faltar algo, o CRM mostra a lista.</p>
   ${sales.length ? `<div class="grid grid-2">${sales.map((s) => saleCardHtml(s)).join("")}</div>`
-    : emptyState("Nenhuma venda registrada ainda", "Feche a primeira venda com o botão “+ Fechamento ganho”. Ela vai para a conferência do administrativo e, aprovada, entra no pódio.", "vendas", `<button class="btn btn-gold btn-sm" data-action="new-sale">+ Fechamento ganho</button>`)}`;
+    : emptyState("Nenhuma venda registrada ainda", canWrite() ? "Feche a primeira venda com o botão “Fechamento ganho”. Ela vai para a conferência do administrativo e, aprovada, entra no pódio." : "Ainda não há vendas registradas.", "vendas")}`;
 }
 function saleFormModal(sale, presetLeadId) {
   const s = sale || {};
@@ -1172,12 +1212,14 @@ function saleFormModal(sale, presetLeadId) {
   const bidChoice = [30, 40, 50].includes(bid) ? String(bid) : "outro";
   const root = openModal(sale ? "Editar venda" : "Fechamento ganho",
     "Venda vinculada ao cliente, sem venda avulsa. Ao salvar, ela vai para a conferência do administrativo.",
-    `<form id="sale-form" novalidate><div class="form-grid">
+    `<form id="sale-form" novalidate>
+    ${sale && sale.status === "aprovada" ? `<div class="form-note" role="alert">Ao salvar, a venda volta para conferência do administrativo.</div>` : ""}
+    <div class="form-grid">
       ${field("Cliente (lead)", selectIn("vf-lead", leadOpts), { id: "vf-lead", required: true })}
       ${field("Vendedor", selectIn("vf-seller", sellerOptions(s.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor")), { id: "vf-seller", required: true })}
       ${field("Valor da venda / crédito (R$)", moneyIn("vf-value", s.value || (lead && lead.credit)), { id: "vf-value", money: true, required: true })}
       ${field("Segmento", selectIn("vf-segment", optionsHtml(SEGMENTS, s.segment || (lead && lead.segment) || "veiculos")), { id: "vf-segment" })}
-      ${field("Data da venda", dateIn("vf-date", s.date || new Date().toISOString().slice(0, 10)), { id: "vf-date", required: true })}
+      ${field("Data da venda", dateIn("vf-date", s.date || todaySP()), { id: "vf-date", required: true })}
       ${field("Administradora", selectIn("vf-adm", admOptions(s.administradoraId || (lead && lead.administradoraId))), { id: "vf-adm", required: true })}
       ${field("Grupo", textIn("vf-group", s.group || (lead && lead.group), "Ex.: 1234"), { id: "vf-group", required: true })}
       ${field("Cota", textIn("vf-quota", s.quota || (lead && lead.quota), "Ex.: 056"), { id: "vf-quota", required: true })}
@@ -1189,21 +1231,14 @@ function saleFormModal(sale, presetLeadId) {
         </div></div>
       ${field("Outro percentual (%)", `<input id="vf-bid-custom" type="number" min="0" step="0.1" value="${bidChoice === "outro" ? esc(bid) : ""}" placeholder="Ex.: 35">`, { id: "vf-bid-custom" })}
       <div class="field"><label>Valor estimado do lance</label>
-        <div class="bid-estimate"><span class="muted small">sobre o crédito</span><strong id="vf-bid-estimate">R$ 0,00</strong></div></div>
+        <div class="bid-estimate"><span class="muted small">sobre o valor da venda</span><strong id="vf-bid-estimate">R$ 0,00</strong></div></div>
       <div class="form-section">Valores do fechamento</div>
-      ${field("DM (R$)", moneyIn("vf-dm", s.dm), { id: "vf-dm", money: true, required: true })}
-      ${field("Valor de entrada (R$)", moneyIn("vf-entry", s.entryValue), { id: "vf-entry", money: true, required: true })}
+      ${field("DM (R$)", moneyIn("vf-dm", s.dm), { id: "vf-dm", money: true, help: "Informe o DM combinado na proposta. Pode ficar em branco." })}
+      ${field("Valor de entrada (R$)", moneyIn("vf-entry", s.entryValue), { id: "vf-entry", money: true, help: "Pode ficar em branco se não houver entrada." })}
       ${field("Parcela original (R$)", moneyIn("vf-inst-orig", s.installmentOriginal), { id: "vf-inst-orig", money: true, required: true })}
       ${field("Parcela reduzida (R$)", moneyIn("vf-inst-red", s.installmentReduced), { id: "vf-inst-red", money: true, required: true })}
-      <div class="form-section">Conferência de documentação e pré-checagem</div>
-      <div class="field full">
-        <div class="checklist">
-          ${["Documento pessoal do cliente", "Comprovante de residência", "Comprovante de renda", "Contrato / proposta assinado", "Áudio da pré-checagem"].map((item) => `
-          <label class="check-line"><input type="checkbox" disabled>
-            <span>${esc(item)} <span class="badge badge-royal">Fase 2</span>
-            <small>Envio e fixação de documentos/áudio chegam na Fase 2. Por enquanto, o administrativo confere na fila dele e a pré-checagem pendente gera alerta — sem travar a venda.</small></span></label>`).join("")}
-        </div>
-      </div>
+      <div class="form-section">Documentação e pré-checagem</div>
+      <div class="field full"><div class="form-note">Documentos e áudio da pré-checagem serão anexados aqui em breve. Por enquanto, o administrativo confere na fila de conferência.</div></div>
     </div>
     <div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
@@ -1243,7 +1278,8 @@ function saleFormModal(sale, presetLeadId) {
       group: val(f, "vf-group"), quota: val(f, "vf-quota"),
       administradoraId: val(f, "vf-adm") || null,
       bidPercent: pctBid, bidValue: Math.round(value * pctBid) / 100,
-      dm: moneyVal(f, "vf-dm"), entryValue: moneyVal(f, "vf-entry"),
+      dm: val(f, "vf-dm") ? moneyVal(f, "vf-dm") : null,
+      entryValue: val(f, "vf-entry") ? moneyVal(f, "vf-entry") : null,
       installmentOriginal: moneyVal(f, "vf-inst-orig"), installmentReduced: moneyVal(f, "vf-inst-red")
     };
   }, async (data) => {
@@ -1251,8 +1287,10 @@ function saleFormModal(sale, presetLeadId) {
       await put("/api/sales/" + sale.id, data);
       if (sale.status === "devolvida") await post("/api/sales/" + sale.id + "/resubmit", {});
     } else await post("/api/sales", data);
-  }, sale ? (sale.status === "devolvida" ? "Venda corrigida e reenviada ao administrativo." : "Venda atualizada (editar não muda o status).")
-          : "Fechamento registrado! A venda aguarda a conferência do administrativo para entrar na Gamificação.", !sale);
+  }, sale ? (sale.status === "devolvida" ? "Venda corrigida e reenviada ao administrativo."
+            : sale.status === "aprovada" ? "Venda atualizada. Ela voltou para conferência do administrativo."
+            : "Venda atualizada.")
+          : "Fechamento registrado! A venda aguarda conferência do administrativo para entrar na Gamificação.");
 }
 
 /* ============================================================
@@ -1271,7 +1309,7 @@ function viewAdministrativo() {
   return `
   <section class="admin-hero">${icon("administrativo")}
     <div><h3>Conferência do administrativo</h3>
-    <p>Antes de a venda entrar na Gamificação, no ranking e nas metas, o administrativo confere as <strong>documentações</strong>, a <strong>pré-checagem</strong>, se o <strong>pagamento foi feito</strong> e o <strong>comprovante de pagamento</strong>. Aprovada, a venda conta; devolvida, volta ao vendedor com o motivo para corrigir e reenviar.</p></div>
+    <p>Antes de a venda entrar na Gamificação, no ranking e nas metas, o administrativo confere a <strong>documentação</strong>, a <strong>pré-checagem</strong>, se o <strong>pagamento foi feito</strong> e o <strong>comprovante de pagamento</strong>. Aprovada, a venda conta; devolvida, volta ao vendedor com o motivo para corrigir e reenviar.</p></div>
   </section>
   <div class="admin-stats">
     <div class="admin-stat warn"><span class="admin-stat-num">${fmtNum(queue.length)}</span><span class="admin-stat-label">Aguardando conferência</span></div>
@@ -1286,8 +1324,8 @@ function viewAdministrativo() {
           ? `<button class="btn btn-gold" data-action="review-sale" data-id="${esc(sale.id)}">Conferir e decidir</button>`
           : `<span class="badge badge-gray">Aguardando o administrativo conferir</span>`}
       </div></div>`).join("")}</div>`
-    : `<div class="card empty-card">${emptyState("Fila zerada 🎉",
-        "Nenhuma venda aguardando conferência agora. Quando um vendedor fechar uma venda, ela aparece aqui para conferir documentações, pré-checagem, pagamento e comprovante. Aproveite para verificar as pré-checagens pendentes e espiar como está a disputa na Gamificação.",
+    : `<div class="card empty-card">${emptyState("Fila em dia",
+        "Nenhuma venda aguardando conferência agora. Quando um vendedor fechar uma venda, ela aparece aqui para conferir a documentação, a pré-checagem, o pagamento e o comprovante. Aproveite para verificar as pré-checagens pendentes e ver como está a disputa na Gamificação.",
         "check", ctaTab("gamificacao", "Ver a Gamificação"))}</div>`}
   ${returned.length ? `<h2 class="section-title">Devolvidas aguardando correção <span class="badge badge-bad">${returned.length}</span></h2>
     <p class="muted small" style="margin:-4px 0 12px 18px">Voltaram ao vendedor com o motivo. Corrigidas e reenviadas, elas retornam para a fila de conferência.</p>
@@ -1299,7 +1337,7 @@ function viewAdministrativo() {
 function reviewModal(sale) {
   const lead = leadById(sale.leadId);
   const items = [
-    ["docs", "Documentações conferidas", "Documento pessoal, comprovante de residência e de renda, contrato/proposta."],
+    ["docs", "Documentação conferida", "Documento pessoal, comprovante de residência e de renda, contrato assinado / proposta assinada."],
     ["preCheck", "Pré-checagem conferida", "Áudio ou registro da pré-checagem com o cliente (pode chegar 2 a 4 dias depois do contrato)."],
     ["payment", "Pagamento conferido", "O pagamento combinado foi realmente feito."],
     ["receipt", "Comprovante de pagamento conferido", "Comprovante fixado e legível."]
@@ -1311,17 +1349,17 @@ function reviewModal(sale) {
       <div><dt>Administradora</dt><dd>${esc(sale.administradoraId && admById(sale.administradoraId) ? admById(sale.administradoraId).name : "—")}</dd></div>
       <div><dt>Data</dt><dd>${fmtDate(sale.date)}</dd></div>
       <div><dt>Lance</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
-      <div><dt>DM / Entrada</dt><dd>${fmtMoney(sale.dm)} / ${fmtMoney(sale.entryValue)}</dd></div>
+      <div><dt>DM / Entrada</dt><dd>${sale.dm == null ? "—" : fmtMoney(sale.dm)} / ${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
       <div><dt>Parcelas</dt><dd>${fmtMoney(sale.installmentOriginal)} → ${fmtMoney(sale.installmentReduced)}</dd></div>
-      <div><dt>Pré-checagem</dt><dd>${sale.preCheckPending ? "Pendente (alerta ativo)" : "Ok"}</dd></div>
+      <div><dt>Pré-checagem</dt><dd>${sale.preCheckPending ? "Pendente (alerta ativo)" : "Conferida"}</dd></div>
     </dl></div>
     <form id="review-form" novalidate>
-      <div class="form-section" style="margin-top:18px">Checklist da conferência</div>
+      <div class="form-section" style="margin-top:18px">Lista de conferência</div>
       <div class="checklist">
         ${items.map(([key, label, help]) => `<label class="check-line">
           <input type="checkbox" id="rv-${key}"><span><strong>${esc(label)}</strong><small>${esc(help)}</small></span></label>`).join("")}
       </div>
-      ${field("Motivo da devolução (obrigatório se devolver)", `<textarea id="rv-reason" placeholder="Ex.: falta o comprovante de renda; corrigir o valor da entrada…"></textarea>`, { id: "rv-reason", full: true })}
+      ${field("Motivo da devolução (obrigatório ao devolver)", `<textarea id="rv-reason" placeholder="Ex.: falta o comprovante de renda; corrigir o valor da entrada…"></textarea>`, { id: "rv-reason", full: true })}
       <div id="form-error" style="margin-top:14px"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-danger" id="rv-return">Devolver ao vendedor</button>
@@ -1332,26 +1370,32 @@ function reviewModal(sale) {
     docs: $("#rv-docs", root).checked, preCheck: $("#rv-preCheck", root).checked,
     payment: $("#rv-payment", root).checked, receipt: $("#rv-receipt", root).checked
   });
-  const decide = async (decision, btn) => {
+  const decide = async (decision) => {
     const reason = $("#rv-reason", root).value.trim();
+    const list = checklist();
     if (decision === "devolvida" && !reason) {
       $("#form-error", root).innerHTML = formErrorHtml(new Error("Escreva o motivo da devolução para o vendedor saber o que corrigir."));
       $("#rv-reason", root).focus();
       return;
     }
-    btn.disabled = true;
+    if (decision === "aprovada" && !(list.docs && list.payment && list.receipt)) {
+      $("#form-error", root).innerHTML = formErrorHtml(new Error("Para aprovar, confirme na lista de conferência: documentação conferida, pagamento conferido e comprovante de pagamento conferido."));
+      return;
+    }
+    const buttons = $$("#review-form button", root);
+    buttons.forEach((b) => { b.disabled = true; }); /* sem duplo disparo */
     try {
-      await post("/api/sales/" + sale.id + "/review", { decision, reason, checklist: checklist() });
+      await post("/api/sales/" + sale.id + "/review", { decision, reason, checklist: list });
       closeModal(); await refresh(true);
       if (decision === "aprovada") { toast("Venda aprovada! Já conta na Gamificação, no ranking e nas metas."); celebrate(); }
       else toast("Venda devolvida ao vendedor com o motivo.");
     } catch (e) {
       $("#form-error", root).innerHTML = formErrorHtml(e);
-      btn.disabled = false;
+      buttons.forEach((b) => { b.disabled = false; });
     }
   };
-  $("#review-form", root).addEventListener("submit", (ev) => { ev.preventDefault(); decide("aprovada", $("[type=submit]", root)); });
-  $("#rv-return", root).addEventListener("click", (ev) => decide("devolvida", ev.target));
+  $("#review-form", root).addEventListener("submit", (ev) => { ev.preventDefault(); decide("aprovada"); });
+  $("#rv-return", root).addEventListener("click", () => decide("devolvida"));
 }
 
 /* ============================================================
@@ -1360,8 +1404,9 @@ function reviewModal(sale) {
 function viewDiaADia() {
   const acts = (D().activities || []).slice().sort((a, b) => String(b.date || b.createdAt).localeCompare(String(a.date || a.createdAt)));
   return `
+  <h2 class="section-title" style="margin-top:2px">Atividades registradas <span class="badge badge-royal">${acts.length}</span></h2>
   <div class="toolbar"><p class="muted" style="margin:0;flex:1 1 300px">Cada ligação, conversa e reunião registrada mostra o esforço por trás do resultado.</p>
-    <button class="btn btn-gold" data-action="new-activity">+ Registrar atividade</button></div>
+    ${canWrite() ? `<button class="btn btn-gold" data-action="new-activity">Registrar atividade</button>` : ""}</div>
   ${acts.length ? `<div class="grid grid-2">${acts.map((a) => {
       const lead = a.leadId ? leadById(a.leadId) : null;
       return `<article class="record"><div class="record-head">
@@ -1370,11 +1415,11 @@ function viewDiaADia() {
         <small>${fmtDate(a.date)} · ${esc(sellerName(a.sellerId))}</small></div></div>
         ${a.description ? `<p class="small" style="margin:11px 0 0">${esc(a.description)}</p>` : ""}
         <div class="record-actions"><span class="spacer"></span>
-          <button class="btn btn-ghost btn-sm" data-action="edit-activity" data-id="${esc(a.id)}">Editar</button>
-          <button class="btn btn-danger btn-sm" data-action="delete-activity" data-id="${esc(a.id)}">Excluir</button>
+          ${isGestor() || (S.user.sellerId && a.sellerId === S.user.sellerId) ? `<button class="btn btn-ghost btn-sm" data-action="edit-activity" data-id="${esc(a.id)}">Editar</button>` : ""}
+          ${isGestor() ? `<button class="btn btn-danger btn-sm" data-action="delete-activity" data-id="${esc(a.id)}">Excluir</button>` : ""}
         </div></article>`;
     }).join("")}</div>`
-    : emptyState("Nenhuma atividade registrada ainda", "Registre ligações, WhatsApp, reuniões e visitas para acompanhar o ritmo da equipe.", "diaadia", `<button class="btn btn-gold btn-sm" data-action="new-activity">+ Registrar atividade</button>`)}`;
+    : emptyState("Nenhuma atividade registrada ainda", canWrite() ? "Registre ligações, WhatsApp, reuniões e visitas para acompanhar o ritmo da equipe." : "Ainda não há atividades registradas.", "diaadia")}`;
 }
 function activityFormModal(activity) {
   const a = activity || {};
@@ -1383,7 +1428,7 @@ function activityFormModal(activity) {
   const root = openModal(activity ? "Editar atividade" : "Registrar atividade", "",
     `<form id="activity-form" novalidate><div class="form-grid">
       ${field("Tipo", selectIn("af-type", optionsHtml(ACTIVITY_TYPES, a.type || "ligacao")), { id: "af-type" })}
-      ${field("Data", dateIn("af-date", a.date || new Date().toISOString().slice(0, 10)), { id: "af-date" })}
+      ${field("Data", dateIn("af-date", a.date || todaySP()), { id: "af-date" })}
       ${field("Vendedor", selectIn("af-seller", sellerOptions(a.sellerId || S.user.sellerId || "", "Selecione o vendedor")), { id: "af-seller" })}
       ${field("Lead vinculado", selectIn("af-lead", leadOpts), { id: "af-lead" })}
       ${field("Descrição", `<textarea id="af-desc" placeholder="O que foi conversado, próximo passo…">${esc(a.description || "")}</textarea>`, { id: "af-desc", full: true })}
@@ -1448,7 +1493,7 @@ function viewEquipe() {
       const tr = (d.teamRanking || []).find((x) => x.teamId === t.id);
       return `<article class="record"><div class="record-head">${avatarHtml(t, "lg")}
         <div class="who"><strong>${esc(t.name)}</strong>
-        <small>${members.length} vendedor(es)${members.length ? ": " + esc(members.map((m) => m.name.split(" ")[0]).join(", ")) : ""}</small></div></div>
+        <small>${plural(members.length, "vendedor", "vendedores")}${members.length ? ": " + esc(members.map((m) => m.name.split(" ")[0]).join(", ")) : ""}</small></div></div>
         <dl class="kv"><div><dt>Meta da equipe</dt><dd>${t.goal ? fmtMoney(t.goal) : "Soma das metas dos vendedores"}</dd></div>
         <div><dt>Aprovado no mês</dt><dd>${tr ? fmtMoney(tr.total) + " (" + fmtPct(tr.goalPct) + ")" : fmtMoney(0)}</dd></div></dl>
         ${tr ? `<div class="progress royal"><div style="width:${pct(tr.goalPct)}%"></div></div>` : ""}
@@ -1462,7 +1507,7 @@ function viewEquipe() {
   ${isGestor() ? `<h2 class="section-title">Acessos ao CRM <span class="badge badge-royal">${(d.users || []).length}</span></h2>
   <p class="muted small" style="margin:-4px 0 12px 18px">Gestores veem tudo; o administrativo confere as vendas; cada vendedor vê os próprios leads e vendas — e o ranking completo, porque é competição.</p>
   ${(d.users || []).length ? `<div class="grid grid-3">${d.users.map((u) => `
-    <article class="record"><div class="record-head">${avatarHtml({ name: u.name, photo: u.photo }, "md")}
+    <article class="record"><div class="record-head">${avatarHtml({ name: u.name, photo: userPhoto(u) }, "md")}
       <div class="who"><strong>${esc(u.name)}</strong><small>${esc(u.email)}</small></div>
       <span class="badge ${u.role === "gestor" ? "badge-gold" : u.role === "administrativo" ? "badge-dark" : "badge-royal"}">${esc(ROLES[u.role] || u.role)}</span></div>
       <div class="record-meta">
@@ -1473,17 +1518,17 @@ function viewEquipe() {
         <button class="btn btn-ghost btn-sm" data-action="edit-user" data-id="${esc(u.id)}">Editar acesso</button>
       </div></article>`).join("")}</div>` : ""}` : ""}
 
-  <h2 class="section-title">Administradoras de consórcio</h2>
-  <div class="card">
-    ${(d.administradoras || []).length ? d.administradoras.map((a) => `
-      <div class="rank-row" style="grid-template-columns:1fr auto">
-        <strong>${esc(a.name)}</strong>
-        <span>${isGestor() ? `<button class="btn btn-ghost btn-sm" data-action="edit-adm" data-id="${esc(a.id)}">Editar</button>
-        <button class="btn btn-danger btn-sm" data-action="delete-adm" data-id="${esc(a.id)}">Excluir</button>` : ""}</span>
-      </div>`).join("")
-      : emptyState("Nenhuma administradora", "Cadastre as administradoras com as quais a SS Capital Prime trabalha.", "administrativo", isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-adm">+ Nova administradora</button>` : "")}
-    ${isGestor() ? `<button class="btn btn-gold btn-sm" style="margin-top:14px" data-action="new-adm">+ Nova administradora</button>` : ""}
-  </div>`;
+  <h2 class="section-title">Administradoras de consórcio <span class="badge badge-royal">${(d.administradoras || []).length}</span></h2>
+  ${(d.administradoras || []).length ? `<div class="grid grid-3">${d.administradoras.map((a) => `
+    <article class="record"><div class="record-head">${avatarHtml({ name: a.name }, "md")}
+      <div class="who"><strong>${esc(a.name)}</strong><small>Administradora de consórcio</small></div></div>
+      ${isGestor() ? `<div class="record-actions"><span class="spacer"></span>
+        <button class="btn btn-ghost btn-sm" data-action="edit-adm" data-id="${esc(a.id)}">Editar</button>
+        <button class="btn btn-danger btn-sm" data-action="delete-adm" data-id="${esc(a.id)}">Excluir</button>
+      </div>` : ""}
+    </article>`).join("")}</div>
+    ${isGestor() ? `<div class="toolbar" style="margin-top:16px"><button class="btn btn-gold btn-sm" data-action="new-adm">Nova administradora</button></div>` : ""}`
+    : emptyState("Nenhuma administradora", "Cadastre as administradoras com as quais a SS Capital Prime trabalha.", "administrativo", isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-adm">Nova administradora</button>` : "")}`;
 }
 function photoFieldHtml(id, current, label) {
   return `<div class="field full"><label for="${id}">${esc(label)}</label>
@@ -1605,7 +1650,7 @@ function goalModal() {
     <button type="submit" class="btn btn-gold">Salvar meta</button></div></form>`);
   $("[data-cancel]", root).addEventListener("click", closeModal);
   wireForm("goal-form", (form) => ({ companyGoal: moneyVal(form, "goal-value") }),
-    (data) => put("/api/settings", data), "Meta da empresa atualizada. Pra cima!");
+    (data) => put("/api/settings", data), "Meta da empresa atualizada.");
 }
 function changePasswordModal() {
   const root = openModal("Minha senha", "Troque a senha do seu acesso ao CRM.",
@@ -1633,25 +1678,16 @@ function bindScreen() {
       switch (action) {
         case "tab": S.tab = el.dataset.tab; renderApp(); window.scrollTo({ top: 0 }); break;
         case "top": window.scrollTo({ top: 0, behavior: "smooth" }); break;
+        case "reload-page": location.reload(); break;
         case "toggle-theme": {
           const dark = !isDarkTheme();
           prefSet("ss-theme", dark ? "dark" : "light");
           applyTheme();
           $$('[data-action="toggle-theme"]').forEach((chip) => {
-            chip.textContent = dark ? "Modo claro" : "Modo escuro";
+            chip.innerHTML = (dark ? "Modo claro " : "Modo escuro ") + (dark ? SUN_ICON : MOON_ICON);
             chip.setAttribute("aria-pressed", String(dark));
           });
           toast(dark ? "Modo escuro ligado." : "Modo claro ligado.");
-          break;
-        }
-        case "toggle-sound": {
-          const sound = !isSoundOn();
-          prefSet("ss-sound", sound ? "on" : "off");
-          $$('[data-action="toggle-sound"]').forEach((chip) => {
-            chip.textContent = sound ? "Som ligado" : "Som desligado";
-            chip.setAttribute("aria-pressed", String(sound));
-          });
-          toast(sound ? "Som de comemoração ligado." : "Som de comemoração desligado.");
           break;
         }
         case "month-prev": S.month = shiftMonth(S.month, -1); await refresh(true); break;
@@ -1700,7 +1736,7 @@ function bindScreen() {
           el.disabled = true;
           await post("/api/leads/" + id + "/followup", { action: "postpone", days: Number(el.dataset.days) });
           await refresh(true);
-          toast("Retorno adiado por " + el.dataset.days + " dia(s).");
+          toast("Retorno adiado por " + plural(Number(el.dataset.days), "dia", "dias") + ".");
           break;
         case "new-activity": activityFormModal(null); break;
         case "edit-activity": activityFormModal((D().activities || []).find((a) => a.id === id)); break;
@@ -1752,7 +1788,6 @@ function bindScreen() {
         await put("/api/leads/" + sel.dataset.stageFor, { stage: sel.value });
         await refresh(true);
         toast(sel.value === "fechado_ganho" ? "Lead fechado (ganho)! Registre o fechamento na aba Vendas." : "Etapa atualizada.");
-        if (sel.value === "fechado_ganho") celebrate();
       } catch (e) {
         sel.value = previous; sel.disabled = false;
         if (e.missing && e.missing.length)

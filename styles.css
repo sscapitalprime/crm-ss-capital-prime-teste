@@ -450,18 +450,37 @@ a{color:var(--royal)}
 .photo-pick{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .photo-pick input[type=file]{max-width:100%}
 
-/* ---------- Modal ---------- */
+/* ---------- Modal ----------
+   Janela sempre dentro da tela: título/X fixos no topo, conteúdo
+   rolando por dentro com barra visível e botões fixos embaixo. */
+html.modal-open,body.modal-open{overflow:hidden;overscroll-behavior:none}
 .modal-backdrop{position:fixed;inset:0;background:rgba(6,16,38,.58);z-index:60;display:flex;
-  align-items:flex-start;justify-content:center;padding:22px 14px;overflow-y:auto;backdrop-filter:blur(2px)}
+  align-items:center;justify-content:center;padding:18px 14px;overflow:hidden;
+  overscroll-behavior:none;backdrop-filter:blur(2px)}
 .modal{background:#fff;border-radius:22px;box-shadow:0 24px 60px rgba(0,0,0,.35);width:100%;max-width:760px;
-  padding:24px;margin:auto 0;animation:rise .22s ease}
+  max-height:calc(100vh - 36px);max-height:calc(100dvh - 36px);
+  display:flex;flex-direction:column;overflow:hidden;animation:rise .22s ease}
 .modal.wide{max-width:880px}
 @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-.modal-head{display:flex;align-items:flex-start;gap:12px;margin-bottom:16px}
-.modal-head h2{margin:0;font-size:23px;flex:1}
-.modal-head p{margin:4px 0 0;color:var(--muted);font-size:14.5px}
+.modal-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:12px;
+  padding:22px 24px 14px;border-bottom:1px solid var(--line);background:#fff;z-index:2}
+.modal-head h2{margin:0;font-size:23px;flex:1;min-width:0;overflow-wrap:anywhere}
+.modal-head p{margin:4px 0 0;color:var(--muted);font-size:14.5px;line-height:1.45}
 .modal-close{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:19px;flex:0 0 auto}
-.modal-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:20px}
+.modal-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scroll-padding-bottom:104px;
+  padding:18px 24px 0;scrollbar-width:auto;scrollbar-color:#c9a227 var(--royal-soft)}
+.modal-body::-webkit-scrollbar{width:12px}
+.modal-body::-webkit-scrollbar-track{background:var(--royal-soft);border-radius:999px}
+.modal-body::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--gold2),#b98a1e 55%,var(--royal));
+  border-radius:999px;border:2px solid var(--royal-soft);min-height:56px}
+.modal-body::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#ffe27a,var(--gold) 55%,var(--royal2))}
+/* Rodapé de botões: gruda embaixo da área rolável, sempre visível.
+   Ocupa o fluxo no fim do formulário, então ao rolar até o fim o
+   último campo aparece inteiro acima dele (respiro de 26px). */
+.modal-actions{position:sticky;bottom:0;z-index:2;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;
+  margin:26px -24px 0;padding:14px 24px 18px;background:#fff;
+  border-top:1px solid var(--line);box-shadow:0 -10px 22px rgba(16,45,95,.10)}
 
 /* ---------- Administrativo ---------- */
 .admin-hero{background:linear-gradient(120deg,var(--navy),var(--navy2));color:#fff;border-radius:var(--radius);
@@ -545,6 +564,11 @@ body.dark .stage-select{background:var(--royal-soft);border-color:#4d83f5;color:
 body.dark .recent-dot{background:var(--royal-soft);color:#9dbcf5}
 body.dark .rank-pos:not(.p1):not(.p2):not(.p3){background:#1b2c49;color:#b9c9de}
 body.dark .modal-close{background:#132541;border-color:var(--line);color:var(--ink)}
+body.dark .modal-head,body.dark .modal-actions{background:var(--card)}
+body.dark .modal-actions{box-shadow:0 -10px 22px rgba(0,0,0,.40)}
+body.dark .modal-body{scrollbar-color:var(--gold) #16294d}
+body.dark .modal-body::-webkit-scrollbar-track{background:#16294d}
+body.dark .modal-body::-webkit-scrollbar-thumb{border-color:#16294d}
 body.dark .auth-note{background:#16294d;color:#bcd2f7}
 body.dark .month-picker{border:1px solid var(--line)}
 body.dark table{color:var(--ink)}
@@ -611,8 +635,15 @@ body.dark th,body.dark td{border-color:var(--line)}
   .chart-row{grid-template-columns:minmax(78px,120px) 1fr;grid-template-rows:auto auto}
   .chart-val{grid-column:2;text-align:left}
   .funnel-row{grid-template-columns:minmax(92px,130px) 1fr auto;gap:9px}
-  .modal-backdrop{padding:10px 8px 112px}
-  .modal{padding:19px 16px;border-radius:18px}
+  /* Janela termina acima da barra fixa de abas; botão final visível */
+  .modal-backdrop{padding:10px 8px calc(112px + env(safe-area-inset-bottom))}
+  .modal{border-radius:18px;max-height:calc(100vh - 122px);
+    max-height:calc(100dvh - 122px - env(safe-area-inset-bottom))}
+  .modal-head{padding:18px 16px 12px}
+  .modal-head h2{font-size:21px}
+  .modal-body{padding:16px 16px 0;scroll-padding-bottom:112px}
+  .modal-body::-webkit-scrollbar{width:8px}
+  .modal-actions{margin:24px -16px 0;padding:12px 16px 14px}
   .modal-actions .btn{flex:1}
   #toast-root{bottom:112px}
   .session{padding:13px 15px}

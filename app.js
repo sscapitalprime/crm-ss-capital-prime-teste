@@ -798,9 +798,10 @@ function openModal(title, subtitle, bodyHtml, opts) {
     <div class="modal ${opts && opts.wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="modal-head"><div style="flex:1"><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div>
       <button class="modal-close" data-close aria-label="Fechar">✕</button></div>
-      ${bodyHtml}
+      <div class="modal-body">${bodyHtml}</div>
     </div></div>`;
-  document.body.style.overflow = "hidden";
+  document.documentElement.classList.add("modal-open");
+  document.body.classList.add("modal-open");
   const backdrop = $("[data-backdrop]", root);
   backdrop.addEventListener("mousedown", (e) => { if (e.target === backdrop) closeModal(); });
   $("[data-close]", root).addEventListener("click", closeModal);
@@ -809,12 +810,13 @@ function openModal(title, subtitle, bodyHtml, opts) {
   modalCleanup = () => document.removeEventListener("keydown", onKey);
   bindMasks(root);
   const first = $("input:not([type=hidden]),select,textarea", root);
-  if (first) setTimeout(() => first.focus(), 60);
+  if (first) setTimeout(() => first.focus({ preventScroll: true }), 60);
   return root;
 }
 function closeModal() {
   $("#modal-root").innerHTML = "";
-  document.body.style.overflow = "";
+  document.documentElement.classList.remove("modal-open");
+  document.body.classList.remove("modal-open");
   if (modalCleanup) { modalCleanup(); modalCleanup = null; }
 }
 function bindMasks(root) {

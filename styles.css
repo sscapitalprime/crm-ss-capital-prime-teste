@@ -891,3 +891,53 @@ body.dark .avatar.session-avatar{border-color:var(--gold2);
   .logo-sub{font-size:8.5px;letter-spacing:.20em}
   .slogan{font-size:27px}
 }
+
+/* ---------- Banner no celular/tablet: empilhado, sem sobreposição ----------
+   Bloco final: vence as camadas anteriores (a grade de 2 colunas do
+   notebook e o topo à esquerda vazavam para o celular e quebravam o
+   banner: CAPITAL sumia e o slogan cobria PRIME/SOLUÇÕES).
+   Acima de 900px nada muda — notebook aprovado pelo Flavio. */
+@media (max-width:900px){
+  /* Topo à direita, pequeno, sem cobrir logo nem slogan */
+  .banner-topbar{justify-content:flex-end;padding:14px 18px 0}
+  .banner-chips{justify-content:flex-end;flex-wrap:wrap;row-gap:2px}
+  /* Uma coluna só: logo inteira em cima, slogan embaixo à direita */
+  .banner-inner,.banner-auth .banner-inner{
+    grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;
+    align-items:start;gap:16px;min-height:0;padding:14px 22px 26px}
+  .logo-lockup{gap:16px;max-width:100%}
+  .logo-words{flex:0 1 auto;min-width:0}
+  .logo-ss{font-size:clamp(54px,11vw,76px)}
+  .logo-capital{font-size:clamp(26px,5.6vw,38px);letter-spacing:.08em}
+  .logo-prime{font-size:clamp(20px,4.4vw,30px);width:100%}
+  .logo-sub{font-size:clamp(8.5px,1.9vw,11.5px);letter-spacing:.26em;text-align:left}
+  .banner-right{justify-self:end;align-self:auto;text-align:right;padding:0;max-width:100%}
+  .slogan{text-align:right;white-space:normal;font-size:clamp(27px,6.6vw,38px);line-height:1.16;
+    text-shadow:0 2px 8px rgba(0,0,0,.95),0 4px 24px rgba(0,0,0,.9)}
+  .slogan-rule{margin:8px 0 0 auto}
+  /* Prédio atenuado à direita, arco mantido, sem competir com o texto */
+  .banner-photo,.banner-auth .banner-photo{width:82%;opacity:.55;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.28) 32%,#000 70%);
+    mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.28) 32%,#000 70%)}
+  .banner-arc{opacity:.8}
+}
+@media (max-width:480px){
+  .banner{border-radius:22px}
+  .banner-topbar{padding:12px 16px 0;gap:8px}
+  .banner-chips{gap:8px}
+  .banner-chip{font-size:11.5px;gap:5px;min-height:30px}
+  .banner-chip svg{width:15px;height:15px}
+  .banner-top-div{height:16px}
+  .banner-user{font-size:11.5px;gap:6px;min-height:30px}
+  .banner-user span{max-width:76px}
+  .banner-user .avatar{width:22px;height:22px}
+  .banner-inner,.banner-auth .banner-inner{gap:14px;padding:12px 18px 24px}
+  .logo-lockup{gap:12px}
+  .logo-ss{font-size:clamp(50px,14.5vw,60px)}
+  .logo-capital{font-size:clamp(23px,6.8vw,28px);letter-spacing:.06em}
+  .logo-prime{font-size:clamp(18px,5.4vw,22px);gap:8px}
+  .logo-prime>span{padding-left:.20em}
+  .logo-sub{font-size:8.5px;letter-spacing:.18em;margin-top:7px}
+  .slogan{font-size:clamp(24px,7.2vw,29px)}
+  .banner-photo,.banner-auth .banner-photo{width:88%;opacity:.5}
+}

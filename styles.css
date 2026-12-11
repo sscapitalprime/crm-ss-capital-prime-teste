@@ -1404,3 +1404,42 @@ body.dark .select-pill,body.dark .stage-select,
 body.dark .field select:focus,body.dark .ficha-control select:focus,
 body.dark .select-pill:focus,body.dark .stage-select:focus{
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23a9bad2' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important}
+
+/* ---------- Símbolo SS do Flavio (logo-ss.png) ----------
+   Recorte da imagem enviada por ele: SS dourado metálico com o risco
+   de luz prateado, fundo transparente. Substitui o SS de fonte + SVG
+   no banner/login, na tela de carregamento e na ficha impressa.
+   Larguras por faixa para CAPITAL PRIME nunca cortar nem estourar:
+   o símbolo é mais largo que o SS de texto, então o celular usa
+   largura menor e palavras um pouco mais compactas. */
+.boot-ss{width:min(230px,58vw);height:auto;display:block;background:none;
+  -webkit-background-clip:border-box;background-clip:border-box;
+  filter:drop-shadow(0 8px 22px rgba(212,175,55,.35))}
+.logo-ss-wrap{flex:0 0 auto;padding-bottom:0;line-height:0}
+.logo-ss-img{display:block;width:100%;height:auto;
+  filter:drop-shadow(0 4px 14px rgba(0,0,0,.45)) drop-shadow(0 0 18px rgba(212,175,55,.22))}
+.logo-lockup{max-width:100%}
+@media (min-width:1101px){
+  .logo-ss-wrap{width:clamp(176px,16.5vw,214px)}
+  .logo-lockup{gap:20px}
+}
+@media (min-width:901px) and (max-width:1100px){
+  .logo-ss-wrap{width:clamp(148px,17vw,184px)}
+  .logo-lockup{gap:18px}
+}
+@media (min-width:481px) and (max-width:900px){
+  .logo-ss-wrap{width:clamp(126px,23vw,170px)}
+  .logo-lockup{gap:15px}
+}
+@media (max-width:480px){
+  .logo-ss-wrap{width:clamp(88px,27vw,116px)}
+  .logo-lockup{gap:10px}
+  .logo-capital{font-size:clamp(21px,6.4vw,28px);letter-spacing:.055em}
+  .logo-prime{font-size:clamp(17px,5.2vw,22px);gap:7px}
+  .logo-sub{font-size:clamp(7.5px,2.2vw,8.5px);letter-spacing:.14em}
+}
+@media print{
+  .print-logo{display:flex;align-items:center;gap:14px}
+  .print-logo img{width:96px;height:auto;display:block}
+  .print-logo span{white-space:nowrap}
+}

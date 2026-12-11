@@ -255,6 +255,13 @@ function laurelSvg(metal) {
    direita, arco dourado luminoso separando e ondas douradas no
    canto inferior esquerdo. O asset é referenciado pelo nome simples
    para funcionar em public/ local e na raiz publicada achatada. */
+/* Símbolo SS recortado da imagem enviada pelo Flavio (logo-ss.png),
+   sem redesenhar outro SS. A URL versionada vem do <link> do index;
+   o nome simples é a reserva e funciona em public/ e na raiz achatada. */
+function brandLogoUrl() {
+  const link = document.querySelector("link[data-brand-logo]");
+  return (link && link.getAttribute("href")) || "logo-ss.png";
+}
 function bannerArtHtml() {
   return `<div class="banner-photo" aria-hidden="true"><img src="banner-predio.jpg" alt="" decoding="async"></div>
   <svg class="banner-arc" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
@@ -943,7 +950,7 @@ function bannerHtml(user) {
     </div>
     <div class="banner-inner">
       <div class="logo-lockup">
-        <div class="logo-ss-wrap" aria-hidden="true"><div class="logo-ss">SS</div><svg class="logo-swoosh" viewBox="0 0 140 44" preserveAspectRatio="none"><path d="M3 38 Q58 4 137 14" fill="none" stroke="#e8edf5" stroke-width="2.6" stroke-linecap="round"/><path d="M8 42 Q62 14 130 22" fill="none" stroke="#f2cf5c" stroke-width="1.5" stroke-linecap="round" opacity=".8"/><path d="M112 2 l2.2 5.4 5.4 2.2 -5.4 2.2 -2.2 5.4 -2.2 -5.4 -5.4 -2.2 5.4 -2.2z" fill="#ffeeb0"/></svg></div>
+        <div class="logo-ss-wrap" aria-hidden="true"><img class="logo-ss-img" src="${brandLogoUrl()}" alt="" width="308" height="175" decoding="async"></div>
         <div class="logo-div" aria-hidden="true"></div>
         <div class="logo-words">
           <div class="logo-capital">CAPITAL</div>
@@ -2386,7 +2393,7 @@ function printFicha(root, data) {
     <th>${esc(doc.label)}</th>
     <td>${doc.status === "fixado" ? "Fixado no cliente" : doc.status === "pendente" ? "Pendente (alerta ativo)" : "Faltando"}</td></tr>`).join("");
   printRoot.innerHTML = `<div class="print-sheet">
-    <header><div class="print-logo">SS <span>CAPITAL PRIME</span></div>
+    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="" width="308" height="175"><span>CAPITAL PRIME</span></div>
       <p>SOLUÇÕES EM CONSÓRCIO · Ficha cadastral</p></header>
     <h1>${esc(fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "Cliente")}</h1>
     <p class="print-sub">Ficha da SS Capital Prime para preenchimento junto à administradora · Emitida em ${esc(fmtDateTime(new Date().toISOString()))}</p>

@@ -1923,6 +1923,8 @@ const STATIC_FILES = {
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', gzip: true },
   '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', gzip: true },
   '/banner-predio.jpg': { file: 'banner-predio.jpg', type: 'image/jpeg', gzip: false },
+  // Símbolo SS recortado da imagem do Flavio (fundo transparente).
+  '/logo-ss.png': { file: 'logo-ss.png', type: 'image/png', gzip: false },
   // Som real da comemoração (aplausos + fogos, fontes livres — ver README).
   // MP3 já é comprimido: sem gzip, mas com ETag e versão por hash igual ao resto.
   '/celebration-sale.mp3': { file: 'celebration-sale.mp3', type: 'audio/mpeg', gzip: false },
@@ -1951,7 +1953,7 @@ function loadStaticAssets() {
       // Referências do index ganham ?v=<hash do asset> (substitui versão
       // antiga se houver uma escrita no HTML).
       content = Buffer.from(content.toString('utf8').replace(
-        /((?:href|src)=")(app\.js|styles\.css|banner-predio\.jpg|celebration-sale\.mp3|celebration-goal\.mp3)(?:\?v=[^"]*)?(")/g,
+        /((?:href|src)=")(app\.js|styles\.css|banner-predio\.jpg|logo-ss\.png|celebration-sale\.mp3|celebration-goal\.mp3)(?:\?v=[^"]*)?(")/g,
         (match, pre, file, post) => (versions[file] ? `${pre}${file}?v=${versions[file]}${post}` : match),
       ), 'utf8');
     }

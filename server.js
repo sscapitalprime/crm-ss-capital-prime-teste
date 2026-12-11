@@ -26,6 +26,9 @@ const DATA_DIR = process.env.CRM_DATA_DIR
   ? path.resolve(process.env.CRM_DATA_DIR)
   : path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+/* Documentos/áudios dos clientes: fora da área pública (nunca servidos como
+ * estático); só saem por rota autenticada com permissão conferida. */
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 // Marcador de bloqueio: db.json corrompido NUNCA reabre o setup. Enquanto o
 // marcador existir a API responde 503; remoção é manual, após recuperar o banco.
 const DB_BLOCK_FILE = path.join(DATA_DIR, 'db.BLOQUEADO.txt');
@@ -45,6 +48,21 @@ const MARITAL = ['solteiro', 'casado', 'uniao_estavel', 'divorciado', 'viuvo'];
 const ROLES = ['gestor', 'administrativo', 'vendedor'];
 const ACTIVITY_TYPES = ['ligacao', 'whatsapp', 'reuniao', 'visita'];
 const GUARANTOR = ['sim', 'nao', 'nao_sabe'];
+/* Documentos fixados no cliente (uma vaga por categoria; enviar de novo
+ * substitui). Os 4 primeiros travam a finalização; o comprovante de
+ * pagamento trava a aprovação; o áudio da pré-checagem nunca trava. */
+const DOC_CATEGORIES = [
+  { key: 'documento_pessoal', label: 'Documento pessoal', required: true },
+  { key: 'comprovante_residencia', label: 'Comprovante de residência', required: true },
+  { key: 'comprovante_renda', label: 'Comprovante de renda', required: true },
+  { key: 'contrato_proposta', label: 'Contrato ou proposta assinada', required: true },
+  { key: 'comprovante_pagamento', label: 'Comprovante de pagamento', required: false },
+  { key: 'pre_checagem', label: 'Áudio da pré-checagem', required: false, audio: true },
+];
+const DOC_CATEGORY_KEYS = DOC_CATEGORIES.map((c) => c.key);
+const REQUIRED_DOC_KEYS = DOC_CATEGORIES.filter((c) => c.required).map((c) => c.key);
+const MAX_DOC_BYTES = 8 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 
 // ---------------------------------------------------------------- utilidades
 class HttpError extends Error {
@@ -141,7 +159,7 @@ function emptyDb() {
     settings: { companyGoal: 5000000 },
     administradoras: [{ id: uid(), name: 'Promove Consórcio' }],
     users: [], sessions: [], sellers: [], teams: [],
-    leads: [], sales: [], surveys: [], activities: [],
+    leads: [], sales: [], surveys: [], activities: [], documents: [],
   };
 }
 
@@ -173,11 +191,46 @@ function seedDemo(db) {
   db.sellers.push(...sellers);
   db.leads.push(lead);
   db.sales.push(sale);
+  /* Documentos fictícios da demonstração (arquivos reais na área privada,
+   * para a trava e a abertura funcionarem também no seed). */
+  try {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n'
+      + '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
+      + '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\n'
+      + 'trailer<</Root 1 0 R>>\n%%EOF\n');
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64');
+    const wav = Buffer.alloc(44 + 1600);
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + 1600, 4); wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+    wav.write('data', 36); wav.writeUInt32LE(1600, 40);
+    const demoDocs = [
+      ['documento_pessoal', 'documento-demo.png', 'image/png', png, 'png'],
+      ['comprovante_residencia', 'residencia-demo.pdf', 'application/pdf', pdf, 'pdf'],
+      ['comprovante_renda', 'renda-demo.pdf', 'application/pdf', pdf, 'pdf'],
+      ['contrato_proposta', 'contrato-demo.pdf', 'application/pdf', pdf, 'pdf'],
+      ['comprovante_pagamento', 'pagamento-demo.png', 'image/png', png, 'png'],
+      ['pre_checagem', 'pre-checagem-demo.wav', 'audio/wav', wav, 'wav'],
+    ];
+    for (const [category, fileName, mime, bytes, ext] of demoDocs) {
+      const storedName = `${uid()}.${ext}`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, storedName), bytes);
+      db.documents.push({
+        id: uid(), leadId: lead.id, category, fileName, mime,
+        size: bytes.length, storedName, uploadedBy: 'demo', uploadedAt: nowIso(),
+      });
+    }
+  } catch { /* seed sem documentos continua válido como demonstração */ }
 }
 
 let db;
 function loadDb() {
   fs.mkdirSync(DATA_DIR, { recursive: true }); // mkdir só aqui, não a cada save
+  try { fs.mkdirSync(UPLOADS_DIR, { recursive: true }); } catch { /* upload tenta de novo */ }
   if (fs.existsSync(DB_BLOCK_FILE)) {
     // Bloqueio manual pendente: não lê nem sobrescreve nada até remoção manual.
     dbBlocked = true;
@@ -195,7 +248,7 @@ function loadDb() {
     db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
     if (!db || typeof db !== 'object' || Array.isArray(db)) throw new Error('formato inesperado');
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
-      'surveys', 'activities', 'administradoras']) {
+      'surveys', 'activities', 'administradoras', 'documents']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
   } catch (err) {
@@ -323,11 +376,46 @@ function requireSellerLink(user) {
   }
 }
 
+// -------------------------------------------------------------- documentos
+const docCategory = (key) => DOC_CATEGORIES.find((c) => c.key === key) || null;
+const documentsOfLead = (leadId) => (db.documents || []).filter((d) => d.leadId === leadId);
+const documentOf = (leadId, category) => documentsOfLead(leadId)
+  .find((d) => d.category === category) || null;
+const hasPreCheckAudio = (leadId) => !!documentOf(leadId, 'pre_checagem');
+/** Metadados seguros p/ o frontend: nunca expõe o nome guardado em disco. */
+function publicDocument(doc) {
+  if (!doc) return null;
+  const uploader = db.users.find((u) => u.id === doc.uploadedBy);
+  return {
+    id: doc.id, leadId: doc.leadId, category: doc.category,
+    label: (docCategory(doc.category) || {}).label || doc.category,
+    fileName: doc.fileName, mime: doc.mime, size: doc.size,
+    uploadedBy: doc.uploadedBy, uploadedByName: uploader ? uploader.name : null,
+    uploadedAt: doc.uploadedAt, url: `/api/documents/${doc.id}/file`,
+  };
+}
+function documentsPayload(lead) {
+  return DOC_CATEGORIES.map((cat) => {
+    const doc = documentOf(lead.id, cat.key);
+    return {
+      key: cat.key, label: cat.label, required: !!cat.required, audio: !!cat.audio,
+      status: doc ? 'fixado' : cat.audio ? 'pendente' : 'faltando',
+      document: publicDocument(doc),
+    };
+  });
+}
+/** Venda real ativa do cliente (aguardando/aprovada): documento obrigatório
+ *  não pode ser excluído dela — só substituído. */
+const activeSaleOfLead = (leadId) => db.sales.some((s) => s.leadId === leadId && !s.isTest
+  && (s.status === 'aguardando' || s.status === 'aprovada'));
+
 // ------------------------------------------------------------------- trava
 /**
  * Trava de finalização. Recebe o lead e os dados de fechamento (venda ou
- * campos equivalentes) e devolve a lista do que falta (vazia = completo).
- * Documentos/áudio de pré-checagem são Fase 2: alertam, não travam.
+ * campos equivalentes) e devolve a lista do que falta (vazia = completo):
+ * dados do cliente, fechamento e os 4 documentos obrigatórios fixados.
+ * Comprovante de pagamento trava a aprovação; áudio da pré-checagem
+ * nunca trava (só alerta âmbar até ser fixado).
  */
 function closingMissing(lead, sale) {
   const missing = [];
@@ -357,6 +445,11 @@ function closingMissing(lead, sale) {
   if (!(num(sale.installmentReduced) > 0)) missing.push('parcela reduzida');
   if (!isDateStr(sale.date)) missing.push('data da venda');
   if (!(num(sale.value) > 0)) missing.push('valor da venda');
+  for (const key of REQUIRED_DOC_KEYS) {
+    if (!documentOf(lead.id, key)) {
+      missing.push(`${docCategory(key).label.toLowerCase()} fixado`);
+    }
+  }
   return missing;
 }
 function assertClosingComplete(lead, sale) {
@@ -533,7 +626,7 @@ function applySaleFields(sale, body, lead) {
   if (body.group !== undefined) sale.group = capStr(body.group, 64, 'Grupo');
   if (body.quota !== undefined) sale.quota = capStr(body.quota, 64, 'Cota');
   if (body.administradoraId !== undefined) sale.administradoraId = str(body.administradoraId) || null;
-  // preCheckPending NUNCA vem do cliente: só a revisão (checklist) altera.
+  // preCheckPending NUNCA vem do cliente: deriva do áudio fixado/revisão.
   // Lance recalculado no servidor: percentual x valor da venda.
   if (num(sale.bidPercent) > 0 && num(sale.value) > 0) {
     sale.bidValue = Math.round(sale.value * sale.bidPercent) / 100;
@@ -585,6 +678,9 @@ function buildState(user, month) {
   const sales = db.sales.filter((s) => mine(s.sellerId));
   const surveys = db.surveys.filter((s) => mine(s.sellerId));
   const activities = db.activities.filter((a) => mine(a.sellerId));
+  const visibleLeadIds = new Set(leads.map((l) => l.id));
+  const documents = (db.documents || [])
+    .filter((d) => visibleLeadIds.has(d.leadId)).map(publicDocument);
 
   // Dashboard e ranking são da empresa toda (competição transparente);
   // listas, funil, retornos e fila respeitam a visibilidade do usuário.
@@ -691,7 +787,7 @@ function buildState(user, month) {
       : [publicUser(user, { omitPhoto: !!user.sellerId })],
     sellers: db.sellers,
     teams: db.teams,
-    leads, sales, surveys, activities,
+    leads, sales, surveys, activities, documents,
     dashboard: {
       approvedTotal, approvedCount: approved.length, quotas: approved.length,
       testCount: approved.filter((s) => s.isTest).length,
@@ -889,6 +985,8 @@ route('DELETE', '/api/leads/:id', (req, res, body, params) => {
     throw new HttpError(409, 'Este lead possui venda registrada e não pode ser excluído.');
   }
   db.leads = db.leads.filter((l) => l.id !== lead.id);
+  for (const doc of documentsOfLead(lead.id)) removeStoredFile(doc);
+  db.documents = (db.documents || []).filter((d) => d.leadId !== lead.id);
   for (const s of db.surveys) if (s.leadId === lead.id) s.leadId = null;
   for (const a of db.activities) if (a.leadId === lead.id) a.leadId = null;
   saveDb();
@@ -957,8 +1055,6 @@ function fichaSaleFor(lead, saleId) {
     .localeCompare(String(a.updatedAt || a.createdAt || '')))[0] || null;
 }
 function fichaPayload(user, lead, sale, extra = {}) {
-  const checklist = (sale && sale.review && sale.review.checklist) || {};
-  const docStatus = (done) => (!sale ? 'sem_venda' : done ? 'conferido' : 'a_conferir');
   const seller = db.sellers.find((s) => s.id === ((sale && sale.sellerId) || lead.sellerId));
   const administradora = db.administradoras.find((a) => a.id
     === ((sale && sale.administradoraId) || lead.administradoraId));
@@ -968,18 +1064,13 @@ function fichaPayload(user, lead, sale, extra = {}) {
     administradora: administradora
       ? { id: administradora.id, name: administradora.name } : null,
     canEdit: isGestor(user) || isAdministrativo(user),
+    /* Enviar/substituir documento: gestor ou vendedor dono do cliente.
+     * Administrativo lê/abre na conferência; excluir é só do gestor. */
+    canUploadDocuments: isGestor(user)
+      || (isVendedor(user) && !!user.sellerId && lead.sellerId === user.sellerId),
+    canDeleteDocuments: isGestor(user),
     missing: sale ? closingMissing(lead, sale) : [],
-    documents: [
-      { key: 'documento_pessoal', label: 'Documento pessoal', status: docStatus(checklist.docs) },
-      { key: 'comprovante_residencia', label: 'Comprovante de residência', status: docStatus(checklist.docs) },
-      { key: 'comprovante_renda', label: 'Comprovante de renda', status: docStatus(checklist.docs) },
-      { key: 'contrato_proposta', label: 'Contrato ou proposta assinada', status: docStatus(checklist.docs) },
-      { key: 'comprovante_pagamento', label: 'Comprovante de pagamento', status: docStatus(checklist.receipt) },
-      {
-        key: 'pre_checagem', label: 'Áudio da pré-checagem',
-        status: !sale ? 'sem_venda' : sale.preCheckPending ? 'a_conferir' : 'conferido',
-      },
-    ],
+    documents: documentsPayload(lead),
     ...extra,
   };
 }
@@ -1010,8 +1101,15 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
   if (!nextLead.name) throw bad('Informe o nome completo do cliente.');
   if (nextSale) applySaleFields(nextSale, salePatch, nextLead);
   if (nextSale) {
-    // A trava continua valendo: ficha de venda não pode ficar incompleta.
-    assertClosingComplete(nextLead, nextSale);
+    /* Salvar a ficha sem finalizar é liberado (documento pode ser fixado
+     * depois), mas dado de fechamento não pode ser apagado/incompleto. */
+    const docMissing = new Set(REQUIRED_DOC_KEYS
+      .map((key) => `${docCategory(key).label.toLowerCase()} fixado`));
+    const missing = closingMissing(nextLead, nextSale)
+      .filter((m) => !docMissing.has(m));
+    if (missing.length) {
+      throw new HttpError(422, `Ficha incompleta. Falta: ${missing.join(', ')}.`, missing);
+    }
     assertNoDuplicateSale(nextSale);
   }
   const changed = (before, after, keys) => keys.some((key) => JSON.stringify(
@@ -1033,7 +1131,7 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
   if (nextSale && nextSale.status === 'aprovada' && (criticalLeadChange || saleChange)) {
     nextSale.status = 'aguardando';
     nextSale.review = null;
-    nextSale.preCheckPending = true;
+    nextSale.preCheckPending = !hasPreCheckAudio(nextLead.id);
     reopenedReview = true;
   }
   if (nextSale && nextSale.status !== 'devolvida') {
@@ -1050,6 +1148,214 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
   saveDb();
   return fichaPayload(user, lead, sale, { reopenedReview });
 });
+
+// Documentos do cliente + áudio da pré-checagem -----------------------------
+/**
+ * Arquivos ficam em DATA_DIR/uploads (fora da área pública, nome aleatório
+ * em disco) e só são servidos por GET /api/documents/:id/file com login e
+ * permissão conferidos. O tipo é validado pela assinatura do arquivo
+ * (magic bytes), nunca só pela extensão ou pelo Content-Type declarado.
+ */
+function removeStoredFile(doc) {
+  if (!doc || !doc.storedName) return;
+  try { fs.unlinkSync(path.join(UPLOADS_DIR, path.basename(doc.storedName))); }
+  catch { /* arquivo já ausente: metadado manda */ }
+}
+function sniffFile(bytes, category) {
+  const head = bytes.subarray(0, 16);
+  const ascii = (from, to) => head.subarray(from, to).toString('latin1');
+  const brand = ascii(8, 12);
+  if (category === 'pre_checagem') {
+    if (ascii(0, 4) === 'OggS') return { mime: 'audio/ogg', ext: 'ogg' };
+    if (ascii(0, 3) === 'ID3' || (head[0] === 0xff && [0xfb, 0xf3, 0xf2].includes(head[1]))) {
+      return { mime: 'audio/mpeg', ext: 'mp3' };
+    }
+    if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return { mime: 'audio/wav', ext: 'wav' };
+    if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) {
+      return { mime: 'audio/webm', ext: 'webm' };
+    }
+    if (ascii(4, 8) === 'ftyp' && ['M4A ', 'M4B ', 'mp42', 'isom', 'iso2', 'mp41'].includes(brand)) {
+      return { mime: 'audio/mp4', ext: 'm4a' };
+    }
+    if (ascii(0, 5) === '#!AMR') return { mime: 'audio/amr', ext: 'amr' };
+    if (head[0] === 0xff && [0xf1, 0xf9].includes(head[1])) return { mime: 'audio/aac', ext: 'aac' };
+    if (ascii(0, 4) === 'fLaC') return { mime: 'audio/flac', ext: 'flac' };
+    return null;
+  }
+  if (ascii(0, 5) === '%PDF-') return { mime: 'application/pdf', ext: 'pdf' };
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: 'jpg' };
+  }
+  if (head[0] === 0x89 && ascii(1, 4) === 'PNG') return { mime: 'image/png', ext: 'png' };
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return { mime: 'image/webp', ext: 'webp' };
+  if (ascii(4, 8) === 'ftyp' && ['heic', 'heix', 'hevc', 'mif1', 'msf1', 'heif'].includes(brand)) {
+    return { mime: 'image/heic', ext: 'heic' };
+  }
+  return null;
+}
+function sanitizeFileName(raw, fallback) {
+  let name = str(raw);
+  try { name = decodeURIComponent(name); } catch { /* mantém como veio */ }
+  name = name.replace(/[\\/]/g, ' ').replace(/[\u0000-\u001f\u007f"]/g, '').trim();
+  return (name || fallback).slice(0, 160);
+}
+function assertCanUploadDocument(user, lead) {
+  if (isAdministrativo(user)) {
+    throw forbidden('O administrativo só lê e confere os documentos; quem envia é o vendedor ou o gestor.');
+  }
+  requireSellerLink(user);
+  assertOwns(user, lead.sellerId); // vendedor: só nos próprios clientes
+}
+route('GET', '/api/leads/:id/documents', (req, res, body, params) => {
+  const user = requireUser(req);
+  const lead = findOr404(db.leads, params.id, 'Cliente');
+  assertOwns(user, lead.sellerId);
+  return {
+    leadId: lead.id,
+    canUpload: isGestor(user)
+      || (isVendedor(user) && !!user.sellerId && lead.sellerId === user.sellerId),
+    canDelete: isGestor(user),
+    documents: documentsPayload(lead),
+  };
+});
+route('DELETE', '/api/documents/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pode excluir documento fixado.');
+  const doc = findOr404(db.documents || [], params.id, 'Documento');
+  const cat = docCategory(doc.category);
+  if (cat && cat.required && activeSaleOfLead(doc.leadId)) {
+    throw new HttpError(409,
+      `${cat.label} é obrigatório e a venda está ativa: não pode ser excluído. `
+      + 'Se precisar trocar, use Substituir.');
+  }
+  if (doc.category === 'comprovante_pagamento'
+    && db.sales.some((s) => s.leadId === doc.leadId && !s.isTest && s.status === 'aprovada')) {
+    throw new HttpError(409,
+      'O comprovante de pagamento de venda aprovada não pode ser excluído. '
+      + 'Se precisar trocar, use Substituir.');
+  }
+  db.documents = db.documents.filter((d) => d.id !== doc.id);
+  if (doc.category === 'pre_checagem') {
+    // Sem o áudio, o alerta âmbar volta (nunca trava a venda).
+    for (const sale of db.sales) {
+      if (sale.leadId === doc.leadId && !sale.isTest) sale.preCheckPending = true;
+    }
+  }
+  saveDb();
+  removeStoredFile(doc);
+  const lead = db.leads.find((l) => l.id === doc.leadId);
+  return { ok: true, documents: lead ? documentsPayload(lead) : [] };
+});
+/** Envio binário (POST /api/leads/:id/documents, cabeçalhos x-doc-category
+ *  e x-file-name). Uma vaga por categoria: enviar de novo substitui. */
+async function handleDocumentUpload(req, res, leadId) {
+  const user = requireUser(req);
+  const lead = findOr404(db.leads, leadId, 'Cliente');
+  assertCanUploadDocument(user, lead);
+  const category = str(req.headers['x-doc-category']);
+  const cat = docCategory(category);
+  if (!cat) throw bad('Categoria de documento inválida.');
+  const limit = cat.audio ? MAX_AUDIO_BYTES : MAX_DOC_BYTES;
+  const bytes = await readRawBody(req, Math.max(limit, MAX_AUDIO_BYTES));
+  if (!bytes.length) throw bad('Arquivo vazio. Escolha o arquivo novamente.');
+  if (bytes.length > limit) {
+    throw new HttpError(413, cat.audio
+      ? 'Áudio muito grande. O limite é 16 MB por áudio de pré-checagem.'
+      : 'Arquivo muito grande. O limite é 8 MB por documento (PDF ou foto).');
+  }
+  const sniffed = sniffFile(bytes, category);
+  if (!sniffed) {
+    throw bad(cat.audio
+      ? 'Formato de áudio não aceito. Envie o áudio do WhatsApp (.opus/.ogg) ou grave no CRM '
+        + '(também aceita MP3, M4A, WAV, WebM e AMR).'
+      : 'Formato não aceito. Envie PDF ou foto (JPG, PNG, WebP ou HEIC do iPhone).');
+  }
+  const snapshot = structuredClone(db);
+  const previous = documentOf(lead.id, category);
+  const storedName = `${uid()}.${sniffed.ext}`;
+  const doc = {
+    id: uid(), leadId: lead.id, category,
+    fileName: sanitizeFileName(req.headers['x-file-name'],
+      cat.audio ? `pre-checagem.${sniffed.ext}` : `${category}.${sniffed.ext}`),
+    mime: sniffed.mime, size: bytes.length, storedName,
+    uploadedBy: user.id, uploadedAt: nowIso(),
+  };
+  let reopenedReview = false;
+  try {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(UPLOADS_DIR, storedName), bytes);
+    if (previous) db.documents = db.documents.filter((d) => d.id !== previous.id);
+    db.documents.push(doc);
+    if (cat.audio) {
+      for (const sale of db.sales) {
+        if (sale.leadId === lead.id && !sale.isTest) sale.preCheckPending = false;
+      }
+    } else if (previous) {
+      /* Trocar documento/comprovante de venda já aprovada devolve a venda
+       * para nova conferência do administrativo. */
+      for (const sale of db.sales) {
+        if (sale.leadId === lead.id && !sale.isTest && sale.status === 'aprovada') {
+          sale.status = 'aguardando';
+          sale.review = null;
+          sale.preCheckPending = !hasPreCheckAudio(lead.id);
+          sale.updatedAt = nowIso();
+          reopenedReview = true;
+        }
+      }
+    }
+    saveDb();
+  } catch (err) {
+    db = snapshot;
+    try { fs.unlinkSync(path.join(UPLOADS_DIR, storedName)); } catch { /* ok */ }
+    throw err;
+  }
+  if (previous) removeStoredFile(previous);
+  return sendJson(req, res, 201, {
+    document: publicDocument(doc), documents: documentsPayload(lead), reopenedReview,
+  });
+}
+/** Abertura do arquivo: só com login e permissão; nunca por URL pública. */
+function serveDocumentFile(req, res, documentId) {
+  const user = requireUser(req);
+  const doc = findOr404(db.documents || [], documentId, 'Documento');
+  const lead = findOr404(db.leads, doc.leadId, 'Cliente');
+  assertOwns(user, lead.sellerId); // vendedor: só documentos dos próprios
+  const filePath = path.join(UPLOADS_DIR, path.basename(doc.storedName || ''));
+  let stat;
+  try { stat = fs.statSync(filePath); } catch { stat = null; }
+  if (!stat || !stat.isFile()) {
+    throw notFound('O arquivo deste documento não foi encontrado no servidor. Envie novamente.');
+  }
+  const headers = {
+    ...securityHeaders(req),
+    'Content-Type': doc.mime,
+    'Cache-Control': 'private, no-store',
+    'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(doc.fileName)}`,
+    'Accept-Ranges': 'bytes',
+  };
+  const range = str(req.headers.range).match(/^bytes=(\d*)-(\d*)$/);
+  let start = 0;
+  let end = stat.size - 1;
+  let status = 200;
+  if (range && (range[1] || range[2])) {
+    if (range[1]) start = Number(range[1]);
+    if (range[2]) end = Math.min(Number(range[2]), end);
+    if (!range[1] && range[2]) { // sufixo: últimos N bytes
+      start = Math.max(0, stat.size - Number(range[2]));
+      end = stat.size - 1;
+    }
+    if (start > end || start >= stat.size) {
+      res.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` });
+      return res.end();
+    }
+    status = 206;
+    headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`;
+  }
+  headers['Content-Length'] = end - start + 1;
+  res.writeHead(status, headers);
+  if (req.method === 'HEAD') return res.end();
+  return fs.createReadStream(filePath, { start, end }).pipe(res);
+}
 
 // Vendas --------------------------------------------------------------------
 /**
@@ -1113,7 +1419,7 @@ route('POST', '/api/sales', (req, res, body) => {
     value: null, segment: lead.segment, date: '', group: lead.group, quota: lead.quota,
     administradoraId: lead.administradoraId, bidPercent: null, bidValue: null,
     dm: null, entryValue: null, installmentOriginal: null, installmentReduced: null,
-    status: 'aguardando', review: null, preCheckPending: true,
+    status: 'aguardando', review: null, preCheckPending: !hasPreCheckAudio(lead.id),
     createdAt: nowIso(), updatedAt: nowIso(),
   };
   if (sale.sellerId && !db.sellers.some((s) => s.id === sale.sellerId)) throw bad('Vendedor não encontrado.');
@@ -1167,7 +1473,7 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
     // decisão e checklist zerados, pré-checagem pendente de novo.
     sale.status = 'aguardando';
     sale.review = null;
-    sale.preCheckPending = true;
+    sale.preCheckPending = !hasPreCheckAudio(sale.leadId);
   }
   if (sale.status !== 'devolvida') {
     lead.stage = 'fechado_ganho';
@@ -1224,6 +1530,9 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
     const missing = closingMissing(leadForCheck, sale);
     if (!checklist.docs) missing.push('documentação conferida');
     if (!checklist.payment) missing.push('pagamento conferido');
+    if (!documentOf(sale.leadId, 'comprovante_pagamento')) {
+      missing.push('comprovante de pagamento fixado');
+    }
     if (!checklist.receipt) missing.push('comprovante de pagamento conferido');
     if (missing.length) {
       throw new HttpError(422, `Não dá para aprovar. Falta: ${missing.join(', ')}.`, missing);
@@ -1231,6 +1540,9 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   }
   sale.status = decision;
   sale.review = { by: user.id, at: nowIso(), reason, checklist };
+  /* A fonte da verdade é o áudio fixado: sem áudio, o alerta âmbar
+   * continua mesmo se o checklist for marcado; com áudio, some. */
+  checklist.preCheck = hasPreCheckAudio(sale.leadId);
   sale.preCheckPending = !checklist.preCheck; // alerta, não trava
   sale.updatedAt = nowIso();
   const lead = db.leads.find((l) => l.id === sale.leadId);
@@ -1715,6 +2027,28 @@ function readBody(req) {
   });
 }
 
+/** Corpo binário com teto (upload de documento/áudio), drenando o excesso. */
+function readRawBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) { tooLarge = true; chunks.length = 0; return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        return reject(new HttpError(413,
+          'Arquivo muito grande. Documento: até 8 MB. Áudio de pré-checagem: até 16 MB.'));
+      }
+      return resolve(Buffer.concat(chunks));
+    });
+    req.on('error', reject);
+  });
+}
+
 async function handle(req, res) {
   let pathname;
   let url;
@@ -1738,6 +2072,13 @@ async function handle(req, res) {
     }
     return sendJson(req, res, 503, { error: DB_BLOCKED_MSG, maintenance: true });
   }
+  /* Upload binário e abertura de arquivo têm corpo/resposta próprios. */
+  const uploadMatch = req.method === 'POST'
+    && pathname.match(/^\/api\/leads\/([^/]+)\/documents$/);
+  if (uploadMatch) return handleDocumentUpload(req, res, uploadMatch[1]);
+  const fileMatch = (req.method === 'GET' || req.method === 'HEAD')
+    && pathname.match(/^\/api\/documents\/([^/]+)\/file$/);
+  if (fileMatch) return serveDocumentFile(req, res, fileMatch[1]);
   const matched = routes.find((r) => r.method === req.method && r.regex.test(pathname));
   if (!matched) return sendJson(req, res, 404, { error: 'Rota não encontrada.' });
   const params = {};

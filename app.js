@@ -648,6 +648,254 @@ function admOptions(selected) {
 }
 
 /* ============================================================
+   DOCUMENTOS DO CLIENTE + ÁUDIO DA PRÉ-CHECAGEM
+   Uma vaga por categoria, fixada no cliente. Os 4 primeiros são
+   obrigatórios para finalizar; o comprovante de pagamento é
+   obrigatório para o administrativo aprovar; o áudio nunca trava
+   (alerta âmbar até fixar). Arquivo só abre com login e permissão.
+   ============================================================ */
+const DOC_CATEGORIES = [
+  { key: "documento_pessoal", label: "Documento pessoal", required: true, hint: "RG/CNH do cliente (PDF ou foto)" },
+  { key: "comprovante_residencia", label: "Comprovante de residência", required: true, hint: "Conta de luz/água ou similar (PDF ou foto)" },
+  { key: "comprovante_renda", label: "Comprovante de renda", required: true, hint: "Holerite, extrato ou similar (PDF ou foto)" },
+  { key: "contrato_proposta", label: "Contrato ou proposta assinada", required: true, hint: "Contrato/proposta assinado (PDF ou foto)" },
+  { key: "comprovante_pagamento", label: "Comprovante de pagamento", required: false, hint: "Obrigatório para o administrativo aprovar" },
+  { key: "pre_checagem", label: "Áudio da pré-checagem", required: false, audio: true, hint: "Envie o áudio do WhatsApp ou grave aqui. Não trava a venda: o alerta continua até fixar." }
+];
+const DOC_MAX_BYTES = 8 * 1024 * 1024;
+const AUDIO_MAX_BYTES = 16 * 1024 * 1024;
+const docsOfLead = (leadId) => (D().documents || []).filter((d) => d.leadId === leadId);
+const docOf = (leadId, key) => docsOfLead(leadId).find((d) => d.category === key) || null;
+const missingRequiredDocs = (leadId) => DOC_CATEGORIES
+  .filter((c) => c.required && !docOf(leadId, c.key));
+function canUploadDocs(lead) {
+  if (!lead) return false;
+  return isGestor() || (!isAdmin() && S.user.sellerId && lead.sellerId === S.user.sellerId);
+}
+function fmtBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 0 }) + " KB";
+  return (n / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " MB";
+}
+async function uploadDocument(leadId, category, blob, fileName) {
+  const res = await fetch("/api/leads/" + encodeURIComponent(leadId) + "/documents", {
+    method: "POST",
+    headers: {
+      "Content-Type": blob.type || "application/octet-stream",
+      "x-doc-category": category,
+      "x-file-name": encodeURIComponent(fileName || "arquivo")
+    },
+    body: blob
+  });
+  let body = null;
+  try { body = await res.json(); } catch (e) { /* sem JSON */ }
+  if (!res.ok) {
+    const err = new Error((body && body.error) || ("Erro " + res.status + " ao enviar o arquivo. Tente de novo."));
+    err.status = res.status; err.missing = (body && body.missing) || null;
+    throw err;
+  }
+  return body;
+}
+function docsPanelInnerHtml(leadId, opts) {
+  opts = opts || {};
+  const lead = leadById(leadId);
+  const canUpload = !opts.readOnly && canUploadDocs(lead);
+  const missing = missingRequiredDocs(leadId);
+  const audioDoc = docOf(leadId, "pre_checagem");
+  return `
+  <div class="docs-summary ${missing.length ? "docs-summary-warn" : "docs-summary-ok"}" role="status">
+    ${missing.length
+      ? `<strong>Documentação obrigatória: faltam ${fmtNum(missing.length)} de 4.</strong>
+         <span>Para finalizar a venda, fixe: ${missing.map((c) => esc(c.label.toLowerCase())).join(", ")}.</span>`
+      : `<strong>✓ Documentação obrigatória completa (4 de 4).</strong>
+         <span>${docOf(leadId, "comprovante_pagamento")
+           ? "Comprovante de pagamento fixado: pronto para o administrativo conferir."
+           : "Falta o comprovante de pagamento para o administrativo aprovar."}</span>`}
+    ${audioDoc ? "" : `<span class="docs-summary-audio">⚠ Áudio da pré-checagem pendente — não trava a venda, mas o alerta continua até fixar.</span>`}
+  </div>
+  <div class="docs-grid">
+  ${DOC_CATEGORIES.map((cat) => {
+    const doc = docOf(leadId, cat.key);
+    const accept = cat.audio
+      ? "audio/*,.opus,.ogg,.mp3,.m4a,.wav,.webm,.amr,.aac"
+      : "application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.jpg,.jpeg,.png,.webp,.heic";
+    return `<div class="doc-card ${doc ? "doc-ok" : cat.audio ? "doc-pending" : "doc-missing"}">
+      <div class="doc-card-head">
+        <strong>${esc(cat.label)}${cat.required ? ' <span class="req" aria-hidden="true">*</span>' : ""}</strong>
+        ${doc ? `<span class="badge badge-ok">✓ Fixado</span>`
+          : cat.audio ? `<span class="badge badge-warn">⚠ Pendente</span>`
+          : `<span class="badge badge-bad">Faltando</span>`}
+      </div>
+      <p class="doc-hint">${esc(cat.hint)}</p>
+      ${doc ? `<p class="doc-meta" title="${esc(doc.fileName)}">${esc(doc.fileName)}<br>
+        <span class="muted">${fmtBytes(doc.size)} · ${fmtDateTime(doc.uploadedAt)}${doc.uploadedByName ? " · " + esc(doc.uploadedByName) : ""}</span></p>
+        ${cat.audio ? `<audio class="doc-audio" controls preload="metadata" src="${esc(doc.url)}"></audio>` : ""}`
+        : `<p class="doc-meta muted">Nenhum arquivo fixado ainda.</p>`}
+      <div class="doc-actions">
+        ${doc ? `<a class="btn btn-royal btn-sm" href="${esc(doc.url)}" target="_blank" rel="noopener">Abrir</a>` : ""}
+        ${canUpload ? `<label class="btn ${doc ? "btn-ghost" : "btn-gold"} btn-sm doc-upload-label">
+          ${doc ? "Substituir" : cat.audio ? "Enviar áudio" : "Enviar arquivo"}
+          <input type="file" class="doc-file-input" data-doc-upload="${esc(cat.key)}" accept="${accept}" hidden>
+        </label>` : ""}
+        ${canUpload && cat.audio ? `<button type="button" class="btn btn-ghost btn-sm" data-doc-record>● Gravar áudio</button>` : ""}
+        ${doc && isGestor() && !opts.readOnly
+          ? `<button type="button" class="btn btn-danger btn-sm" data-doc-delete="${esc(doc.id)}" data-doc-label="${esc(cat.label)}">Excluir</button>` : ""}
+      </div>
+      ${cat.audio && canUpload ? `<p class="doc-record-status small muted" data-doc-record-status hidden></p>` : ""}
+    </div>`;
+  }).join("")}
+  </div>
+  ${isAdmin() && !opts.readOnly
+    ? `<p class="small muted" style="margin:10px 0 0">Você está em leitura de conferência: abra os documentos e ouça a pré-checagem. Quem envia/substitui é o vendedor ou o gestor; excluir é só o gestor.</p>` : ""}`;
+}
+function docsPanelHtml(leadId, opts) {
+  if (!leadId) {
+    return `<div class="docs-panel"><p class="form-note">Selecione o cliente primeiro: os documentos ficam fixados no cadastro dele e a trava de finalização confere a documentação obrigatória.</p></div>`;
+  }
+  return `<div class="docs-panel" data-docs-panel="${esc(leadId)}">${docsPanelInnerHtml(leadId, opts)}</div>`;
+}
+function wireDocsPanel(root, leadId, opts) {
+  opts = opts || {};
+  const panel = $("[data-docs-panel]", root);
+  if (!panel || !leadId) return;
+  const rerender = async () => {
+    await loadState();
+    renderApp(); /* badges e alerta âmbar atrás do modal acompanham */
+    const fresh = $("[data-docs-panel]", root);
+    if (fresh) {
+      fresh.innerHTML = docsPanelInnerHtml(leadId, opts);
+      wireDocsPanel(root, leadId, opts);
+    }
+    if (opts.onChange) opts.onChange();
+  };
+  $$("[data-doc-upload]", panel).forEach((input) => {
+    input.addEventListener("change", async () => {
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      const category = input.dataset.docUpload;
+      const cat = DOC_CATEGORIES.find((c) => c.key === category);
+      const limit = cat && cat.audio ? AUDIO_MAX_BYTES : DOC_MAX_BYTES;
+      if (file.size > limit) {
+        toast(cat && cat.audio
+          ? "Áudio muito grande. O limite é 16 MB por áudio de pré-checagem."
+          : "Arquivo muito grande. O limite é 8 MB por documento (PDF ou foto).", true);
+        return;
+      }
+      const label = input.closest(".doc-upload-label");
+      const labelText = label ? label.firstChild : null;
+      if (label) { label.classList.add("doc-uploading"); }
+      if (labelText) labelText.textContent = "Enviando… ";
+      try {
+        const result = await uploadDocument(leadId, category, file, file.name);
+        toast(result.reopenedReview
+          ? (cat ? cat.label : "Documento") + " substituído. A venda aprovada voltou para conferência do administrativo."
+          : (cat ? cat.label : "Documento") + " fixado no cliente. ✓");
+        await rerender();
+      } catch (e) {
+        toast(e.message, true);
+        if (label) label.classList.remove("doc-uploading");
+        if (labelText) labelText.textContent = (docOf(leadId, category) ? "Substituir " : "Enviar ");
+      }
+    });
+  });
+  $$("[data-doc-delete]", panel).forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (btn.dataset.confirming !== "1") {
+        btn.dataset.confirming = "1";
+        btn.textContent = "Confirmar exclusão?";
+        btn.classList.add("btn-danger-solid");
+        setTimeout(() => {
+          if (btn.isConnected && btn.dataset.confirming === "1") {
+            btn.dataset.confirming = ""; btn.textContent = "Excluir";
+            btn.classList.remove("btn-danger-solid");
+          }
+        }, 5000);
+        return;
+      }
+      btn.disabled = true; btn.textContent = "Excluindo…";
+      try {
+        await del("/api/documents/" + encodeURIComponent(btn.dataset.docDelete));
+        toast((btn.dataset.docLabel || "Documento") + " excluído.");
+        await rerender();
+      } catch (e) {
+        toast(e.message, true);
+        btn.disabled = false; btn.dataset.confirming = ""; btn.textContent = "Excluir";
+        btn.classList.remove("btn-danger-solid");
+      }
+    });
+  });
+  const recordBtn = $("[data-doc-record]", panel);
+  if (recordBtn) {
+    let recorder = null, stream = null, chunks = [], timer = null, startedAt = 0;
+    const status = $("[data-doc-record-status]", panel);
+    const stopTracks = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
+    recordBtn.addEventListener("click", async () => {
+      if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia
+        || typeof MediaRecorder === "undefined") {
+        toast("Este navegador não permite gravar aqui. Envie o áudio da pré-checagem vindo do WhatsApp pelo botão Enviar áudio.", true);
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e) {
+        toast("Microfone não liberado. Permita o microfone no navegador ou envie o áudio do WhatsApp.", true);
+        return;
+      }
+      chunks = [];
+      recorder = new MediaRecorder(stream);
+      recorder.addEventListener("dataavailable", (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); });
+      recorder.addEventListener("stop", async () => {
+        clearInterval(timer); stopTracks();
+        recordBtn.disabled = true; recordBtn.textContent = "Enviando gravação…";
+        if (status) { status.hidden = false; status.textContent = "Gravação encerrada. Fixando o áudio no cliente…"; }
+        const type = recorder.mimeType || "audio/webm";
+        const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+        const blob = new Blob(chunks, { type });
+        try {
+          if (!blob.size) throw new Error("A gravação ficou vazia. Grave novamente.");
+          await uploadDocument(leadId, "pre_checagem", blob, "pre-checagem-gravada." + ext);
+          toast("Áudio da pré-checagem gravado e fixado. Alerta encerrado. ✓");
+          await rerender();
+        } catch (e) {
+          toast(e.message, true);
+          recordBtn.disabled = false; recordBtn.textContent = "● Gravar áudio";
+          if (status) status.hidden = true;
+        }
+      });
+      recorder.start();
+      startedAt = Date.now();
+      recordBtn.textContent = "■ Parar e enviar (0:00)";
+      recordBtn.classList.add("doc-recording");
+      if (status) {
+        status.hidden = false;
+        status.textContent = "Gravando a pré-checagem… fale com o cliente e toque em Parar e enviar ao terminar.";
+      }
+      timer = setInterval(() => {
+        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        recordBtn.textContent = "■ Parar e enviar (" + Math.floor(secs / 60) + ":"
+          + String(secs % 60).padStart(2, "0") + ")";
+        if (secs >= 600 && recorder && recorder.state === "recording") recorder.stop();
+      }, 500);
+    });
+  }
+}
+function documentsModal(leadId) {
+  const lead = leadById(leadId);
+  if (!lead) { toast("Cliente não encontrado.", true); return; }
+  const root = openModal("Documentos do cliente",
+    lead.name + " — documentação fixada no cadastro, com trava de finalização e áudio da pré-checagem.",
+    docsPanelHtml(leadId)
+    + `<div class="modal-actions"><button type="button" class="btn btn-gold" data-docs-close>Fechar</button></div>`,
+    { wide: true });
+  wireDocsPanel(root, leadId);
+  $("[data-docs-close]", root).addEventListener("click", requestCloseModal);
+  refreshModalSnapshot();
+}
+
+/* ============================================================
    Inicialização: setup do primeiro gestor, login ou CRM
    ============================================================ */
 async function boot() {
@@ -1084,11 +1332,12 @@ let modalReturnFocus = null;
 let modalInitialSnapshot = null;
 /* Estado inicial dos campos p/ detectar formulário sujo (mudou vs. abriu). */
 function modalSnapshot(root) {
-  return $$("input,select,textarea", root || $("#modal-root")).map((el) => {
-    if (el.type === "checkbox" || el.type === "radio") return (el.id || el.name) + "=" + (el.checked ? "1" : "0");
-    if (el.type === "file") return (el.id || el.name) + "=" + ((el.files && el.files[0] && el.files[0].name) || "");
-    return (el.id || el.name) + "=" + el.value;
-  }).join("\u0001");
+  return $$("input,select,textarea", root || $("#modal-root"))
+    .filter((el) => el.type !== "file") /* upload de documento salva na hora, não é rascunho */
+    .map((el) => {
+      if (el.type === "checkbox" || el.type === "radio") return (el.id || el.name) + "=" + (el.checked ? "1" : "0");
+      return (el.id || el.name) + "=" + el.value;
+    }).join("\u0001");
 }
 function refreshModalSnapshot() { modalInitialSnapshot = modalSnapshot(); }
 function modalIsDirty() {
@@ -1345,6 +1594,9 @@ function leadCardHtml(l, prePending) {
       ${adm ? `<span class="badge badge-gray">${esc(adm.name)}</span>` : ""}
       ${l.group || l.quota ? `<span class="badge badge-dark">Grupo ${esc(l.group || "—")} · Cota ${esc(l.quota || "—")}</span>` : ""}
       ${prePending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : ""}
+      ${missingRequiredDocs(l.id).length
+        ? `<span class="badge badge-bad">Documentos ${fmtNum(4 - missingRequiredDocs(l.id).length)}/4</span>`
+        : `<span class="badge badge-ok">✓ Documentos 4/4</span>`}
       ${l.nextContact ? `<span class="badge badge-gray">Retorno: ${fmtDate(l.nextContact)}</span>` : ""}
     </div>
     ${l.notes ? `<p class="small muted" style="margin:11px 0 0">${esc(l.notes)}</p>` : ""}
@@ -1355,6 +1607,7 @@ function leadCardHtml(l, prePending) {
         : `<span class="badge badge-royal">Etapa: ${esc(STAGES[l.stage] || l.stage)}</span>`}
       <span class="spacer"></span>
       ${l.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, msg))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}
+      <button class="btn btn-royal btn-sm" data-action="docs-lead" data-id="${esc(l.id)}">Documentos</button>
       <button class="btn btn-royal btn-sm" data-action="ficha-lead" data-id="${esc(l.id)}">Ficha cadastral</button>
       ${canWrite() ? `<button class="btn btn-ghost btn-sm" data-action="survey-for-lead" data-id="${esc(l.id)}">Levantamento</button>
       <button class="btn btn-ghost btn-sm" data-action="sale-for-lead" data-id="${esc(l.id)}">Fechamento ganho</button>
@@ -1583,7 +1836,10 @@ function saleCardHtml(sale, opts) {
       <span class="badge badge-royal">${esc(SEGMENTS[sale.segment] || sale.segment || "")}</span>
       ${sale.isTest ? `<span class="badge badge-test">Sem documentos · só para testar a Gamificação</span>` : `<span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}</span>`}
       <span class="badge badge-gray">1 cota</span>
-      ${sale.isTest ? "" : sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem conferida</span>`}
+      ${sale.isTest ? "" : sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem fixada</span>`}
+      ${!sale.isTest && sale.leadId ? (missingRequiredDocs(sale.leadId).length
+        ? `<span class="badge badge-bad">Documentos ${fmtNum(4 - missingRequiredDocs(sale.leadId).length)}/4</span>`
+        : `<span class="badge badge-ok">✓ Documentos 4/4</span>`) : ""}
     </div>
     <dl class="kv">
       <div><dt>Lance</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
@@ -1603,9 +1859,11 @@ function saleCardHtml(sale, opts) {
           <button class="btn btn-danger btn-sm" data-action="delete-test-sale" data-id="${esc(sale.id)}">Excluir venda de teste</button>
         </div>` : "")
       : !canWrite() ? (sale.leadId ? `<div class="record-actions"><span class="spacer"></span>
+      <button class="btn btn-royal btn-sm" data-action="docs-sale" data-id="${esc(sale.id)}">Documentos</button>
       <button class="btn btn-royal btn-sm" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>
     </div>` : "") : `<div class="record-actions"><span class="spacer"></span>
-      ${sale.leadId ? `<button class="btn btn-royal btn-sm" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>` : ""}
+      ${sale.leadId ? `<button class="btn btn-royal btn-sm" data-action="docs-sale" data-id="${esc(sale.id)}">Documentos</button>
+      <button class="btn btn-royal btn-sm" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>` : ""}
       ${sale.status === "devolvida" ? `<button class="btn btn-gold btn-sm" data-action="resubmit-sale" data-id="${esc(sale.id)}">Corrigir e reenviar</button>` : ""}
       <button class="btn btn-ghost btn-sm" data-action="edit-sale" data-id="${esc(sale.id)}">Editar venda</button>
     </div>`}
@@ -1728,8 +1986,11 @@ function saleFormModal(sale, presetLeadId) {
       ${field("Valor de entrada (R$)", moneyIn("vf-entry", s.entryValue), { id: "vf-entry", money: true, help: "Pode ficar em branco se não houver entrada." })}
       ${field("Parcela original (R$)", moneyIn("vf-inst-orig", s.installmentOriginal), { id: "vf-inst-orig", money: true, required: true })}
       ${field("Parcela reduzida (R$)", moneyIn("vf-inst-red", s.installmentReduced), { id: "vf-inst-red", money: true, required: true })}
-      <div class="form-section">Documentação e pré-checagem</div>
-      <div class="field full"><div class="form-note"><strong>Para o administrativo aprovar</strong>, são obrigatórios: documentação conferida, pagamento conferido e comprovante de pagamento conferido. A <strong>pré-checagem</strong> pode chegar depois (costuma ser feita de 2 a 4 dias após o contrato assinado): a venda pode ser aprovada sem o áudio, mas o alerta de pré-checagem pendente continua até ele ser fixado.</div></div>
+      <div class="form-section">Documentação obrigatória e pré-checagem</div>
+      <div class="field full">
+        <p class="form-note" style="margin:0 0 12px"><strong>Trava de finalização:</strong> a venda só finaliza com os <strong>4 documentos obrigatórios fixados</strong> no cliente (documento pessoal, comprovante de residência, comprovante de renda e contrato/proposta). O <strong>comprovante de pagamento</strong> é obrigatório para o administrativo aprovar. O <strong>áudio da pré-checagem</strong> pode chegar depois (2 a 4 dias após o contrato): não trava, mas o alerta âmbar continua até fixar. Salvar o cadastro do cliente sem finalizar continua liberado.</p>
+        <div id="vf-docs">${docsPanelHtml(leadId)}</div>
+      </div>
     </div>
     <div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
@@ -1762,6 +2023,15 @@ function saleFormModal(sale, presetLeadId) {
     updateEstimate();
   });
   updateEstimate();
+  const wireSaleDocs = () => {
+    const holder = $("#vf-docs", form);
+    if (holder) wireDocsPanel(holder, $("#vf-lead", form).value);
+  };
+  wireSaleDocs();
+  $("#vf-lead", form).addEventListener("change", (e) => {
+    const holder = $("#vf-docs", form);
+    if (holder) { holder.innerHTML = docsPanelHtml(e.target.value); wireSaleDocs(); }
+  });
   $("[data-cancel]", root).addEventListener("click", requestCloseModal);
   wireForm("sale-form", (f) => {
     const pctBid = bidPercent();
@@ -1814,7 +2084,8 @@ function viewAdministrativo() {
   ${queue.length ? `<div class="grid grid-2">${queue.map((sale) => `
       <div>${saleCardHtml(sale, { actions: false })}
       <div class="record-actions" style="margin-top:10px">
-        ${sale.leadId ? `<button class="btn btn-royal" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>` : ""}
+        ${sale.leadId ? `<button class="btn btn-royal" data-action="docs-sale" data-id="${esc(sale.id)}">Documentos</button>
+        <button class="btn btn-royal" data-action="ficha-sale" data-id="${esc(sale.id)}">Ficha cadastral</button>` : ""}
         ${canReview()
           ? `<button class="btn btn-gold" data-action="review-sale" data-id="${esc(sale.id)}">Conferir e decidir</button>`
           : `<span class="badge badge-gray">Aguardando o administrativo conferir</span>`}
@@ -1831,11 +2102,21 @@ function viewAdministrativo() {
 }
 function reviewModal(sale) {
   const lead = leadById(sale.leadId);
+  const hasAudio = !!(sale.leadId && docOf(sale.leadId, "pre_checagem"));
+  const hasReceipt = !!(sale.leadId && docOf(sale.leadId, "comprovante_pagamento"));
+  const missingDocs = sale.leadId ? missingRequiredDocs(sale.leadId) : [];
   const items = [
-    ["docs", "Documentação conferida (obrigatório p/ aprovar)", "Documento pessoal, comprovante de residência e de renda, contrato assinado / proposta assinada."],
+    ["docs", "Documentação conferida (obrigatório p/ aprovar)",
+      missingDocs.length
+        ? "Faltando fixar: " + missingDocs.map((c) => c.label.toLowerCase()).join(", ") + ". Sem a documentação obrigatória completa não aprova."
+        : "Os 4 documentos obrigatórios estão fixados abaixo. Abra e confira um a um."],
     ["payment", "Pagamento conferido (obrigatório p/ aprovar)", "O pagamento combinado foi realmente feito."],
-    ["receipt", "Comprovante de pagamento conferido (obrigatório p/ aprovar)", "Comprovante fixado e legível."],
-    ["preCheck", "Pré-checagem conferida (pode chegar depois)", "Áudio ou registro da pré-checagem com o cliente. Sem ele dá para aprovar, mas o alerta de pré-checagem pendente continua até ser fixado (costuma chegar 2 a 4 dias depois do contrato)."]
+    ["receipt", "Comprovante de pagamento conferido (obrigatório p/ aprovar)",
+      hasReceipt ? "Comprovante fixado abaixo: abra e confira se está legível."
+        : "Comprovante ainda não fixado: sem ele não aprova."],
+    ["preCheck", "Pré-checagem (áudio fixado no cliente)",
+      hasAudio ? "Áudio fixado abaixo: ouça para conferir."
+        : "Áudio ainda não fixado. Dá para aprovar sem ele, mas o alerta âmbar continua até ser fixado (costuma chegar 2 a 4 dias depois do contrato)."]
   ];
   const root = openModal("Conferir venda", (lead ? lead.name : "Cliente") + " · " + fmtMoney(sale.value) + " · vendedor " + sellerName(sale.sellerId),
     `<div class="review-detail"><dl class="kv" style="margin-top:0">
@@ -1846,17 +2127,19 @@ function reviewModal(sale) {
       <div><dt>Lance</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
       <div><dt title="DM: valor combinado na proposta, quando houver">DM / Entrada</dt><dd>${sale.dm == null ? "—" : fmtMoney(sale.dm)} / ${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
       <div><dt>Parcelas</dt><dd>${fmtMoney(sale.installmentOriginal)} → ${fmtMoney(sale.installmentReduced)}</dd></div>
-      <div><dt>Pré-checagem</dt><dd>${sale.preCheckPending ? "Pendente (alerta ativo)" : "Conferida"}</dd></div>
+      <div><dt>Pré-checagem</dt><dd>${sale.preCheckPending ? "Pendente (alerta ativo)" : "Áudio fixado"}</dd></div>
     </dl>
     ${sale.leadId ? `<div class="record-actions" style="margin-top:12px">
       <button type="button" class="btn btn-royal btn-sm" id="rv-ficha">Abrir ficha cadastral</button>
       <span class="small muted">Guia da SS Capital Prime para preencher junto à administradora.</span>
     </div>` : ""}</div>
+    ${sale.leadId ? `<div class="form-section" style="margin-top:18px">Documentos fixados no cliente</div>
+    <div id="rv-docs">${docsPanelHtml(sale.leadId)}</div>` : ""}
     <form id="review-form" novalidate>
       <div class="form-section" style="margin-top:18px">Lista de conferência</div>
       <div class="checklist">
         ${items.map(([key, label, help]) => `<label class="check-line">
-          <input type="checkbox" id="rv-${key}"><span><strong>${esc(label)}</strong><small>${esc(help)}</small></span></label>`).join("")}
+          <input type="checkbox" id="rv-${key}"${key === "preCheck" ? (hasAudio ? " checked disabled" : " disabled") : ""}><span><strong>${esc(label)}</strong><small>${esc(help)}</small></span></label>`).join("")}
       </div>
       ${field("Motivo da devolução (obrigatório ao devolver)", `<textarea id="rv-reason" placeholder="Ex.: falta o comprovante de renda; corrigir o valor da entrada…"></textarea>`, { id: "rv-reason", full: true })}
       <div id="form-error" style="margin-top:14px"></div>
@@ -1911,6 +2194,8 @@ function reviewModal(sale) {
   };
   $("#review-form", root).addEventListener("submit", (ev) => { ev.preventDefault(); decide("aprovada"); });
   $("#rv-return", root).addEventListener("click", () => decide("devolvida"));
+  const rvDocs = $("#rv-docs", root);
+  if (rvDocs && sale.leadId) wireDocsPanel(rvDocs, sale.leadId);
   const fichaBtn = $("#rv-ficha", root);
   if (fichaBtn) fichaBtn.addEventListener("click", () => fichaModal(sale.leadId, sale.id));
 }
@@ -2055,8 +2340,8 @@ function fichaText(root, data) {
   }
   lines.push("DOCUMENTOS E LISTA DE CONFERÊNCIA");
   for (const doc of data.documents || [])
-    lines.push(doc.label + ": " + (doc.status === "conferido" ? "Conferido"
-      : doc.status === "sem_venda" ? "Sem venda registrada" : "A conferir"));
+    lines.push(doc.label + ": " + (doc.status === "fixado" ? "Fixado no cliente"
+      : doc.status === "pendente" ? "Pendente (alerta ativo)" : "Faltando"));
   return lines.join("\n");
 }
 async function copyText(text, successMsg) {
@@ -2099,7 +2384,7 @@ function printFicha(root, data) {
     </table>`).join("");
   const docs = (data.documents || []).map((doc) => `<tr>
     <th>${esc(doc.label)}</th>
-    <td>${doc.status === "conferido" ? "Conferido" : doc.status === "sem_venda" ? "Sem venda registrada" : "A conferir"}</td></tr>`).join("");
+    <td>${doc.status === "fixado" ? "Fixado no cliente" : doc.status === "pendente" ? "Pendente (alerta ativo)" : "Faltando"}</td></tr>`).join("");
   printRoot.innerHTML = `<div class="print-sheet">
     <header><div class="print-logo">SS <span>CAPITAL PRIME</span></div>
       <p>SOLUÇÕES EM CONSÓRCIO · Ficha cadastral</p></header>
@@ -2148,11 +2433,6 @@ function renderFicha(root, data) {
   const statusBadge = sale
     ? `<span class="badge ${(SALE_STATUS[sale.status] || ["", "badge-gray"])[1]}">${esc((SALE_STATUS[sale.status] || [sale.status])[0])}</span>`
     : `<span class="badge badge-gray">Sem venda registrada</span>`;
-  const docBadge = (doc) => doc.status === "conferido"
-    ? `<span class="badge badge-ok">✓ Conferido</span>`
-    : doc.status === "sem_venda"
-      ? `<span class="badge badge-gray">Sem venda registrada</span>`
-      : `<span class="badge badge-warn">A conferir</span>`;
   $(".modal-body", root).innerHTML = `
   <div class="ficha-hero">
     <div class="who"><strong>${esc(lead.name)}</strong>
@@ -2186,12 +2466,9 @@ function renderFicha(root, data) {
           </div>
         </div>`).join("")}
       </div>`).join("")}
-    <div class="form-section">Documentos e lista de conferência</div>
-    <p class="muted small ficha-note">Situação conforme a conferência do administrativo: para aprovar a venda, documentação, pagamento e comprovante de pagamento são obrigatórios. A pré-checagem pode ser aprovada sem o áudio, e o alerta continua até ele ser fixado.</p>
-    <div class="ficha-docs">
-      ${(data.documents || []).map((doc) => `<div class="ficha-doc">
-        <span>${esc(doc.label)}</span>${docBadge(doc)}</div>`).join("")}
-    </div>
+    <div class="form-section">Documentos fixados no cliente</div>
+    <p class="muted small ficha-note">Os 4 documentos obrigatórios travam a finalização da venda; o comprovante de pagamento é obrigatório para aprovar; o áudio da pré-checagem não trava, mas o alerta âmbar continua até fixar. Arquivo só abre com login e permissão.</p>
+    <div id="ficha-docs">${docsPanelHtml(lead.id)}</div>
     <div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" data-ficha-close>Fechar</button>
@@ -2201,6 +2478,8 @@ function renderFicha(root, data) {
     </div>
   </form>`;
   bindMasks(root);
+  const fichaDocs = $("#ficha-docs", root);
+  if (fichaDocs) wireDocsPanel(fichaDocs, lead.id);
   const fieldByPath = {};
   fichaSections(data).forEach((s) => s.fields.forEach((f) => { fieldByPath[f.path] = f; }));
   const syncCopyButtons = () => $$("[data-ficha-copy]", root).forEach((btn) => {
@@ -2637,6 +2916,12 @@ function bindScreen() {
         }
         case "survey-for-lead": surveyFormModal(null, id); break;
         case "sale-for-lead": saleFormModal(null, id); break;
+        case "docs-lead": documentsModal(id); break;
+        case "docs-sale": {
+          const sale = saleById(id);
+          documentsModal(sale && sale.leadId);
+          break;
+        }
         case "ficha-lead": await fichaModal(id, null); break;
         case "ficha-sale": {
           const sale = saleById(id);

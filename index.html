@@ -11,6 +11,10 @@
      este HTML (sempre no-cache): publicar asset novo muda a URL sozinho e o
      navegador nunca fica com app.js/styles.css velhos do cache. -->
 <link rel="preload" as="image" href="banner-predio.jpg" fetchpriority="high">
+<!-- Som da comemoração (aplausos + fogos): o app.js lê estas URLs já
+     versionadas pelo servidor e pré-carrega o áudio depois do login. -->
+<link rel="prefetch" as="audio" href="celebration-sale.mp3" data-celebration-sound="sale">
+<link rel="prefetch" as="audio" href="celebration-goal.mp3" data-celebration-sound="goal">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>

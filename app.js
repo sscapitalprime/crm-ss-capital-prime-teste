@@ -277,6 +277,8 @@ function bannerArtHtml() {
 const MOON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 14.2A8.8 8.8 0 1 1 9.8 3.4a7.2 7.2 0 1 0 10.8 10.8z" fill="#f2cf5c"/></svg>`;
 const SUN_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#f2cf5c" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2" fill="#f2cf5c" stroke="none"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.8 1.8M17.2 17.2L19 19M19 5l-1.8 1.8M6.8 17.2L5 19"/></svg>`;
 const PERSON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="#fff"/><path d="M4.5 20.5c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4z" fill="#fff"/></svg>`;
+const SOUND_ON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#f2cf5c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" fill="#f2cf5c" stroke="none"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4"/></svg>`;
+const SOUND_OFF_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#f2cf5c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" fill="#f2cf5c" stroke="none"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>`;
 
 /* ---------- API ---------- */
 async function api(path, opts) {
@@ -301,6 +303,69 @@ function toast(msg, isError) {
   el.textContent = msg;
   $("#toast-root").appendChild(el);
   setTimeout(() => el.remove(), isError ? 6500 : 4200);
+}
+/* Som real da comemoração: aplausos de pessoas comemorando + fogos de
+   artifício (gravações reais de fonte livre, misturadas — fontes no
+   README). Toca SÓ na comemoração: venda fechada (curto), meta batida,
+   1º lugar do vendedor ou da equipe (longo). Nada sintetizado e sem
+   tocar em nenhuma outra tela. */
+const CELEBRATION_SOUND_KEY = "ss-celebration-sound";
+const celebrationAudio = { sale: null, goal: null };
+function celebrationSoundOn() {
+  return prefGet(CELEBRATION_SOUND_KEY) !== "off"; /* ligado por padrão */
+}
+function celebrationSoundUrl(kind) {
+  /* URL já versionada pelo servidor (?v=<hash>) no <link> do index;
+     nome simples como reserva, igual ao banner-predio.jpg. */
+  const link = document.querySelector(`link[data-celebration-sound="${kind}"]`);
+  return (link && link.getAttribute("href")) || (kind === "goal" ? "celebration-goal.mp3" : "celebration-sale.mp3");
+}
+function celebrationAudioEl(kind) {
+  if (!celebrationAudio[kind]) {
+    const audio = new Audio(celebrationSoundUrl(kind));
+    audio.preload = "auto";
+    celebrationAudio[kind] = audio;
+  }
+  return celebrationAudio[kind];
+}
+/* Pré-carrega os dois áudios (depois do login) para tocar sem atraso. */
+let celebrationSoundsPreloaded = false;
+function preloadCelebrationSounds() {
+  if (celebrationSoundsPreloaded || !celebrationSoundOn()) return;
+  celebrationSoundsPreloaded = true;
+  try { celebrationAudioEl("sale").load(); celebrationAudioEl("goal").load(); } catch (e) { /* sem áudio: comemoração segue visual */ }
+}
+/* Destrava o áudio DENTRO do clique que dispara a ação (registrar venda
+   de teste / aprovar venda): toca mudo e pausa na hora, para o play de
+   verdade — depois da resposta do servidor — não cair no bloqueio de
+   autoplay do navegador. */
+function unlockCelebrationSound() {
+  if (!celebrationSoundOn()) return;
+  for (const kind of ["sale", "goal"]) {
+    try {
+      const audio = celebrationAudioEl(kind);
+      audio.muted = true;
+      const p = audio.play();
+      if (p && p.then) p.then(() => { audio.pause(); audio.currentTime = 0; audio.muted = false; }).catch(() => { audio.muted = false; });
+      else { audio.pause(); audio.muted = false; }
+    } catch (e) { /* navegador sem áudio: segue só o visual */ }
+  }
+}
+function playCelebrationSound(kind) {
+  if (!celebrationSoundOn()) return;
+  try {
+    const audio = celebrationAudioEl(kind === "sale" ? "sale" : "goal");
+    audio.muted = false;
+    audio.currentTime = 0;
+    const p = audio.play();
+    if (p && p.catch) p.catch(() => { /* autoplay bloqueado: cartão e fogos visuais já apareceram */ });
+  } catch (e) { /* idem */ }
+}
+function stopCelebrationSound() {
+  for (const kind of ["sale", "goal"]) {
+    const audio = celebrationAudio[kind];
+    if (audio) { try { audio.pause(); audio.currentTime = 0; } catch (e) { /* idem */ } }
+  }
 }
 function celebrate(big) {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -396,7 +461,8 @@ function celebrationCard(opts) {
   </div>`;
   document.body.appendChild(overlay);
   celebrate(kind !== "sale");
-  const close = () => overlay.remove();
+  playCelebrationSound(kind);
+  const close = () => { stopCelebrationSound(); overlay.remove(); };
   overlay.querySelector("[data-celebration-close]").addEventListener("click", close);
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
   setTimeout(() => { if (overlay.isConnected) close(); }, kind === "sale" ? 9000 : 12000);
@@ -524,10 +590,13 @@ async function refresh(keepTab) {
 function bannerHtml(user) {
   applyTheme();
   const dark = isDarkTheme();
+  const soundOn = celebrationSoundOn();
   return `<header class="banner${user ? "" : " banner-auth"}">${bannerArtHtml()}
     <div class="banner-topbar">
       <div class="banner-chips">
         <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "Modo claro" : "Modo escuro"} ${dark ? SUN_ICON : MOON_ICON}</button>
+        ${user ? `<span class="banner-top-div" aria-hidden="true"></span>
+        <button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${soundOn}" title="Som de aplausos e fogos ao fechar venda, bater meta ou assumir o 1º lugar">${soundOn ? "Som ligado" : "Som desligado"} ${soundOn ? SOUND_ON_ICON : SOUND_OFF_ICON}</button>` : ""}
         <span class="banner-top-div" aria-hidden="true"></span>
         ${user ? `<div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: userPhoto(user) })}</div>`
         : `<span class="banner-chip banner-chip-static">Sem login ${PERSON_ICON}</span>`}
@@ -640,6 +709,7 @@ function renderApp() {
     </footer>
   </div>`;
   bindScreen();
+  preloadCelebrationSounds(); /* logado: deixa aplausos/fogos prontos p/ comemorar */
   const activeTab = $(".tab.active");
   if (activeTab && window.innerWidth <= 760) activeTab.scrollIntoView({ inline: "center", block: "nearest" });
 }
@@ -1373,6 +1443,7 @@ function testSaleModal() {
     if (!data.sellerId) { errBox.innerHTML = formErrorHtml(new Error("Selecione o vendedor da venda de teste.")); return; }
     if (!data.value || data.value <= 0) { errBox.innerHTML = formErrorHtml(new Error("Informe o valor da venda de teste (maior que zero).")); return; }
     btn.disabled = true; errBox.innerHTML = "";
+    unlockCelebrationSound(); /* dentro do clique: destrava o som da comemoração */
     const before = D();
     try {
       const sale = await post("/api/sales/test", data);
@@ -1573,6 +1644,7 @@ function reviewModal(sale) {
     }
     const buttons = $$("#review-form button", root);
     buttons.forEach((b) => { b.disabled = true; }); /* sem duplo disparo */
+    if (decision === "aprovada") unlockCelebrationSound(); /* dentro do clique */
     const before = D();
     try {
       await post("/api/sales/" + sale.id + "/review", { decision, reason, checklist: list });
@@ -1886,6 +1958,18 @@ function bindScreen() {
             chip.setAttribute("aria-pressed", String(dark));
           });
           toast(dark ? "Modo escuro ligado." : "Modo claro ligado.");
+          break;
+        }
+        case "toggle-sound": {
+          const on = !celebrationSoundOn();
+          prefSet(CELEBRATION_SOUND_KEY, on ? "on" : "off");
+          if (on) { preloadCelebrationSounds(); unlockCelebrationSound(); }
+          else stopCelebrationSound();
+          $$('[data-action="toggle-sound"]').forEach((chip) => {
+            chip.innerHTML = (on ? "Som ligado " : "Som desligado ") + (on ? SOUND_ON_ICON : SOUND_OFF_ICON);
+            chip.setAttribute("aria-pressed", String(on));
+          });
+          toast(on ? "Som de comemoração ligado: aplausos e fogos ao fechar venda." : "Som de comemoração desligado.");
           break;
         }
         case "month-prev": S.month = shiftMonth(S.month, -1); await refresh(true); break;

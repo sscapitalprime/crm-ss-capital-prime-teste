@@ -1390,7 +1390,7 @@ route('PUT', '/api/settings', (req, res, body) => {
 });
 
 // ------------------------------------------------------------- HTTP / static
-const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+const CSP = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; "
   + "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 function securityHeaders(req) {
   const headers = {
@@ -1442,6 +1442,10 @@ const STATIC_FILES = {
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', gzip: true },
   '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', gzip: true },
   '/banner-predio.jpg': { file: 'banner-predio.jpg', type: 'image/jpeg', gzip: false },
+  // Som real da comemoração (aplausos + fogos, fontes livres — ver README).
+  // MP3 já é comprimido: sem gzip, mas com ETag e versão por hash igual ao resto.
+  '/celebration-sale.mp3': { file: 'celebration-sale.mp3', type: 'audio/mpeg', gzip: false },
+  '/celebration-goal.mp3': { file: 'celebration-goal.mp3', type: 'audio/mpeg', gzip: false },
 };
 const staticAssets = new Map();
 function loadStaticAssets() {
@@ -1466,7 +1470,7 @@ function loadStaticAssets() {
       // Referências do index ganham ?v=<hash do asset> (substitui versão
       // antiga se houver uma escrita no HTML).
       content = Buffer.from(content.toString('utf8').replace(
-        /((?:href|src)=")(app\.js|styles\.css|banner-predio\.jpg)(?:\?v=[^"]*)?(")/g,
+        /((?:href|src)=")(app\.js|styles\.css|banner-predio\.jpg|celebration-sale\.mp3|celebration-goal\.mp3)(?:\?v=[^"]*)?(")/g,
         (match, pre, file, post) => (versions[file] ? `${pre}${file}?v=${versions[file]}${post}` : match),
       ), 'utf8');
     }

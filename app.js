@@ -70,6 +70,10 @@ const S = {
   borSeller: "", borTeam: "", borAdm: "", borCode: "", borStatus: "", borPeriod: "semana", borWeek: todaySP(),
   paySeller: "", payPeriod: "semana", payWeek: todaySP(), borderoData: null, folhaData: null, borderoKey: "", folhaKey: "",
   payrollMonth: shiftMonth(todaySP().slice(0, 7), -1), payrollData: null, payrollKey: "",
+  /* Simulação de comissão/premiação (só gestor): vive só na memória
+     da tela — nada é gravado, nenhuma venda/comissão nasce dela. */
+  simSeller: "", simAdm: "", simSegment: "imoveis", simCode: "4",
+  simCard: 350000, simSoldMonth: 350000, simSoldLinear: 0, simDate: todaySP(),
   loading: false
 };
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -3888,6 +3892,184 @@ function commissionAnticipateModal(commission, installmentN) {
     },
     "Parcela antecipada com motivo registrado.");
 }
+/* ============================================================
+   SIMULAÇÃO de comissão e premiação — SÓ DO GESTOR, para testar
+   sem gravar venda (a venda de teste não gera comissão). Conta
+   pura no navegador, espelhando o servidor: grade única por
+   código, parcelas pela periodicidade, faixa de premiação é o
+   TOTAL (salário + diferença), gratificação linear só batendo
+   a meta mensal da Promove. Nada persiste: sem chamada de API.
+   ============================================================ */
+/* SIM-CALC-START */
+function commissionSimulationCalc(input) {
+  const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+  const schedule = (input.schedule || []).filter((v) => Number(v) > 0);
+  const percent = schedule.length
+    ? Math.round(schedule.reduce((t, v) => t + Number(v), 0) * 10000) / 10000 : null;
+  const baseValue = round2(input.baseValue);
+  const amount = percent !== null ? round2(baseValue * percent / 100) : null;
+  const dueDate = (idx) => {
+    const base = /^\d{4}-\d{2}-\d{2}$/.test(input.date || "") ? input.date : "2026-01-01";
+    if (input.periodicity === "semanal") {
+      const d = new Date(base + "T12:00:00Z");
+      d.setUTCDate(d.getUTCDate() + idx * 7);
+      return d.toISOString().slice(0, 10);
+    }
+    const [y, m, day] = base.split("-").map(Number);
+    const target = new Date(Date.UTC(y, m - 1 + idx, 1));
+    const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+    target.setUTCDate(Math.min(day, last));
+    return target.toISOString().slice(0, 10);
+  };
+  const installments = amount === null ? [] : schedule.map((p, idx) => ({
+    n: idx + 1, percent: p, amount: round2(baseValue * p / 100), dueDate: dueDate(idx)
+  }));
+  if (installments.length) {
+    const diff = round2(amount - installments.reduce((t, i) => t + i.amount, 0));
+    const last = installments[installments.length - 1];
+    last.amount = round2(last.amount + diff);
+  }
+  const award = input.award || {};
+  const soldMonth = round2(input.soldMonth);
+  const minSold = award.minSold != null ? Number(award.minSold) : null;
+  const wage = award.minimumWage != null ? Number(award.minimumWage) : null;
+  const hitGoal = minSold !== null && soldMonth >= minSold;
+  const tier = hitGoal
+    ? [...(award.tiers || [])].filter((t) => soldMonth >= Number(t.minSold))
+      .sort((a, b) => Number(a.minSold) - Number(b.minSold)).pop() || null : null;
+  const tierAmount = tier ? round2(tier.amount) : null;
+  let salaryComponent = null, bonusAmount = null, remuneration = null;
+  if (hitGoal && tierAmount !== null) {
+    bonusAmount = round2(Math.max(0, tierAmount - (wage || 0)));
+    remuneration = round2(Math.max(tierAmount, wage || 0));
+    salaryComponent = round2(remuneration - bonusAmount);
+  } else if (!hitGoal && wage !== null) {
+    salaryComponent = round2(wage); bonusAmount = 0; remuneration = round2(wage);
+  }
+  const linearPercent = award.linearBonusPercent != null
+    ? Number(award.linearBonusPercent) : null;
+  const soldLinear = round2(input.soldLinear);
+  const linearAmount = hitGoal && linearPercent !== null
+    ? round2(soldLinear * linearPercent / 100) : 0;
+  return {
+    percent, amount, baseValue, installments,
+    soldMonth, minSold, hitGoal,
+    missingToGoal: minSold === null ? null : round2(Math.max(0, minSold - soldMonth)),
+    tierAmount, salaryComponent, bonusAmount, remuneration,
+    minimumWage: wage, linearPercent, soldLinear, linearAmount,
+    folhaTotal: remuneration === null ? null : round2(remuneration + linearAmount)
+  };
+}
+/* SIM-CALC-END */
+function simDefaults() {
+  const d = D();
+  const sellers = d.sellers || [];
+  const adms = d.administradoras || [];
+  if (!sellers.some((s) => s.id === S.simSeller)) {
+    const first = sellers.find((s) => s.active !== false) || sellers[0];
+    S.simSeller = first ? first.id : "";
+  }
+  if (!adms.some((a) => a.id === S.simAdm)) {
+    const promove = adms.find((a) => /promove/i.test(a.name || ""));
+    S.simAdm = promove ? promove.id : (adms[0] ? adms[0].id : "");
+  }
+  return { sellers, adms };
+}
+function simResultHtml() {
+  const d = D();
+  const settings = d.commissionSettings || {};
+  const adm = admById(S.simAdm);
+  const cfg = (adm && settings[adm.id]) || { base: "total", periodicity: "mensal", schedules: {}, award: {} };
+  const promoveAdm = (d.administradoras || []).find((a) => /promove/i.test(a.name || "")) || adm;
+  const awardCfg = ((promoveAdm && settings[promoveAdm.id]) || cfg).award || {};
+  const seller = sellerById(S.simSeller);
+  const calc = commissionSimulationCalc({
+    schedule: (cfg.schedules || {})[S.simCode] || [],
+    baseValue: S.simCard, periodicity: cfg.periodicity, date: S.simDate,
+    award: awardCfg, soldMonth: S.simSoldMonth, soldLinear: S.simSoldLinear
+  });
+  const weekStart = weekStartMonday(S.simDate || todaySP());
+  const weekEnd = addDaysStr(weekStart, 6);
+  const borderoWeek = calc.installments
+    .filter((i) => i.dueDate >= weekStart && i.dueDate <= weekEnd);
+  const borderoWeekTotal = Math.round(borderoWeek.reduce((t, i) => t + i.amount, 0) * 100) / 100;
+  const folhaDue = shiftMonth(String(S.simDate || todaySP()).slice(0, 7), 1) + "-01";
+  const noGrade = calc.amount === null;
+  return `
+  <div class="bordero-totals" aria-live="polite">
+    <div><span>Comissão total · ${esc(saleCodeLabel(S.simCode))}</span>
+      <strong>${noGrade ? "Sem grade" : fmtMoney(calc.amount)}</strong></div>
+    <div><span>Percentual da grade</span>
+      <strong>${calc.percent === null ? "—" : fmtPercent(calc.percent)}</strong></div>
+    <div><span>Borderô da semana</span><strong>${fmtMoney(borderoWeekTotal)}</strong></div>
+    <div><span>Folha do dia 1º · ${esc(seller ? seller.name : "vendedor")}</span>
+      <strong>${calc.folhaTotal === null ? "—" : fmtMoney(calc.folhaTotal)}</strong></div>
+  </div>
+  ${noGrade ? `<p class="small muted">Sem grade cadastrada para o ${esc(saleCodeLabel(S.simCode))} de ${esc(adm ? adm.name : "administradora")} — cadastre na grade abaixo e a simulação calcula na hora.</p>` : `
+  <p class="small muted" style="margin:0 0 6px"><strong>Parcelas de recebimento</strong> (${cfg.periodicity === "semanal" ? "semanais" : "mensais"}) · base ${esc(COMMISSION_BASE_LABEL[cfg.base] || "Carta total")} de ${fmtMoney(calc.baseValue)}${cfg.base === "liquida" ? " — nesta simulação o valor informado entra como base; informe a carta líquida para precisão" : ""} · ${esc(SEGMENTS[S.simSegment] || "")} · repasse de referência ${fmtPercent(sellerShareOf(S.simSeller))}</p>
+  <div class="commission-installments">${calc.installments.map((inst) => `
+    <div class="installment-row"><div class="who">
+      <strong>${inst.n}ª parcela · ${fmtPercent(inst.percent)} · ${fmtMoney(inst.amount)}</strong>
+      <small>Prevista para ${esc(cfg.periodicity === "semanal" ? weekLabel(inst.dueDate) : monthLabel(inst.dueDate.slice(0, 7)))} (${fmtDate(inst.dueDate)})</small></div>
+      <span class="badge badge-warn">Prevista · simulação</span></div>`).join("")}
+  </div>
+  <p class="small muted" style="margin:8px 0 0"><strong>Borderô da semana</strong> (${esc(weekLabel(S.simDate))}): ${borderoWeek.length
+    ? `${plural(borderoWeek.length, "parcela prevista", "parcelas previstas")} somando <strong>${fmtMoney(borderoWeekTotal)}</strong> para pagar o representante nesta semana.`
+    : "nenhuma parcela prevista nesta semana."}</p>`}
+  <div class="alert-amber" role="status" style="margin:12px 0 0"><div>
+    <strong>Meta mensal da Promove: ${calc.minSold === null ? "sem meta cadastrada"
+      : calc.hitGoal ? `batida — vendido ${fmtMoney(calc.soldMonth)} de ${fmtMoney(calc.minSold)}`
+      : `faltam ${fmtMoney(calc.missingToGoal)} — vendido ${fmtMoney(calc.soldMonth)} de ${fmtMoney(calc.minSold)}`}</strong>
+    <p>${calc.hitGoal && calc.tierAmount !== null
+      ? `Total da faixa: ${fmtMoney(calc.tierAmount)} = salário mínimo ${fmtMoney(calc.salaryComponent || 0)} + premiação ${fmtMoney(calc.bonusAmount || 0)} (diferença, sem somar o total com o salário de novo).`
+      : calc.hitGoal
+        ? "Meta batida, mas sem faixa de premiação cadastrada para esse vendido."
+        : `Abaixo da meta: só o salário mínimo${calc.minimumWage === null ? " (cadastre o valor na grade)" : " de " + fmtMoney(calc.minimumWage)}.`}
+    Gratificação linear: <strong>${fmtMoney(calc.linearAmount)}</strong>${calc.linearPercent === null ? ""
+      : calc.hitGoal
+        ? ` (${fmtPercent(calc.linearPercent)} sobre ${fmtMoney(calc.soldLinear)} vendido nas lineares sem adesão).`
+        : ` — só entra batendo a meta mensal da Promove (vendido nas lineares: ${fmtMoney(calc.soldLinear)}).`}
+    <strong>Folha do dia 1º (${fmtDate(folhaDue)}): ${calc.folhaTotal === null ? "—" : fmtMoney(calc.folhaTotal)}</strong> para ${esc(seller ? seller.name : "o vendedor")}.</p>
+  </div></div>`;
+}
+function commissionSimulationHtml() {
+  if (!isGestor()) return "";
+  const { sellers, adms } = simDefaults();
+  const moneyField = (id, label, value, help) => `
+    <div class="field"><label for="${id}">${label}</label>
+      <input id="${id}" data-sim-field="${id}" data-mask="money" inputmode="decimal"
+        value="${esc(moneyInputValue(value))}" placeholder="0,00" autocomplete="off">
+      ${help ? `<small class="hint">${help}</small>` : ""}</div>`;
+  return `<section class="card bordero-card sim-card" aria-label="Simulação de comissão e premiação">
+    <div class="record-head"><div class="who"><strong>Simulação de comissão e premiação</strong>
+      <small>Teste a conta sem gravar venda — a venda de teste não gera comissão, aqui você vê comissão, borderô da semana, premiação e folha do dia 1º antes de vender.</small></div>
+      <span class="badge sim-badge">SIMULAÇÃO</span></div>
+    <p class="hint" style="margin-top:8px"><strong>Nada é gravado:</strong> nenhum cliente, venda, comissão ou pagamento nasce desta simulação. Só o gestor vê. Os valores recalculam ao digitar, pela grade e premiação cadastradas.</p>
+    <div class="form-grid sim-form">
+      <div class="field"><label for="sim-seller">Vendedor</label>
+        <select id="sim-seller" data-sim-field="sim-seller">
+          ${sellers.length ? sellers.map((s) => `<option value="${esc(s.id)}" ${s.id === S.simSeller ? "selected" : ""}>${esc(s.name)}</option>`).join("")
+            : `<option value="">Cadastre um vendedor na Equipe</option>`}
+        </select></div>
+      <div class="field"><label for="sim-adm">Administradora</label>
+        <select id="sim-adm" data-sim-field="sim-adm">
+          ${adms.map((a) => `<option value="${esc(a.id)}" ${a.id === S.simAdm ? "selected" : ""}>${esc(a.name)}${a.linear ? " · linear (sem adesão)" : ""}</option>`).join("")}
+        </select></div>
+      <div class="field"><label for="sim-segment">Segmento</label>
+        <select id="sim-segment" data-sim-field="sim-segment">${optionsHtml(SEGMENTS, S.simSegment, "")}</select></div>
+      <div class="field"><label for="sim-code">Código</label>
+        <select id="sim-code" data-sim-field="sim-code">
+          ${[1, 2, 3, 4, 5, 6, 7].map((c) => `<option value="${c}" ${String(c) === String(S.simCode) ? "selected" : ""}>${esc(saleCodeLabel(c))}</option>`).join("")}
+        </select></div>
+      ${moneyField("sim-card", "Carta total / contratada", S.simCard, "")}
+      <div class="field"><label for="sim-date">Data da venda simulada</label>
+        <input id="sim-date" data-sim-field="sim-date" type="date" value="${esc(S.simDate)}"></div>
+      ${moneyField("sim-sold-month", "Vendido no mês na Promove", S.simSoldMonth, "Total do mês do vendedor, já contando esta carta. Meta: R$ 350.000,00.")}
+      ${moneyField("sim-sold-linear", "Vendido nas lineares no mês", S.simSoldLinear, "Administradoras sem adesão. Gratificação de 0,1% batendo a meta.")}
+    </div>
+    <div id="sim-result">${simResultHtml()}</div>
+  </section>`;
+}
 function viewComissoes() {
   const d = D();
   const all = d.commissions || [];
@@ -3968,6 +4150,7 @@ function viewComissoes() {
       <div class="kpi-value indicator-money">${fmtMoney(instSum("paga"))}</div>
       <div class="kpi-sub">${plural(instCount("paga"), "parcela paga", "parcelas pagas")} ao vendedor</div></div>
   </div>
+  ${commissionSimulationHtml()}
   ${commissionConfigHtml()}
   <h2 class="section-title">Comissões por venda <span class="badge badge-royal">${fmtNum(listed.length)}</span></h2>
   <div class="toolbar commission-filters" aria-label="Filtros de comissões">
@@ -4458,6 +4641,7 @@ function viewBordero() {
   ${S.borderoError ? `<div class="alert-amber" role="alert">${icon("alerta")}
     <div><strong>Não consegui carregar o borderô</strong><p>${esc(S.borderoError)}</p>
     <button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="bordero-retry">Tentar de novo</button></div></div>` : ""}
+  ${commissionSimulationHtml()}
   <section class="card bordero-card" aria-label="Borderô da empresa">
     <h3>Borderô da empresa</h3>
     <p class="hint">Promove paga semanalmente: borderô por semana (segunda a domingo), com opção de mês ou todos os períodos. Totais são do período selecionado.</p>
@@ -5312,6 +5496,28 @@ function bindScreen() {
           ? `${plural(list.length, "parcela", "parcelas")} · 1ª de ${fmtPercent(list[0])}`
           : "Em branco = sem grade neste código";
     });
+  });
+  /* Simulação de comissão/premiação (só gestor): recalcula o
+     resultado ao digitar, sem gravar nada e sem perder o foco. */
+  $$("[data-sim-field]", app).forEach((input) => {
+    const apply = () => {
+      const key = input.dataset.simField;
+      if (key === "sim-seller") S.simSeller = input.value;
+      else if (key === "sim-adm") S.simAdm = input.value;
+      else if (key === "sim-segment") S.simSegment = input.value;
+      else if (key === "sim-code") S.simCode = input.value;
+      else if (key === "sim-date") S.simDate = input.value || todaySP();
+      else {
+        input.value = maskMoneyValue(input.value);
+        const value = parseMoney(input.value);
+        if (key === "sim-card") S.simCard = value;
+        else if (key === "sim-sold-month") S.simSoldMonth = value;
+        else if (key === "sim-sold-linear") S.simSoldLinear = value;
+      }
+      const result = $("#sim-result", app);
+      if (result) result.innerHTML = simResultHtml();
+    };
+    input.addEventListener(input.tagName === "SELECT" ? "change" : "input", apply);
   });
   const comPeriodScope = $("#com-period-scope", app);
   if (comPeriodScope) comPeriodScope.addEventListener("change", () => {

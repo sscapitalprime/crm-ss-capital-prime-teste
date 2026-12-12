@@ -2668,6 +2668,17 @@ body.tv-open{overflow:hidden}
 .commission-rate input.input-invalid{border-color:#c0392b;box-shadow:0 0 0 2px rgba(192,57,43,.25)}
 .commission-rate-hint{display:block;margin-top:6px;color:var(--muted);font-size:11.5px;text-align:center}
 .commission-filters .select-pill{min-height:44px}
+/* Simulação de comissão/premiação (só gestor, nada gravado) */
+.sim-card{border:1.5px dashed rgba(201,150,46,.75);
+  background:linear-gradient(160deg,rgba(212,175,55,.10),var(--card) 55%)}
+.sim-badge{flex:0 0 auto;padding:4px 12px;border-radius:999px;font-size:12.5px;
+  font-weight:900;letter-spacing:.08em;color:#1a1405;
+  background:linear-gradient(135deg,#f3d27a,#c9962e);
+  box-shadow:0 2px 8px rgba(201,150,46,.35)}
+.sim-form{margin-top:12px}
+.sim-form .field{min-width:0}
+.sim-form input,.sim-form select{width:100%;min-width:0;min-height:44px}
+.sim-form .hint{display:block;margin-top:5px}
 .commission-ranking{margin-top:4px}
 .commission-installments{display:grid;gap:0}
 .installment-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;

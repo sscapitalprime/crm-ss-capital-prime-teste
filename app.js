@@ -1268,30 +1268,242 @@ const pct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
 const fmtPct = (v) => (Number(v) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%";
 
 /* ============================================================
+   DASHBOARD CINEMATOGRÁFICO + CORRIDA DA META
+   Identidade SS Capital Prime: azul-marinho, preto e dourado.
+   Só reais e cotas, na identidade SS Capital Prime.
+   Posição na corrida = % da meta individual/da equipe; o valor
+   vendido aprovado é o desempate. Dados reais do ranking.
+   ============================================================ */
+let raceCarSeq = 0;
+function raceCarSvg(cls) {
+  const gid = "race-gold-" + (++raceCarSeq);
+  return `<svg class="race-car ${cls || ""}" viewBox="0 0 150 54" aria-hidden="true">
+    <path d="M6 30 H34 M2 38 H30 M12 22 H36" stroke="#f2cf5c" stroke-width="3" stroke-linecap="round" opacity=".65"/>
+    <path d="M38 12 h18 l4 16 H42 z" fill="#0a1428" stroke="#f2cf5c" stroke-width="2.4" stroke-linejoin="round"/>
+    <rect x="34" y="7" width="30" height="7" rx="3" fill="url(#${gid})" stroke="#6e520e"/>
+    <path d="M52 34 C58 22 68 16 82 15 L96 15 C104 15 110 20 116 27 L140 31 C146 32 148 36 145 39 L132 41 A15 15 0 0 0 104 41 L78 41 A15 15 0 0 0 50 41 L40 40 C34 39 34 35 40 34 Z"
+      fill="url(#${gid})" stroke="#6e520e" stroke-width="1.6" stroke-linejoin="round"/>
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff6d5"/><stop offset=".42" stop-color="#f2cf5c"/>
+      <stop offset=".78" stop-color="#d4af37"/><stop offset="1" stop-color="#a87f1d"/></linearGradient></defs>
+    <path d="M70 20 C76 14 88 12 96 16 L104 24 L76 24 C71 24 68 22 70 20 Z" fill="#0a1428"/>
+    <path d="M66 17 C74 9 92 8 101 15" fill="none" stroke="#fff6d5" stroke-width="4" stroke-linecap="round"/>
+    <path d="M58 31 H126" stroke="#0a1428" stroke-width="4" stroke-linecap="round" opacity=".55"/>
+    <path d="M132 43 h16 M126 47 h22" stroke="#f2cf5c" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="64" cy="41" r="13" fill="#05070c" stroke="#2b3446" stroke-width="3"/>
+    <circle cx="118" cy="41" r="13" fill="#05070c" stroke="#2b3446" stroke-width="3"/>
+    <circle cx="64" cy="41" r="6" fill="none" stroke="#f2cf5c" stroke-width="3"/>
+    <circle cx="118" cy="41" r="6" fill="none" stroke="#f2cf5c" stroke-width="3"/>
+    <circle cx="64" cy="41" r="1.8" fill="#fff6d5"/><circle cx="118" cy="41" r="1.8" fill="#fff6d5"/>
+  </svg>`;
+}
+const raceOrder = (rows) => (rows || []).slice().sort((a, b) =>
+  ((b.goal > 0 ? b.goalPct : -1) - (a.goal > 0 ? a.goalPct : -1)) || (b.total - a.total));
+function raceLaneHtml(r, i, kind) {
+  const isTeam = kind === "team";
+  const person = isTeam ? teamById(r.teamId) : sellerById(r.sellerId);
+  const team = !isTeam && r.teamId ? teamById(r.teamId) : null;
+  const hasGoal = r.goal > 0;
+  const progress = hasGoal ? pct(r.goalPct) : 0;
+  const missing = hasGoal ? Math.max(0, r.goal - r.total) : 0;
+  const over = hasGoal ? Math.max(0, r.total - r.goal) : 0;
+  const status = !hasGoal ? "Sem meta cadastrada"
+    : missing > 0 ? `Faltam <strong>${fmtMoney(missing)}</strong> para a meta`
+    : over > 0 ? `🏁 Meta batida, <strong>${fmtMoney(over)}</strong> acima dela`
+    : "🏁 Meta batida!";
+  return `<div class="race-lane ${i === 0 && hasGoal && r.total > 0 ? "race-leader" : ""} ${hasGoal && missing === 0 ? "race-finished" : ""}">
+    <div class="race-who">
+      <span class="race-pos p${Math.min(i + 1, 4)}">${i + 1}º</span>
+      ${avatarHtml(person || { name: r.name }, "race-avatar")}
+      <div class="race-name"><strong>${esc(r.name)}</strong>
+        <small>${isTeam ? plural(r.count, "venda", "vendas") + " · " + plural(r.quotas, "cota", "cotas")
+          : (team ? esc(team.name) + " · " : "Sem equipe · ") + "Nível " + esc(r.level || "Bronze")}${r.testCount ? ` · <span class="badge badge-test">🧪 teste</span>` : ""}</small></div>
+      <div class="race-amount"><strong>${fmtMoney(r.total)}</strong>
+        <small>${hasGoal ? "meta " + fmtMoney(r.goal) + " · " + fmtPct(r.goalPct) : "sem meta"}</small></div>
+    </div>
+    <div class="race-track" role="img" aria-label="${esc(r.name)}: ${fmtMoney(r.total)} de ${hasGoal ? fmtMoney(r.goal) : "meta não cadastrada"}${hasGoal ? ", " + fmtPct(r.goalPct) + " da meta" : ""}">
+      <span class="race-fill" style="--race-pct:${progress}"></span>
+      <span class="race-mark" style="left:25%"></span><span class="race-mark" style="left:50%"></span><span class="race-mark" style="left:75%"></span>
+      <span class="race-car-wrap" style="--race-pct:${progress}">${raceCarSvg()}</span>
+      <span class="race-finish" aria-hidden="true"></span>
+    </div>
+    <div class="race-status">${status}</div>
+  </div>`;
+}
+function corridaMetaHtml() {
+  const d = D(), db = d.dashboard;
+  const sellers = raceOrder(d.ranking || []);
+  const teams = raceOrder(d.teamRanking || []);
+  const goalMissing = Math.max(0, (db.goal || 0) - (db.approvedTotal || 0));
+  const isCurrentMonth = S.month === todaySP().slice(0, 7);
+  const daysLeft = isCurrentMonth
+    ? new Date(Number(S.month.slice(0, 4)), Number(S.month.slice(5, 7)), 0).getDate() - Number(todaySP().slice(8, 10)) + 1
+    : null;
+  const shownSellers = sellers.slice(0, 10), shownTeams = teams.slice(0, 8);
+  return `<section class="race" aria-label="Corrida da Meta">
+    <div class="race-beams" aria-hidden="true"></div>
+    <header class="race-head">
+      <div>
+        <div class="race-kicker">SS Capital Prime · ${esc(monthLabel(S.month))}</div>
+        <h3><span class="race-title-silver">Corrida</span> <span class="race-title-gold">da Meta</span></h3>
+        <p>Posição ao vivo pelo percentual da meta de cada vendedor e de cada equipe. Só conta venda aprovada pelo administrativo.</p>
+      </div>
+      <div class="race-company">
+        <span>Meta da empresa</span>
+        <strong>${fmtMoney(db.approvedTotal)} <small>de ${fmtMoney(db.goal)}</small></strong>
+        <div class="race-company-track" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Meta da empresa: ${fmtPct(db.goalPct)} de ${fmtMoney(db.goal)}">
+          <span style="width:${pct(db.goalPct)}%"></span></div>
+        <small>${db.goal > 0
+          ? goalMissing > 0
+            ? `Faltam <strong>${fmtMoney(goalMissing)}</strong> para a meta${daysLeft ? ` · ${plural(daysLeft, "dia restante", "dias restantes")} · ritmo de ${fmtMoney(goalMissing / daysLeft)} por dia` : ""} · ${fmtPct(db.goalPct)} alcançado`
+            : `🏁 Meta da empresa batida · ${fmtPct(db.goalPct)} alcançado`
+          : "Meta da empresa ainda não cadastrada."}${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</small>
+      </div>
+    </header>
+    ${sellers.length || teams.length ? `<div class="race-grid">
+      <div class="race-col">
+        <h4>${icon("gamificacao")} Vendedores na pista</h4>
+        ${shownSellers.length ? shownSellers.map((r, i) => raceLaneHtml(r, i, "seller")).join("")
+          : `<p class="race-empty">Nenhum vendedor no grid ainda.</p>`}
+        ${sellers.length > shownSellers.length ? `<p class="race-more">+ ${plural(sellers.length - shownSellers.length, "vendedor", "vendedores")} na corrida, no ranking completo da Gamificação.</p>` : ""}
+      </div>
+      <div class="race-col">
+        <h4>${icon("equipe")} Equipes na pista</h4>
+        ${shownTeams.length ? shownTeams.map((t, i) => raceLaneHtml(t, i, "team")).join("")
+          : `<p class="race-empty">${isGestor() ? "Crie equipes com meta própria e a disputa entre equipes entra na pista." : "O gestor ainda não criou equipes."}</p>
+             ${isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-team">+ Nova equipe</button>` : ""}`}
+        ${teams.length > shownTeams.length ? `<p class="race-more">+ ${plural(teams.length - shownTeams.length, "equipe", "equipes")} na corrida.</p>` : ""}
+      </div>
+    </div>` : `<div class="race-empty race-empty-big">
+      <strong>O grid de largada está pronto.</strong>
+      <p>${isGestor() ? "Cadastre vendedores e equipes com metas: na primeira venda aprovada, os carros entram na pista rumo à meta." : "Quando o gestor cadastrar vendedores e metas, a corrida aparece aqui."}</p>
+      ${isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-seller">+ Novo vendedor</button>` : ""}
+    </div>`}
+    <footer class="race-foot"><span aria-hidden="true">🏁</span> Excelência <em>em resultados!</em> <span class="race-foot-brand">SS Capital Prime · Consórcios</span></footer>
+  </section>`;
+}
+function cineTop3Html() {
+  const ranking = D().ranking || [];
+  const medals = [
+    { cls: "first", metal: "gold", pos: "1º" },
+    { cls: "second", metal: "silver", pos: "2º" },
+    { cls: "third", metal: "bronze", pos: "3º" }
+  ];
+  const order = [ranking[1], ranking[0], ranking[2]];
+  const orderMedals = [medals[1], medals[0], medals[2]];
+  return `<div class="cine-top3">${order.map((r, i) => {
+    const m = orderMedals[i];
+    if (!r) return `<article class="cine-card ghost ${m.cls}" aria-label="${m.pos} lugar aberto">
+      <div class="cine-medal">${laurelSvg(m.metal)}<span class="cine-plaque">${m.pos}</span></div>
+      <div class="cine-name">Lugar aberto</div><div class="cine-team">Aguardando campeão</div>
+      <div class="cine-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
+      <div class="cine-value">${fmtMoney(0)}</div><div class="cine-disc" aria-hidden="true"></div></article>`;
+    const team = r.teamId ? teamById(r.teamId) : null;
+    const seller = sellerById(r.sellerId);
+    return `<article class="cine-card ${m.cls}" aria-label="${m.pos} lugar: ${esc(r.name)}">
+      <div class="cine-medal">${laurelSvg(m.metal)}<span class="cine-plaque">${m.pos}</span></div>
+      ${avatarHtml(seller || { name: r.name }, "cine-avatar")}
+      <div class="cine-name">${esc(r.name)}</div>
+      <div class="cine-team">${team ? esc(team.name) : "Sem equipe"} - Nível ${esc(r.level || "Bronze")}</div>
+      <div class="cine-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
+      <div class="cine-value">${fmtMoney(r.total)}</div>
+      <div class="cine-meta">${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")} · ${fmtPct(r.goalPct)} da meta${r.testCount ? ` · <span class="badge badge-test">🧪 teste</span>` : ""}</div>
+      <div class="cine-disc" aria-hidden="true"></div></article>`;
+  }).join("")}</div>`;
+}
+function liveRankingHtml() {
+  const ranking = D().ranking || [];
+  if (!ranking.length) return `<div class="cine-live-empty">
+    <strong>Ranking vivo esperando a equipe.</strong>
+    <span>${isGestor() ? "Cadastre os vendedores e a disputa começa na primeira venda aprovada." : "O gestor ainda não cadastrou os vendedores."}</span>
+    ${isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-seller">+ Novo vendedor</button>` : ""}</div>`;
+  const leader = ranking[0] ? ranking[0].total : 0;
+  const shown = ranking.slice(0, 10);
+  return `<div class="cine-live">${shown.map((r, i) => {
+    const seller = sellerById(r.sellerId);
+    const team = r.teamId ? teamById(r.teamId) : null;
+    const rel = leader > 0 ? Math.max(0, Math.min(100, (r.total / leader) * 100)) : 0;
+    const missingPodium = i >= 3 && ranking[2] ? Math.max(0, ranking[2].total - r.total) : 0;
+    const missingGoal = r.goal > 0 ? Math.max(0, r.goal - r.total) : 0;
+    return `<div class="cine-live-row ${i === 0 && r.total > 0 ? "leader" : ""}">
+      <span class="rank-pos p${Math.min(i + 1, 4)}">${i + 1}º</span>
+      ${avatarHtml(seller || { name: r.name }, "rank-avatar")}
+      <div class="cine-live-who"><strong>${esc(r.name)}</strong> ${levelBadge(r.level)} ${r.testCount ? `<span class="badge badge-test">🧪 teste</span>` : ""}
+        <small>${team ? esc(team.name) + " · " : ""}${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")} · ${fmtPct(r.goalPct)} da meta${missingPodium > 0 ? " · faltam " + fmtMoney(missingPodium) + " para o pódio" : missingGoal > 0 ? " · faltam " + fmtMoney(missingGoal) + " para a meta" : r.goal > 0 ? " · 🏁 meta batida" : ""}</small>
+        <div class="cine-live-bar" role="img" aria-label="${esc(r.name)} vendeu ${fmtMoney(r.total)}, ${fmtPct(rel)} do valor do líder"><span style="width:${rel}%"></span></div></div>
+      <div class="cine-live-val"><strong>${fmtMoney(r.total)}</strong><small>meta ${fmtMoney(r.goal)}</small></div>
+    </div>`;
+  }).join("")}${ranking.length > shown.length ? `<p class="race-more">+ ${plural(ranking.length - shown.length, "vendedor", "vendedores")} no ranking completo da Gamificação.</p>` : ""}</div>`;
+}
+
+/* ============================================================
    PAINEL
    ============================================================ */
 function viewPainel() {
   const d = D(), db = d.dashboard;
   const fu = d.followUps || { overdue: [], today: [], next7: [], noDate: [] };
   const fuPending = fu.overdue.length + fu.today.length;
-  const top3 = (d.ranking || []).slice(0, 3);
   const funnelMax = Math.max(1, ...(db.funnel || []).map((f) => f.count));
   const goalMissing = Math.max(0, (db.goal || 0) - (db.approvedTotal || 0));
   const isCurrentMonth = S.month === todaySP().slice(0, 7);
   const daysLeft = isCurrentMonth
     ? new Date(Number(S.month.slice(0, 4)), Number(S.month.slice(5, 7)), 0).getDate() - Number(todaySP().slice(8, 10)) + 1
     : null;
-  const goalLine = !(db.goal > 0) ? ""
+  const goalLine = !(db.goal > 0) ? "Meta da empresa ainda não cadastrada."
     : goalMissing > 0
       ? `Faltam <strong>${fmtMoney(goalMissing)}</strong> para a meta${daysLeft ? ` · ${plural(daysLeft, "dia restante", "dias restantes")} no mês · ritmo de ${fmtMoney(goalMissing / daysLeft)} por dia` : ""}.`
-      : `Meta batida${db.approvedTotal > db.goal ? `, com <strong>${fmtMoney(db.approvedTotal - db.goal)}</strong> acima dela` : ""}. Pra cima!`;
+      : `🏁 Meta batida${db.approvedTotal > db.goal ? `, com <strong>${fmtMoney(db.approvedTotal - db.goal)}</strong> acima dela` : ""}. Pra cima!`;
+  const confetti = Array.from({ length: 18 }, (_, i) =>
+    `<span style="--x:${(i * 41) % 100}%;--d:${(i % 7) * 0.8}s;--t:${6 + (i % 4)}s;--r:${(i * 67) % 360}deg"></span>`).join("");
   return `
-  <div class="grid grid-4">
-    <div class="kpi"><div class="kpi-label">${icon("meta")} Vendido aprovado no mês</div>
-      <div class="kpi-value">${fmtMoney(db.approvedTotal)}</div>
-      <div class="kpi-sub">Meta da empresa: ${fmtMoney(db.goal)} · ${fmtPct(db.goalPct)} alcançado${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</div>
-      <div class="progress" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da meta da empresa: ${fmtPct(db.goalPct)} de ${fmtMoney(db.goal)}"><div style="width:${pct(db.goalPct)}%"></div></div>
-      ${goalLine ? `<div class="kpi-sub" style="margin-top:8px">${goalLine}</div>` : ""}</div>
+  <section class="cine" aria-label="Dashboard cinematográfico SS Capital Prime">
+    <div class="poster-beams" aria-hidden="true"></div>
+    <div class="poster-confetti" aria-hidden="true">${confetti}</div>
+    <header class="cine-head">
+      <div class="poster-brand"><strong>SS Capital Prime</strong><span>Consórcios</span></div>
+      <div class="cine-title-wrap">
+        ${crownSvg("cine-crown")}
+        <div class="poster-plaque cine-plaque"><h2><span class="poster-title-silver">Dashboard</span> <span class="poster-title-gold">do Ciclo</span></h2></div>
+        <div class="poster-ribbon"><span aria-hidden="true">★</span><span class="poster-sub">Resultado ao vivo</span><span aria-hidden="true">★</span></div>
+        <div class="poster-kicker">${esc(monthLabel(S.month))} · só venda aprovada conta</div>
+      </div>
+      <div class="poster-script" aria-hidden="true">Juntos<br>vamos ainda<br><em>mais longe!</em></div>
+    </header>
+    <div class="cine-main">
+      <div class="cine-numbers">
+        <div class="cine-label">${icon("meta")} Vendido aprovado no mês</div>
+        <div class="cine-value">${fmtMoney(db.approvedTotal)}</div>
+        <div class="cine-goal-line">Meta da empresa: <strong>${fmtMoney(db.goal)}</strong> · <strong>${fmtPct(db.goalPct)}</strong> alcançado${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</div>
+        <div class="cine-progress" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da meta da empresa: ${fmtPct(db.goalPct)} de ${fmtMoney(db.goal)}"><span style="width:${pct(db.goalPct)}%"></span></div>
+        <p class="cine-missing">${goalLine}</p>
+        <div class="cine-chips">
+          <span>${plural(db.quotas, "cota aprovada", "cotas aprovadas")}</span>
+          <span>${plural(db.approvedCount, "venda aprovada", "vendas aprovadas")}</span>
+          <span>${plural(db.pendingCount, "aguardando o administrativo", "aguardando o administrativo")}</span>
+          <span>${plural(fuPending, "retorno pendente", "retornos pendentes")}</span>
+        </div>
+        <div class="cine-actions">
+          <button class="btn btn-gold btn-sm" data-action="tab" data-tab="gamificacao">Ver o cartaz Top 3 do Ciclo</button>
+          ${db.pendingCount ? `<button class="btn cine-btn-ghost btn-sm" data-action="tab" data-tab="administrativo">Ver a fila do administrativo</button>` : ""}
+        </div>
+      </div>
+      <div class="cine-podium">
+        <h3>Top 3 do Ciclo</h3>
+        ${cineTop3Html()}
+      </div>
+    </div>
+    <div class="cine-live-wrap">
+      <div class="cine-live-head"><h3>Ranking vivo</h3><span>Pelo valor aprovado no mês · barras em relação ao líder</span></div>
+      ${liveRankingHtml()}
+    </div>
+    <div class="poster-foot cine-foot">
+      <span class="poster-foot-trophy">${trophySvg("gold")}</span>
+      <p class="poster-phrase">Excelência <em>em resultados!</em></p>
+      <div class="poster-brand poster-brand-foot"><strong>SS Capital Prime</strong><span>Consórcios</span></div>
+    </div>
+  </section>
+  ${corridaMetaHtml()}
+  <div class="grid grid-3" style="margin-top:16px">
     <div class="kpi"><div class="kpi-label">${icon("cota")} Cotas aprovadas</div>
       <div class="kpi-value">${fmtNum(db.quotas)}</div>
       <div class="kpi-sub">${plural(db.approvedCount, "venda aprovada", "vendas aprovadas")} em ${esc(monthLabel(S.month))}</div></div>
@@ -1312,19 +1524,15 @@ function viewPainel() {
             <span class="small muted" title="Crédito desejado nesta etapa: ${fmtMoney(f.credit)}">${plural(f.count, "lead", "leads")} · Crédito desejado ${fmtMoneyShort(f.credit)}</span></div>`).join("")
         : emptyState("Nenhum lead ainda", canWrite() ? "Cadastre o primeiro lead e o funil começa a se movimentar." : "Ainda não há leads cadastrados. O administrativo acompanha o funil por aqui, em leitura.", "leads", canWrite() ? ctaAction("new-lead", "+ Novo lead") : ctaTab("leads", "Ver os leads"))}
     </section>
-    <section class="card"><h3>Pódio do mês</h3><p class="hint">Top 3 vendedores pelo valor aprovado. O cartaz completo está na Gamificação.</p>
-      ${top3.length ? top3.map((r, i) => rankRowHtml(r, i)).join("")
-        : emptyState("Equipe ainda não cadastrada", isGestor() ? "Cadastre os vendedores para a competição começar." : "O gestor ainda não cadastrou os vendedores.", "gamificacao", isGestor() ? ctaAction("new-seller", "+ Novo vendedor") : ctaTab("equipe", "Ver a equipe"))}
-      ${top3.length ? `<button class="btn btn-gold btn-sm" style="margin-top:12px" data-action="tab" data-tab="gamificacao">Ver o cartaz Top 3 do Ciclo</button>` : ""}
+    <section class="card"><h3>Movimento recente</h3><p class="hint">Últimas movimentações registradas no CRM.</p>
+      ${(db.recent || []).length ? db.recent.map((r) => `<div class="recent-item">
+          <span class="recent-dot">${icon(r.type === "sale" ? "vendas" : r.type === "activity" ? "diaadia" : r.type === "survey" ? "levantamento" : "leads")}</span>
+          <div><div>${esc(r.label)}</div><small class="muted">${fmtDateTime(r.at)}</small></div></div>`).join("")
+        : emptyState("Nada por aqui ainda", canWrite() ? "Registre o primeiro lead, uma atividade ou um fechamento e o movimento aparece aqui." : "Quando leads, vendas e atividades forem registrados, o movimento aparece aqui.", "relogio", canWrite() ? ctaAction("new-lead", "+ Novo lead") : ctaTab("leads", "Ver os leads"))}
     </section>
-  </div>
-  <section class="card" style="margin-top:16px"><h3>Movimento recente</h3><p class="hint">Últimas movimentações registradas no CRM.</p>
-    ${(db.recent || []).length ? db.recent.map((r) => `<div class="recent-item">
-        <span class="recent-dot">${icon(r.type === "sale" ? "vendas" : r.type === "activity" ? "diaadia" : r.type === "survey" ? "levantamento" : "leads")}</span>
-        <div><div>${esc(r.label)}</div><small class="muted">${fmtDateTime(r.at)}</small></div></div>`).join("")
-      : emptyState("Nada por aqui ainda", canWrite() ? "Registre o primeiro lead, uma atividade ou um fechamento e o movimento aparece aqui." : "Quando leads, vendas e atividades forem registrados, o movimento aparece aqui.", "relogio", canWrite() ? ctaAction("new-lead", "+ Novo lead") : ctaTab("leads", "Ver os leads"))}
-  </section>`;
+  </div>`;
 }
+
 function levelBadge(level) {
   const map = { Diamante: "level-diamante", Ouro: "level-ouro", Prata: "level-prata", Bronze: "level-bronze" };
   return `<span class="badge ${map[level] || "level-bronze"}">${esc(level || "Bronze")}</span>`;
@@ -1454,6 +1662,7 @@ function viewGamificacao() {
       <div class="poster-brand poster-brand-foot"><strong>SS Capital Prime</strong><span>Consórcios</span></div>
     </div>
   </section>
+  ${corridaMetaHtml()}
   <div class="grid grid-2" style="margin-top:18px">
     <section class="card"><h3>Top 5 do mês</h3><p class="hint">Pelo valor de vendas aprovadas pelo administrativo. Níveis: Prata a partir de R$ 500.000,00 · Ouro a partir de R$ 1.500.000,00 · Diamante a partir de R$ 3.000.000,00.</p>
       ${top5.length ? top5.map((r, i) => rankRowHtml(r, i)).join("")

@@ -40,7 +40,8 @@ const saleCodeOptions = (selected) => `<option value="">Selecione o código</opt
 const TABS = [
   ["painel", "Painel"], ["gamificacao", "Gamificação"], ["graficos", "Gráficos"], ["leads", "Leads"],
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
-  ["administrativo", "Administrativo"], ["comissoes", "Comissões"], ["diaadia", "Dia a dia"], ["equipe", "Equipe"]
+  ["administrativo", "Administrativo"], ["comissoes", "Comissões"], ["bordero", "Borderô"],
+  ["diaadia", "Dia a dia"], ["equipe", "Equipe"]
 ];
 const TAB_SUB = {
   painel: "O resultado do mês em um só lugar: meta, Corrida da Meta, indicadores de produção, funil e retornos.",
@@ -52,6 +53,7 @@ const TAB_SUB = {
   vendas: "Fechamento ganho e vendas registradas, aguardando conferência do administrativo ou já aprovadas.",
   administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
   comissoes: "Comissão de cada venda aprovada, pelo código e pela administradora: a receber, recebida e paga ao vendedor.",
+  bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
   diaadia: "Registro das atividades da equipe: ligações, WhatsApp, reuniões e visitas.",
   equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio."
 };
@@ -66,6 +68,8 @@ const S = {
   month: todaySP().slice(0, 7),
   leadSearch: "", leadStage: "", leadSegment: "", leadSeller: "",
   comSeller: "", comTeam: "", comAdm: "", comCode: "", comStatus: "", comAllMonths: false,
+  borSeller: "", borTeam: "", borAdm: "", borCode: "", borStatus: "", borAllMonths: false,
+  paySeller: "", payAllMonths: false, borderoData: null, folhaData: null, borderoKey: "", folhaKey: "",
   loading: false
 };
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -176,6 +180,7 @@ const ICON_PATHS = {
   vendas: "M12 2v20M17 6.5c-.8-1.4-2.6-2-5-2-3 0-5 1.3-5 3.2 0 4.6 10 2.6 10 7 0 2-2.2 3.3-5 3.3-2.6 0-4.4-.9-5.2-2.4",
   administrativo: "M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3zM9 12l2 2 4-4",
   comissoes: "M19 5L5 19M7 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
+  bordero: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h6M9 17h6",
   diaadia: "M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4",
   equipe: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",
   busca: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
@@ -1510,7 +1515,9 @@ function renderAuth(isSetup) {
 function renderApp() {
   const d = D(), u = S.user;
   const pendingPre = (d.dashboard && d.dashboard.preCheckPending) || [];
-  const tabLabel = (TABS.find((t) => t[0] === S.tab) || TABS[0])[1];
+  if (S.tab === "bordero" && !isGestor()) S.tab = "painel";
+  const visibleTabs = TABS.filter(([id]) => id !== "bordero" || isGestor());
+  const tabLabel = (visibleTabs.find((t) => t[0] === S.tab) || TABS[0])[1];
   /* Menu lateral no notebook (recolhível, preferência do aparelho);
      no celular a mesma navegação vira a barra fixa embaixo. */
   const sidebarCollapsed = prefGet("ss-sidebar") === "collapsed";
@@ -1523,8 +1530,8 @@ function renderApp() {
           aria-expanded="${!sidebarCollapsed}" aria-label="${sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}"
           title="${sidebarCollapsed ? "Expandir menu" : "Recolher menu"}">${sidebarCollapsed ? "›" : "‹"}</button>
       </div>
-      <nav class="tabs" aria-label="Abas do CRM">
-        ${TABS.map(([id, label]) => `<button class="tab ${S.tab === id ? "active" : ""}" data-action="tab" data-tab="${id}"${S.tab === id ? ' aria-current="page"' : ""} title="${esc(label)}">${icon(id)}<span>${esc(label)}</span></button>`).join("")}
+      <nav class="tabs${isGestor() ? " tabs-gestor" : ""}" aria-label="Abas do CRM">
+        ${visibleTabs.map(([id, label]) => `<button class="tab ${S.tab === id ? "active" : ""}" data-action="tab" data-tab="${id}"${S.tab === id ? ' aria-current="page"' : ""} title="${esc(label)}">${icon(id)}<span>${esc(label)}</span></button>`).join("")}
       </nav>
       <div class="sidebar-foot"><strong>SS Capital Prime</strong><span>Juntos por grandes conquistas!</span></div>
     </aside>
@@ -1581,6 +1588,7 @@ function renderScreen() {
     case "vendas": return viewVendas();
     case "administrativo": return viewAdministrativo();
     case "comissoes": return viewComissoes();
+    case "bordero": return isGestor() ? viewBordero() : viewPainel();
     case "diaadia": return viewDiaADia();
     case "equipe": return viewEquipe();
     default: return viewPainel();
@@ -3717,11 +3725,14 @@ function commissionCardHtml(c) {
       <div><dt>Carta líquida</dt><dd>${c.cardNet == null ? "—" : fmtMoney(c.cardNet)}</dd></div>
       <div><dt>Base de cálculo</dt><dd>${esc(COMMISSION_BASE_LABEL[c.baseType] || "Carta total")}${c.baseValue == null ? "" : " · " + fmtMoney(c.baseValue)}</dd></div>
       <div><dt>Percentual</dt><dd>${c.percent == null ? "—" : fmtPercent(c.percent)}</dd></div>
+      ${isGestor() ? `<div><dt>Valor do vendedor</dt><dd>${commissionSellerAmount(c) == null ? "—" : fmtMoney(commissionSellerAmount(c))} <small class="muted">(repasse ${fmtPercent(c.sellerPercent != null ? c.sellerPercent : sellerShareOf(c.sellerId))})</small></dd></div>` : ""}
       ${c.receivedAt ? `<div><dt>Recebida em</dt><dd>${fmtDate(c.receivedAt)}</dd></div>` : ""}
       ${c.paidAt ? `<div><dt>Paga ao vendedor em</dt><dd>${fmtDate(c.paidAt)}</dd></div>` : ""}
     </dl>
     ${c.status === "cancelada" && c.cancelReason
       ? `<div class="missing-box" style="margin-top:13px"><strong>Comissão cancelada:</strong> ${esc(c.cancelReason)}</div>` : ""}
+    ${isGestor() && (c.isAdjustment || c.manualAmount) && c.adjustmentReason
+      ? `<p class="small muted" style="margin:11px 0 0"><strong>${c.isAdjustment ? "Lançamento de diferença" : "Valor ajustado pelo gestor"}:</strong> ${esc(c.adjustmentReason)}</p>` : ""}
     ${noValue ? `<p class="small muted" style="margin:11px 0 0">${c.code
       ? (isGestor() ? "Cadastre o percentual deste código acima e o valor aparece aqui." : "O gestor ainda não cadastrou o percentual deste código.")
       : "A venda foi aprovada sem código. Edite a venda, informe o código e aprove de novo para calcular."}</p>` : ""}
@@ -3730,6 +3741,7 @@ function commissionCardHtml(c) {
         ? `<button class="btn btn-ghost btn-sm" data-action="commission-undo" data-id="${esc(c.id)}">Desfazer marcação</button>` : ""}
       ${c.status === "a_receber" ? `<button class="btn btn-royal btn-sm" data-action="commission-receive" data-id="${esc(c.id)}">Marcar recebida</button>` : ""}
       ${c.status === "recebida" ? `<button class="btn btn-gold btn-sm" data-action="commission-pay" data-id="${esc(c.id)}">Marcar paga ao vendedor</button>` : ""}
+      ${isGestor() ? `<button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(c.id)}">Ajustar valor</button>` : ""}
     </div>` : ""}
   </article>`;
 }
@@ -3860,6 +3872,376 @@ function viewComissoes() {
             ? "Quando o administrativo aprovar a primeira venda, a comissão nasce aqui, a receber."
             : "Quando uma venda sua for aprovada pelo administrativo, a sua comissão aparece aqui, a receber.",
           "comissoes", "")}`;
+}
+
+/* ============================================================
+   BORDERÔ — SÓ DO GESTOR
+   Borderô da empresa (para pagar o representante) + folha de
+   pagamento/recibo por vendedor + repasse editável + ajuste
+   manual com motivo. Administrativo e vendedor não veem a aba
+   e o servidor recusa (403) /api/bordero, folha, repasse,
+   ajuste e pagamento em lote. Comissões continua como está.
+   ============================================================ */
+const sellerShareOf = (sellerId) => {
+  const seller = sellerById(sellerId);
+  const n = seller ? Number(seller.commissionSharePercent) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : 100;
+};
+const commissionSellerAmount = (c) => c.sellerAmount != null ? c.sellerAmount
+  : c.amount == null ? null : Math.round(c.amount * sellerShareOf(c.sellerId)) / 100;
+const borderoPeriodLabel = (allMonths) => allMonths ? "Todos os meses" : monthLabel(S.month);
+function borderoQueryString() {
+  const q = new URLSearchParams({
+    month: S.month, allMonths: S.borAllMonths ? "1" : "0",
+    sellerId: S.borSeller, teamId: S.borTeam, administradoraId: S.borAdm,
+    code: S.borCode, status: S.borStatus
+  });
+  return q.toString();
+}
+function folhaSellerId() {
+  const sellers = D().sellers || [];
+  if (S.paySeller && sellers.some((s) => s.id === S.paySeller)) return S.paySeller;
+  const withPayable = sellers.find((s) => (D().commissions || [])
+    .some((c) => c.sellerId === s.id && c.status === "recebida"));
+  return (withPayable || sellers[0] || {}).id || "";
+}
+function folhaQueryString() {
+  const q = new URLSearchParams({
+    month: S.month, allMonths: S.payAllMonths ? "1" : "0", sellerId: folhaSellerId()
+  });
+  return q.toString();
+}
+let borderoLoading = false;
+function ensureBorderoData() {
+  if (!isGestor() || borderoLoading) return;
+  const bKey = borderoQueryString(), fKey = folhaQueryString();
+  if (S.borderoKey === bKey && S.folhaKey === fKey && S.borderoData && S.folhaData) return;
+  borderoLoading = true;
+  Promise.all([
+    api("/api/bordero?" + bKey),
+    folhaSellerId() ? api("/api/bordero/folha?" + fKey) : Promise.resolve(null)
+  ]).then(([bordero, folha]) => {
+    S.borderoData = bordero; S.folhaData = folha;
+    S.borderoKey = bKey; S.folhaKey = fKey; S.borderoError = "";
+  }).catch((e) => { S.borderoError = e.message; })
+    .finally(() => {
+      borderoLoading = false;
+      if (S.tab === "bordero" && isGestor()) renderApp();
+    });
+}
+function invalidateBordero() { S.borderoKey = ""; S.folhaKey = ""; }
+
+/* Impressão A4 preto/dourado (mesma base da ficha cadastral). */
+function doPrintSheet(html) {
+  let printRoot = $("#print-root");
+  if (!printRoot) {
+    printRoot = document.createElement("div");
+    printRoot.id = "print-root";
+    document.body.appendChild(printRoot);
+  }
+  printRoot.innerHTML = html;
+  document.body.classList.add("printing-ficha", "printing-bordero");
+  const cleanup = () => {
+    document.body.classList.remove("printing-ficha", "printing-bordero");
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+  setTimeout(() => { window.print(); setTimeout(cleanup, 600); }, 60);
+}
+function printSheetShell(title, sub, meta, bodyHtml, footNote, signLabel) {
+  return `<div class="print-sheet print-bordero-sheet">
+    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="" width="308" height="175"><span>CAPITAL PRIME</span></div>
+      <p>SOLUÇÕES EM CONSÓRCIO</p></header>
+    <h1>${esc(title)}</h1>
+    <p class="print-sub">${esc(sub)}</p>
+    <table class="print-meta">${meta.map(([k, v]) =>
+      `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table>
+    ${bodyHtml}
+    ${footNote ? `<p class="print-note">${esc(footNote)}</p>` : ""}
+    <div class="print-sign">
+      <div><span></span><small>${esc(signLabel)}</small></div>
+      <div><span></span><small>Data</small></div>
+    </div>
+    <footer>SS Capital Prime — Soluções em Consórcio · Realizando sonhos, conquistando você!</footer>
+  </div>`;
+}
+const cartaCell = (r) => `${fmtMoney(r.cardTotal)}${r.baseType === "liquida"
+  ? `<br><small>base líquida ${fmtMoney(r.baseValue)}</small>` : ""}`;
+const grupoCota = (r) => `Grupo ${r.group || "—"} · Cota ${r.quota || "—"}`;
+const clienteCell = (r) => `${esc(r.clientName)}${r.isAdjustment
+  ? `<br><small>Ajuste de diferença${r.adjustmentReason ? ": " + esc(r.adjustmentReason) : ""}</small>` : ""}`;
+
+function printBordero() {
+  const data = S.borderoData;
+  if (!data || !data.rows.length) { toast("Nenhuma comissão com valor neste filtro para o borderô.", true); return; }
+  const rowsHtml = data.groups.map((g) => `
+    ${g.rows.map((r) => `<tr>
+      <td>${esc(r.sellerName)}</td><td>${clienteCell(r)}</td>
+      <td>${esc(grupoCota(r))}</td><td>${r.code ? "Código " + r.code : "—"}</td>
+      <td class="num">${cartaCell(r)}</td><td class="num">${fmtPercent(r.percent)}</td>
+      <td class="num"><strong>${fmtMoney(r.amount)}</strong></td></tr>`).join("")}
+    <tr class="print-subtotal"><td colspan="4">Subtotal · ${esc(g.sellerName)}</td>
+      <td class="num">${fmtMoney(g.cardTotal)}</td><td></td>
+      <td class="num">${fmtMoney(g.amount)}</td></tr>`).join("");
+  const body = `<table class="print-bordero-table"><thead><tr>
+      <th>Vendedor</th><th>Cliente</th><th>Grupo / Cota</th><th>Código</th>
+      <th class="num">Carta vendida</th><th class="num">Percentual</th><th class="num">Comissão</th>
+    </tr></thead><tbody>${rowsHtml}
+    <tr class="print-total"><td colspan="4">TOTAL GERAL · ${plural(data.totals.count, "venda", "vendas")}</td>
+      <td class="num">${fmtMoney(data.totals.cardTotal)}</td><td></td>
+      <td class="num">${fmtMoney(data.totals.amount)}</td></tr></tbody></table>`;
+  doPrintSheet(printSheetShell("Borderô de Comissões",
+    "Comissões a pagar ao representante · Emitido em " + fmtDateTime(new Date().toISOString()),
+    [["Representante", `${S.user.name} / SS Capital Prime`],
+     ["Administradora", data.administradoraName],
+     ["Período", borderoPeriodLabel(S.borAllMonths)]],
+    body,
+    data.semValorCount
+      ? `${plural(data.semValorCount, "comissão sem percentual ficou", "comissões sem percentual ficaram")} fora deste borderô até o percentual ser cadastrado.`
+      : "Valores conferidos pelo CRM SS Capital Prime a partir das vendas aprovadas pelo administrativo.",
+    "Assinatura do representante"));
+}
+function printFolha() {
+  const folha = S.folhaData;
+  if (!folha) { toast("Selecione um vendedor para a folha.", true); return; }
+  const paying = folha.aPagar.length > 0;
+  const rows = paying ? folha.aPagar : folha.pagas;
+  if (!rows.length) { toast("Nenhuma comissão a pagar ou paga neste período para este vendedor.", true); return; }
+  const total = paying ? folha.totals.aPagar : folha.totals.pagas;
+  const rowsHtml = rows.map((r) => `<tr>
+      <td>${clienteCell(r)}</td><td>${esc(grupoCota(r))}</td>
+      <td>${r.code ? "Código " + r.code : "—"}</td>
+      <td class="num">${cartaCell(r)}</td><td class="num">${fmtPercent(r.percent)}</td>
+      <td class="num"><strong>${fmtMoney(r.sellerAmount)}</strong></td>
+      <td>${paying ? "A pagar" : "Paga em " + fmtDate(r.paidAt)}</td></tr>`).join("");
+  const body = `<table class="print-bordero-table"><thead><tr>
+      <th>Cliente</th><th>Grupo / Cota</th><th>Código</th>
+      <th class="num">Carta vendida</th><th class="num">Percentual</th>
+      <th class="num">Comissão do vendedor</th><th>Situação</th>
+    </tr></thead><tbody>${rowsHtml}
+    <tr class="print-total"><td colspan="5">${paying ? "TOTAL A PAGAR" : "TOTAL PAGO"} · ${plural(rows.length, "comissão", "comissões")}</td>
+      <td class="num">${fmtMoney(total)}</td><td></td></tr></tbody></table>
+    <p class="print-note">${paying
+      ? `Declaro que recebi da SS Capital Prime o valor de ${fmtMoney(total)}, referente às comissões acima.`
+      : `Comissões já pagas ao vendedor no período, conforme registros do CRM.`}</p>`;
+  doPrintSheet(printSheetShell(paying ? "Folha de Pagamento — Recibo de Comissões" : "Recibo de Comissões Pagas",
+    "Emitido em " + fmtDateTime(new Date().toISOString()),
+    [["Vendedor", folha.seller.name],
+     ["Período", borderoPeriodLabel(S.payAllMonths)],
+     ["Repasse do vendedor", fmtPercent(folha.seller.sharePercent) + " da comissão"]],
+    body, "", "Assinatura do vendedor"));
+}
+
+/* CSV pt-BR (ponto e vírgula, decimal com vírgula) p/ a empresa conferir. */
+const csvCell = (v) => {
+  let text = String(v == null ? "" : v);
+  if (/^[=+@]/.test(text)) text = "'" + text;
+  return /[";\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+};
+const csvMoney = (v) => (Number(v) || 0).toLocaleString("pt-BR",
+  { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function downloadCsv(filename, lines) {
+  const blob = new Blob(["\ufeff" + lines.map((l) => l.map(csvCell).join(";")).join("\r\n")],
+    { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function downloadBorderoCsv() {
+  const data = S.borderoData;
+  if (!data || !data.rows.length) { toast("Nenhuma comissão com valor neste filtro para a planilha.", true); return; }
+  const lines = [
+    ["Borderô de Comissões — SS Capital Prime"],
+    ["Representante", `${S.user.name} / SS Capital Prime`],
+    ["Administradora", data.administradoraName],
+    ["Período", borderoPeriodLabel(S.borAllMonths)],
+    [],
+    ["Vendedor", "Cliente", "Grupo", "Cota", "Código", "Carta vendida",
+     "Base de cálculo", "Valor da base", "Percentual", "Comissão",
+     "Repasse do vendedor", "Valor do vendedor", "Situação", "Data da venda"]
+  ];
+  for (const g of data.groups) {
+    for (const r of g.rows) {
+      lines.push([r.sellerName, r.clientName + (r.isAdjustment ? " (ajuste de diferença)" : ""),
+        r.group, r.quota, r.code ? "Código " + r.code : "", csvMoney(r.cardTotal),
+        COMMISSION_BASE_LABEL[r.baseType] || "Carta total", csvMoney(r.baseValue),
+        r.percent == null ? "" : csvMoney(r.percent) + "%", csvMoney(r.amount),
+        fmtPercent(r.sellerPercent), csvMoney(r.sellerAmount),
+        (COMMISSION_STATUS[r.status] || [r.status])[0], fmtDate(r.saleDate)]);
+    }
+    lines.push([`Subtotal · ${g.sellerName}`, "", "", "", "", csvMoney(g.cardTotal),
+      "", "", "", csvMoney(g.amount), "", csvMoney(g.sellerAmount), "", ""]);
+  }
+  lines.push(["TOTAL GERAL", "", "", "", "", csvMoney(data.totals.cardTotal),
+    "", "", "", csvMoney(data.totals.amount), "", csvMoney(data.totals.sellerAmount), "", ""]);
+  if (data.semValorCount) lines.push([],
+    [`Aviso: ${data.semValorCount} comissão(ões) sem percentual ficaram fora do borderô.`]);
+  downloadCsv(`bordero-ss-capital-prime-${S.borAllMonths ? "todos-os-meses" : S.month}.csv`, lines);
+  toast("Planilha do borderô baixada.");
+}
+
+function payAllModal() {
+  const folha = S.folhaData;
+  if (!folha || !folha.aPagar.length) { toast("Nenhuma comissão recebida aguardando pagamento nesta folha.", true); return; }
+  const root = openModal("Marcar todas como pagas",
+    `Pagar ${fmtMoney(folha.totals.aPagar)} para ${folha.seller.name} (${plural(folha.aPagar.length, "comissão recebida", "comissões recebidas")}).`,
+    `<form id="pay-all-form" novalidate><div class="form-grid">
+      ${field("Data do pagamento", dateIn("pay-all-date", todaySP()),
+        { id: "pay-all-date", required: true, full: true, help: "Todas as comissões da folha recebem esta data." })}
+    </div><div id="form-error" style="margin-top:16px"></div>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
+    <button type="submit" class="btn btn-gold">Confirmar pagamento</button></div></form>`);
+  $("[data-cancel]", root).addEventListener("click", requestCloseModal);
+  wireForm("pay-all-form", (form) => ({ date: val(form, "pay-all-date") }),
+    async (data) => {
+      await post("/api/commissions/pay-all", {
+        sellerId: folha.seller.id, ids: folha.aPagar.map((r) => r.id), date: data.date
+      });
+      invalidateBordero();
+    },
+    `Folha paga: ${fmtMoney(folha.totals.aPagar)} para ${folha.seller.name}.`);
+}
+function adjustCommissionModal(commission) {
+  if (!commission) return;
+  const lead = leadById(commission.leadId);
+  const paid = commission.status === "paga";
+  const root = openModal("Ajustar valor da comissão",
+    `${(lead && lead.name) || commission.clientName || "Cliente"} · Vendedor: ${sellerName(commission.sellerId)}` +
+    (paid ? ". Esta comissão já foi paga: ela fica congelada e o ajuste vira um lançamento de diferença a receber." : "."),
+    `<form id="commission-adjust-form" novalidate><div class="form-grid">
+      ${field("Novo valor da comissão (total)", moneyIn("adj-amount", commission.amount),
+        { id: "adj-amount", required: true, money: true })}
+      ${field("Novo valor do vendedor", moneyIn("adj-seller-amount", commissionSellerAmount(commission)),
+        { id: "adj-seller-amount", money: true, help: "Apague para recalcular pelo repasse do vendedor." })}
+      ${field("Motivo do ajuste", `<textarea id="adj-reason" name="adj-reason" rows="3" placeholder="Ex.: administradora pagou código diferente do previsto"></textarea>`,
+        { id: "adj-reason", required: true, full: true })}
+    </div><div id="form-error" style="margin-top:16px"></div>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
+    <button type="submit" class="btn btn-gold">${paid ? "Lançar diferença" : "Salvar ajuste"}</button></div></form>`);
+  $("[data-cancel]", root).addEventListener("click", requestCloseModal);
+  wireForm("commission-adjust-form", (form) => ({
+      amount: parseMoney(val(form, "adj-amount")),
+      sellerAmount: val(form, "adj-seller-amount") ? parseMoney(val(form, "adj-seller-amount")) : null,
+      reason: val(form, "adj-reason")
+    }),
+    async (data) => {
+      if (!data.reason) throw new Error("Informe o motivo do ajuste da comissão.");
+      const r = await post(`/api/commissions/${commission.id}/adjust`, data);
+      invalidateBordero();
+      return r;
+    },
+    paid ? "Diferença lançada a receber, sem mexer na comissão já paga." : "Comissão ajustada com motivo registrado.");
+}
+
+function repasseHtml() {
+  const sellers = D().sellers || [];
+  if (!sellers.length) return "";
+  return `<section class="card bordero-card" aria-label="Repasse por vendedor">
+    <h3>Repasse por vendedor</h3>
+    <p class="hint">Quanto da comissão total vai para cada vendedor. Em branco = 100%.
+      Salvar recalcula as comissões ainda não pagas, sem mexer em ajuste manual nem em comissão já paga.</p>
+    <div class="repasse-list">${sellers.map((seller) => `
+      <div class="repasse-row">
+        <div class="who"><strong>${esc(seller.name)}</strong>
+          <small>Repasse atual: ${fmtPercent(sellerShareOf(seller.id))} da comissão</small></div>
+        <div class="field repasse-field"><label for="share-${esc(seller.id)}">Repasse (%)</label>
+          <input id="share-${esc(seller.id)}" inputmode="decimal" placeholder="100"
+            value="${esc(percentInputValue(seller.commissionSharePercent))}"
+            aria-label="Percentual de repasse de ${esc(seller.name)}"></div>
+        <button class="btn btn-gold btn-sm" data-action="commission-share-save" data-id="${esc(seller.id)}">Salvar repasse</button>
+      </div>`).join("")}</div>
+  </section>`;
+}
+
+function viewBordero() {
+  const d = D();
+  ensureBorderoData();
+  const data = S.borderoData, folha = S.folhaData;
+  const loading = !data || S.borderoKey !== borderoQueryString()
+    || (folhaSellerId() && S.folhaKey !== folhaQueryString());
+  const semValorAviso = data && data.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
+    <div><strong>${plural(data.semValorCount, "comissão sem percentual ficou", "comissões sem percentual ficaram")} fora do borderô</strong>
+    <p>Cadastre o percentual do código na aba Comissões e ela entra no próximo borderô: ${esc(data.semValor.map((r) => `${r.clientName} (${r.sellerName}${r.code ? ", Código " + r.code : ", sem código"})`).join("; "))}.</p></div></div>` : "";
+  return `
+  <h2 class="section-title" style="margin-top:2px">Borderô <span class="badge badge-royal">Só o gestor</span></h2>
+  <p class="muted" style="margin:0 2px 16px">Borderô para a empresa pagar você como representante e folha de pagamento dos vendedores.
+    Administrativo e vendedor não veem esta aba.</p>
+  ${S.borderoError ? `<div class="alert-amber" role="alert">${icon("alerta")}
+    <div><strong>Não consegui carregar o borderô</strong><p>${esc(S.borderoError)}</p>
+    <button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="bordero-retry">Tentar de novo</button></div></div>` : ""}
+  <section class="card bordero-card" aria-label="Borderô da empresa">
+    <h3>Borderô da empresa</h3>
+    <p class="hint">Comissões com valor e não canceladas do período filtrado, com subtotal por vendedor e total geral.</p>
+    <div class="toolbar commission-filters" aria-label="Filtros do borderô">
+      <select class="select-pill" id="bor-month-scope" aria-label="Filtrar borderô por mês">
+        <option value="mes" ${S.borAllMonths ? "" : "selected"}>${esc(monthLabel(S.month))}</option>
+        <option value="todos" ${S.borAllMonths ? "selected" : ""}>Todos os meses</option>
+      </select>
+      ${d.sellers.length ? `<select class="select-pill" id="bor-seller" aria-label="Filtrar borderô por vendedor">${sellerOptions(S.borSeller, "Todos os vendedores")}</select>` : ""}
+      ${d.teams.length ? `<select class="select-pill" id="bor-team" aria-label="Filtrar borderô por equipe">
+        <option value="">Todas as equipes</option>
+        ${d.teams.map((t) => `<option value="${esc(t.id)}" ${t.id === S.borTeam ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>` : ""}
+      ${(d.administradoras || []).length ? `<select class="select-pill" id="bor-adm" aria-label="Filtrar borderô por administradora">
+        <option value="">Todas as administradoras</option>
+        ${d.administradoras.map((a) => `<option value="${esc(a.id)}" ${a.id === S.borAdm ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>` : ""}
+      <select class="select-pill" id="bor-code" aria-label="Filtrar borderô por código">${optionsHtml(SALE_CODES, S.borCode, "Todos os códigos")}</select>
+      <select class="select-pill" id="bor-status" aria-label="Filtrar borderô por situação">
+        <option value="">Todas as situações</option>
+        ${Object.entries(COMMISSION_STATUS).filter(([v]) => v !== "cancelada").map(([v, [label]]) =>
+          `<option value="${v}" ${v === S.borStatus ? "selected" : ""}>${esc(label)}</option>`).join("")}
+      </select>
+    </div>
+    ${semValorAviso}
+    ${loading ? `<p class="muted">Carregando o borderô…</p>` : data && data.rows.length ? `
+      <div class="bordero-totals">
+        <div><span>Cartas vendidas</span><strong>${fmtMoney(data.totals.cardTotal)}</strong></div>
+        <div><span>Comissão total</span><strong>${fmtMoney(data.totals.amount)}</strong></div>
+        <div><span>Parte dos vendedores</span><strong>${fmtMoney(data.totals.sellerAmount)}</strong></div>
+        <div><span>Vendas</span><strong>${fmtNum(data.totals.count)}</strong></div>
+      </div>
+      <div class="bordero-groups">${data.groups.map((g) => `
+        <div class="bordero-group"><strong>${esc(g.sellerName)}</strong>
+          <span>${plural(g.rows.length, "venda", "vendas")} · cartas ${fmtMoney(g.cardTotal)} · comissão <strong>${fmtMoney(g.amount)}</strong></span></div>`).join("")}
+      </div>` : `<p class="muted">Nenhuma comissão com valor neste filtro. Aprove uma venda e cadastre os percentuais para o borderô nascer.</p>`}
+    <div class="record-actions">
+      <button class="btn btn-gold btn-sm" data-action="bordero-print" ${!data || !data.rows.length ? "disabled" : ""}>Imprimir / PDF do borderô</button>
+      <button class="btn btn-ghost btn-sm" data-action="bordero-csv" ${!data || !data.rows.length ? "disabled" : ""}>Baixar planilha CSV</button>
+    </div>
+  </section>
+  <section class="card bordero-card" aria-label="Folha de pagamento por vendedor">
+    <h3>Folha de pagamento por vendedor</h3>
+    <p class="hint">Comissões já recebidas da administradora aguardando pagamento, com recibo para o vendedor assinar.</p>
+    <div class="toolbar commission-filters" aria-label="Folha: vendedor e período">
+      ${d.sellers.length ? `<select class="select-pill" id="pay-seller" aria-label="Vendedor da folha">${sellerOptions(folhaSellerId(), "Selecione o vendedor")}</select>` : ""}
+      <select class="select-pill" id="pay-month-scope" aria-label="Período da folha">
+        <option value="mes" ${S.payAllMonths ? "" : "selected"}>${esc(monthLabel(S.month))}</option>
+        <option value="todos" ${S.payAllMonths ? "selected" : ""}>Todos os meses</option>
+      </select>
+    </div>
+    ${loading ? `<p class="muted">Carregando a folha…</p>` : folha ? `
+      ${folha.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
+        <div><strong>${plural(folha.semValorCount, "comissão sem percentual", "comissões sem percentual")} fora da folha</strong>
+        <p>Cadastre o percentual do código na aba Comissões para ela entrar no pagamento.</p></div></div>` : ""}
+      <div class="bordero-totals">
+        <div><span>Total a pagar</span><strong>${fmtMoney(folha.totals.aPagar)}</strong></div>
+        <div><span>Já pago no período</span><strong>${fmtMoney(folha.totals.pagas)}</strong></div>
+        <div><span>Ainda a receber da administradora</span><strong>${fmtMoney(folha.totals.aReceber)}</strong></div>
+        <div><span>Repasse</span><strong>${fmtPercent(folha.seller.sharePercent)}</strong></div>
+      </div>
+      ${folha.aPagar.length ? `<div class="folha-rows">${folha.aPagar.map((r) => `
+        <div class="folha-row"><div class="who"><strong>${esc(r.clientName)}${r.isAdjustment ? " · ajuste de diferença" : ""}</strong>
+          <small>${esc(grupoCota(r))}${r.code ? " · Código " + r.code : ""} · carta ${fmtMoney(r.cardTotal)} · ${fmtPercent(r.percent)}</small></div>
+          <strong>${fmtMoney(r.sellerAmount)}</strong>
+          <button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(r.id)}">Ajustar valor</button></div>`).join("")}
+      </div>` : `<p class="muted">Nada a pagar para ${esc(folha.seller.name)} neste período${folha.pagas.length ? " — o recibo abaixo reimprime as comissões já pagas" : ""}.</p>`}
+      <div class="record-actions">
+        <button class="btn btn-gold btn-sm" data-action="folha-print" ${!folha.aPagar.length && !folha.pagas.length ? "disabled" : ""}>Imprimir / PDF do recibo</button>
+        <button class="btn btn-royal btn-sm" data-action="folha-pay-all" ${!folha.aPagar.length ? "disabled" : ""}>Marcar todas como pagas</button>
+      </div>` : `<p class="muted">Cadastre um vendedor na aba Equipe para montar a folha.</p>`}
+  </section>
+  ${repasseHtml()}`;
 }
 
 /* ============================================================
@@ -4211,7 +4593,9 @@ function bindScreen() {
     const action = el.dataset.action, id = el.dataset.id;
     try {
       switch (action) {
-        case "tab": S.tab = el.dataset.tab; renderApp(); window.scrollTo({ top: 0 }); break;
+        case "tab":
+          S.tab = el.dataset.tab === "bordero" && !isGestor() ? "painel" : el.dataset.tab;
+          renderApp(); window.scrollTo({ top: 0 }); break;
         case "toggle-sidebar": {
           const collapsed = prefGet("ss-sidebar") !== "collapsed";
           prefSet("ss-sidebar", collapsed ? "collapsed" : "expanded");
@@ -4403,6 +4787,30 @@ function bindScreen() {
           if (commission) commissionMarkModal(commission, "pay");
           break;
         }
+        case "bordero-print": printBordero(); break;
+        case "bordero-csv": downloadBorderoCsv(); break;
+        case "bordero-retry": S.borderoError = ""; invalidateBordero(); renderApp(); break;
+        case "folha-print": printFolha(); break;
+        case "folha-pay-all": payAllModal(); break;
+        case "commission-adjust": adjustCommissionModal(commissionById(id)); break;
+        case "commission-share-save": {
+          const input = document.getElementById("share-" + id);
+          const value = parsePercent(input ? input.value : "");
+          if (Number.isNaN(value) || (value !== null && (value < 0 || value > 100))) {
+            toast("Repasse inválido. Use um percentual de 0 a 100, ex.: 50.", true);
+            break;
+          }
+          el.disabled = true;
+          try {
+            const r = await put("/api/commission-share", { sellerId: id, percent: value });
+            invalidateBordero();
+            await refresh(true);
+            toast("Repasse salvo." + (r && r.recalculated
+              ? ` ${plural(r.recalculated, "comissão não paga recalculada", "comissões não pagas recalculadas")}.`
+              : ""));
+          } finally { el.disabled = false; }
+          break;
+        }
         case "commission-undo": {
           const commission = commissionById(id);
           confirmModal("Desfazer marcação",
@@ -4498,6 +4906,25 @@ function bindScreen() {
   const comMonthScope = $("#com-month-scope", app);
   if (comMonthScope) comMonthScope.addEventListener("change", () => {
     S.comAllMonths = comMonthScope.value === "todos";
+    renderApp();
+  });
+  /* Filtros do borderô/folha (só gestor; servidor também recusa os demais). */
+  const borFilters = [
+    ["#bor-seller", "borSeller"], ["#bor-team", "borTeam"], ["#bor-adm", "borAdm"],
+    ["#bor-code", "borCode"], ["#bor-status", "borStatus"], ["#pay-seller", "paySeller"]
+  ];
+  for (const [selector, key] of borFilters) {
+    const sel = $(selector, app);
+    if (sel) sel.addEventListener("change", () => { S[key] = sel.value; renderApp(); });
+  }
+  const borMonthScope = $("#bor-month-scope", app);
+  if (borMonthScope) borMonthScope.addEventListener("change", () => {
+    S.borAllMonths = borMonthScope.value === "todos";
+    renderApp();
+  });
+  const payMonthScope = $("#pay-month-scope", app);
+  if (payMonthScope) payMonthScope.addEventListener("change", () => {
+    S.payAllMonths = payMonthScope.value === "todos";
     renderApp();
   });
 }

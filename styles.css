@@ -2662,3 +2662,47 @@ body.tv-open{overflow:hidden}
   .commission-rates{grid-template-columns:repeat(auto-fit,minmax(82px,1fr))}
   .commission-filters .select-pill{flex:1 1 150px}
 }
+
+/* ---------- Borderô (só gestor): empresa, folha e repasse ---------- */
+.tabs.tabs-gestor{grid-template-columns:repeat(12,1fr)}
+.bordero-card{margin-top:16px}
+.bordero-card h3{margin:0 0 6px}
+.bordero-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
+.bordero-totals>div{border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;background:var(--card)}
+.bordero-totals span{display:block;font-size:12.5px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.bordero-totals strong{font-size:20px}
+.bordero-groups{display:grid;gap:8px;margin-bottom:6px}
+.bordero-group{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
+.folha-rows{display:grid;gap:8px;margin-bottom:6px}
+.folha-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px}
+.folha-row .who{flex:1 1 220px;min-width:0}
+.folha-row .who small{display:block;color:var(--muted)}
+.repasse-list{display:grid;gap:10px;margin-top:12px}
+.repasse-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
+.repasse-row .who{flex:1 1 200px;min-width:0}
+.repasse-row .who small{display:block;color:var(--muted)}
+.repasse-field{margin:0;width:130px}
+.repasse-field input{width:100%;text-align:center;font-weight:700}
+@media (max-width:760px){
+  .tabs.tabs-gestor{display:flex}
+  .bordero-totals{grid-template-columns:repeat(auto-fit,minmax(128px,1fr))}
+  .folha-row .btn{flex:1 1 140px;min-height:44px}
+  .repasse-field{flex:1 1 120px}
+  .repasse-row .btn{min-height:44px}
+}
+@media print{
+  .print-bordero-sheet .print-meta{margin-bottom:14px}
+  .print-bordero-sheet .print-meta th{width:24%}
+  .print-bordero-table th{width:auto;background:#0a1428;color:#f2cf5c;font-size:11.5px}
+  .print-bordero-table td{font-size:12px}
+  .print-bordero-table .num{text-align:right;white-space:nowrap}
+  .print-bordero-table tr.print-subtotal td{background:#fff3d6;font-weight:800;color:#4d3903}
+  .print-bordero-table tr.print-total td{background:#0a1428;color:#f2cf5c;font-weight:900;font-size:13.5px}
+  .print-bordero-table thead{display:table-header-group}
+  .print-bordero-table tr{break-inside:avoid}
+  .print-note{color:#3d4657;font-size:12.5px;margin:14px 0 0}
+  .print-sign{display:flex;gap:48px;margin-top:44px}
+  .print-sign>div{flex:1}
+  .print-sign span{display:block;border-top:1.5px solid #12233f;padding-top:6px}
+  .print-sign small{color:#5b6b82;font-size:12px}
+}

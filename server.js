@@ -858,6 +858,28 @@ function commissionCalc(sale) {
     ? round2(baseValue * percent / 100) : null;
   return { baseType: cfg.base, baseValue, cardTotal, cardNet, percent, amount };
 }
+/** Repasse do vendedor: percentual da comissão total que vai para ele,
+ *  editável pelo gestor por vendedor. Em branco = 100% (comportamento
+ *  original: o vendedor recebe a comissão inteira). */
+function sellerSharePercent(sellerId) {
+  const seller = db.sellers.find((x) => x.id === sellerId);
+  const n = seller ? num(seller.commissionSharePercent) : null;
+  return n !== null && n >= 0 && n <= 100 ? n : 100;
+}
+function sellerAmountFor(amount, sellerId) {
+  if (amount === null || amount === undefined) return null;
+  return round2(amount * sellerSharePercent(sellerId) / 100);
+}
+/** Completa sellerPercent/sellerAmount de comissão (nova ou antiga). */
+function withSellerShare(commission) {
+  if (commission.sellerAmount === undefined || commission.sellerAmount === null) {
+    commission.sellerPercent = sellerSharePercent(commission.sellerId);
+    commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
+  } else if (commission.sellerPercent === undefined) {
+    commission.sellerPercent = sellerSharePercent(commission.sellerId);
+  }
+  return commission;
+}
 function commissionSnapshot(sale) {
   const lead = db.leads.find((l) => l.id === sale.leadId);
   const adm = db.administradoras.find((a) => a.id === sale.administradoraId);
@@ -877,7 +899,7 @@ function commissionSnapshot(sale) {
 function createCommissionForSale(sale, atIso) {
   if (!sale || sale.isTest) return null;
   if (!Array.isArray(db.commissions)) db.commissions = [];
-  const active = db.commissions.find((c) => c.saleId === sale.id && c.status !== 'cancelada');
+  const active = db.commissions.find((c) => c.saleId === sale.id && c.status !== 'cancelada' && !c.isAdjustment);
   if (active) return active;
   const commission = {
     id: uid(), saleId: sale.id, ...commissionSnapshot(sale),
@@ -887,8 +909,10 @@ function createCommissionForSale(sale, atIso) {
     receivedAt: null, receivedBy: null,
     paidAt: null, paidBy: null,
     cancelledAt: null, cancelReason: '',
+    manualAmount: false, manualSellerAmount: false, adjustments: [],
     updatedAt: nowIso(),
   };
+  withSellerShare(commission);
   db.commissions.push(commission);
   return commission;
 }
@@ -896,28 +920,41 @@ function createCommissionForSale(sale, atIso) {
  *  histórico (se já estava recebida/paga, as datas ficam registradas). */
 function cancelCommissionForSale(sale, reason) {
   if (!sale || sale.isTest || !Array.isArray(db.commissions)) return null;
-  const active = db.commissions.find((c) => c.saleId === sale.id && c.status !== 'cancelada');
-  if (!active) return null;
-  active.status = 'cancelada';
-  active.cancelledAt = nowIso();
-  active.cancelReason = capStr(reason, 2000, 'Motivo do cancelamento')
-    || 'Venda deixou de estar aprovada.';
-  active.updatedAt = nowIso();
-  return active;
+  const actives = db.commissions.filter((c) => c.saleId === sale.id && c.status !== 'cancelada');
+  if (!actives.length) return null;
+  for (const active of actives) {
+    active.status = 'cancelada';
+    active.cancelledAt = nowIso();
+    active.cancelReason = capStr(reason, 2000, 'Motivo do cancelamento')
+      || 'Venda deixou de estar aprovada.';
+    active.updatedAt = nowIso();
+  }
+  return actives.find((c) => !c.isAdjustment) || actives[0];
 }
 /** Percentual/base mudou: recalcula só "a receber" de venda aprovada. */
 function recalcPendingCommissions() {
   let changed = 0;
   for (const commission of db.commissions || []) {
-    if (commission.status !== 'a_receber') continue;
+    if (commission.status !== 'a_receber' || commission.isAdjustment) continue;
     const sale = db.sales.find((s) => s.id === commission.saleId);
     if (!sale || sale.isTest || sale.status !== 'aprovada') continue;
     const before = JSON.stringify([commission.percent, commission.amount,
-      commission.baseType, commission.baseValue, commission.code]);
-    Object.assign(commission, commissionSnapshot(sale), commissionCalc(sale));
+      commission.baseType, commission.baseValue, commission.code, commission.sellerAmount]);
+    const calc = commissionCalc(sale);
+    Object.assign(commission, commissionSnapshot(sale), calc);
+    /* Ajuste manual do gestor não é sobrescrito por percentual/base novo. */
+    if (commission.manualAmount && commission.manualAmountValue !== undefined) {
+      commission.amount = commission.manualAmountValue;
+    }
+    commission.sellerPercent = sellerSharePercent(commission.sellerId);
+    if (!(commission.manualSellerAmount && commission.manualSellerAmountValue !== undefined)) {
+      commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
+    } else {
+      commission.sellerAmount = commission.manualSellerAmountValue;
+    }
     commission.updatedAt = nowIso();
     const after = JSON.stringify([commission.percent, commission.amount,
-      commission.baseType, commission.baseValue, commission.code]);
+      commission.baseType, commission.baseValue, commission.code, commission.sellerAmount]);
     if (before !== after) changed += 1;
   }
   return changed;
@@ -931,6 +968,7 @@ function backfillCommissions() {
     if (db.commissions.some((c) => c.saleId === sale.id)) continue;
     createCommissionForSale(sale, (sale.review && sale.review.at) || sale.updatedAt);
   }
+  for (const commission of db.commissions || []) withSellerShare(commission);
 }
 
 // ------------------------------------------------------------ estado / KPIs
@@ -1325,7 +1363,12 @@ function buildState(user, month) {
        e vendedor veem nome/equipe/meta/foto p/ ranking e filtros. */
     sellers: isGestor(user) ? db.sellers
       : db.sellers.map((seller) => {
-        const { email, phone, ...rest } = seller;
+        const { email, phone, commissionSharePercent, ...rest } = seller;
+        /* Repasse é valor de gestão: só o gestor e o próprio vendedor. */
+        if (user.sellerId && seller.id === user.sellerId
+          && commissionSharePercent !== undefined) {
+          rest.commissionSharePercent = commissionSharePercent;
+        }
         return rest;
       }),
     teams: db.teams,
@@ -2681,8 +2724,16 @@ route('POST', '/api/commissions/:id/undo', (req, res, body, params) => {
     /* Voltou a "a receber": recalcula pelo percentual/base vigentes
        (enquanto recebida, o valor estava congelado). */
     const sale = db.sales.find((x) => x.id === commission.saleId);
-    if (sale && !sale.isTest) {
+    if (sale && !sale.isTest && !commission.isAdjustment) {
       Object.assign(commission, commissionSnapshot(sale), commissionCalc(sale));
+      if (commission.manualAmount && commission.manualAmountValue !== undefined) {
+        commission.amount = commission.manualAmountValue;
+      }
+      commission.sellerPercent = sellerSharePercent(commission.sellerId);
+      commission.sellerAmount = commission.manualSellerAmount
+        && commission.manualSellerAmountValue !== undefined
+        ? commission.manualSellerAmountValue
+        : sellerAmountFor(commission.amount, commission.sellerId);
     }
   } else {
     throw new HttpError(409, 'Esta comissão não tem marcação para desfazer.');
@@ -2690,6 +2741,274 @@ route('POST', '/api/commissions/:id/undo', (req, res, body, params) => {
   commission.updatedAt = nowIso();
   saveDb();
   return commission;
+});
+
+
+/* ============================================================
+   BORDERÔ — SÓ DO GESTOR (correção do Flavio em 2026-12-12)
+   Administrativo e vendedor não veem a aba e o servidor recusa
+   (403) borderô da empresa, folha do vendedor, repasse, ajuste
+   manual e pagamento em lote. Comissões continua como está.
+   ============================================================ */
+function requireGestorBordero(user) {
+  requireRole(user, ['gestor'],
+    'O borderô é só do gestor. Administrativo e vendedor não têm acesso.');
+}
+function borderoRow(c) {
+  withSellerShare(c);
+  const lead = db.leads.find((l) => l.id === c.leadId);
+  const seller = db.sellers.find((x) => x.id === c.sellerId);
+  return {
+    id: c.id, saleId: c.saleId, sellerId: c.sellerId,
+    sellerName: seller ? seller.name : '—',
+    teamId: c.teamId || (seller ? seller.teamId : null),
+    clientName: (lead && lead.name) || c.clientName || 'Cliente',
+    administradoraId: c.administradoraId,
+    administradoraName: c.administradoraName || '',
+    group: c.group || '', quota: c.quota || '', code: c.code || null,
+    cardTotal: c.cardTotal, cardNet: c.cardNet,
+    baseType: c.baseType, baseValue: c.baseValue,
+    percent: c.percent, amount: c.amount,
+    sellerPercent: c.sellerPercent, sellerAmount: c.sellerAmount,
+    status: c.status, saleDate: c.saleDate, month: c.month,
+    receivedAt: c.receivedAt, paidAt: c.paidAt,
+    isAdjustment: !!c.isAdjustment,
+    adjustmentReason: c.adjustmentReason || '',
+    manualAmount: !!c.manualAmount,
+  };
+}
+function borderoFilter(query) {
+  const month = str(query.get('month')).slice(0, 7);
+  const allMonths = query.get('allMonths') === '1';
+  return {
+    month: /^\d{4}-\d{2}$/.test(month) ? month : todaySP().slice(0, 7),
+    allMonths,
+    sellerId: str(query.get('sellerId')),
+    teamId: str(query.get('teamId')),
+    administradoraId: str(query.get('administradoraId')),
+    code: str(query.get('code')),
+    status: str(query.get('status')),
+  };
+}
+function borderoRows(f) {
+  return (db.commissions || []).filter((c) => {
+    const teamId = c.teamId
+      || ((db.sellers.find((x) => x.id === c.sellerId) || {}).teamId || null);
+    return (f.allMonths || c.month === f.month)
+      && (!f.sellerId || c.sellerId === f.sellerId)
+      && (!f.teamId || teamId === f.teamId)
+      && (!f.administradoraId || c.administradoraId === f.administradoraId)
+      && (!f.code || String(c.code || '') === f.code)
+      && (!f.status || c.status === f.status);
+  }).map(borderoRow)
+    .sort((a, b) => a.sellerName.localeCompare(b.sellerName, 'pt-BR')
+      || String(a.saleDate || '').localeCompare(String(b.saleDate || ''))
+      || a.clientName.localeCompare(b.clientName, 'pt-BR'));
+}
+const sumRows = (rows, key) => round2(rows.reduce((t, r) => t + (Number(r[key]) || 0), 0));
+
+/** Borderô da empresa: só comissões com valor e não canceladas. */
+route('GET', '/api/bordero', (req, res, body, params, query) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const f = borderoFilter(query);
+  const filtered = borderoRows(f);
+  const rows = filtered.filter((r) => r.status !== 'cancelada' && r.amount !== null && r.amount !== undefined);
+  const semValor = filtered.filter((r) => r.status !== 'cancelada'
+    && (r.amount === null || r.amount === undefined));
+  const bySeller = new Map();
+  for (const r of rows) {
+    const g = bySeller.get(r.sellerId) || {
+      sellerId: r.sellerId, sellerName: r.sellerName, rows: [],
+      cardTotal: 0, amount: 0, sellerAmount: 0,
+    };
+    g.rows.push(r);
+    g.cardTotal = round2(g.cardTotal + (Number(r.cardTotal) || 0));
+    g.amount = round2(g.amount + (Number(r.amount) || 0));
+    g.sellerAmount = round2(g.sellerAmount + (Number(r.sellerAmount) || 0));
+    bySeller.set(r.sellerId, g);
+  }
+  const adm = f.administradoraId
+    ? db.administradoras.find((a) => a.id === f.administradoraId) : null;
+  return {
+    filter: f,
+    administradoraName: adm ? adm.name : 'Todas as administradoras',
+    groups: [...bySeller.values()],
+    rows,
+    semValorCount: semValor.length,
+    semValor: semValor.map((r) => ({ id: r.id, clientName: r.clientName, sellerName: r.sellerName, code: r.code })),
+    totals: {
+      count: rows.length,
+      cardTotal: sumRows(rows, 'cardTotal'),
+      amount: sumRows(rows, 'amount'),
+      sellerAmount: sumRows(rows, 'sellerAmount'),
+    },
+  };
+});
+
+/** Folha/recibo de um vendedor no período: a pagar = recebidas. */
+route('GET', '/api/bordero/folha', (req, res, body, params, query) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const sellerId = str(query.get('sellerId'));
+  const seller = sellerId ? db.sellers.find((x) => x.id === sellerId) : null;
+  if (!seller) throw bad('Selecione o vendedor da folha de pagamento.');
+  const f = borderoFilter(query);
+  const all = borderoRows({ ...f, sellerId, teamId: '', administradoraId: '', code: '', status: '' });
+  const aPagar = all.filter((r) => r.status === 'recebida' && r.sellerAmount !== null && r.sellerAmount !== undefined);
+  const pagas = all.filter((r) => r.status === 'paga');
+  const aReceber = all.filter((r) => r.status === 'a_receber');
+  const semValor = all.filter((r) => r.status !== 'cancelada'
+    && (r.amount === null || r.amount === undefined));
+  return {
+    filter: f,
+    seller: {
+      id: seller.id, name: seller.name,
+      commissionSharePercent: seller.commissionSharePercent ?? null,
+      sharePercent: sellerSharePercent(seller.id),
+    },
+    aPagar, pagas, aReceber,
+    semValorCount: semValor.length,
+    totals: {
+      aPagarCount: aPagar.length,
+      aPagar: sumRows(aPagar, 'sellerAmount'),
+      aPagarCardTotal: sumRows(aPagar, 'cardTotal'),
+      pagas: sumRows(pagas, 'sellerAmount'),
+      aReceber: sumRows(aReceber, 'sellerAmount'),
+    },
+  };
+});
+
+/** Repasse por vendedor: só o gestor edita; recalcula não pagas. */
+route('PUT', '/api/commission-share', (req, res, body) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const seller = findOr404(db.sellers, str(body.sellerId), 'Vendedor');
+  const value = numField(body.percent, 'Percentual de repasse', { max: 100 });
+  seller.commissionSharePercent = value === null ? null
+    : Math.round(value * 10000) / 10000;
+  let recalculated = 0;
+  for (const c of db.commissions || []) {
+    if (c.sellerId !== seller.id || c.status === 'paga' || c.status === 'cancelada') continue;
+    if (c.manualSellerAmount && c.manualSellerAmountValue !== undefined) continue;
+    const before = c.sellerAmount;
+    c.sellerPercent = sellerSharePercent(seller.id);
+    c.sellerAmount = sellerAmountFor(c.amount, seller.id);
+    if (before !== c.sellerAmount) { recalculated += 1; c.updatedAt = nowIso(); }
+  }
+  saveDb();
+  return {
+    sellerId: seller.id,
+    commissionSharePercent: seller.commissionSharePercent,
+    sharePercent: sellerSharePercent(seller.id),
+    recalculated,
+  };
+});
+
+/** Ajuste manual do gestor numa venda, com motivo obrigatório.
+ *  A receber/recebida: aplica na hora. Paga: fica congelada e o
+ *  ajuste vira lançamento de diferença (a receber) no mês atual. */
+route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const commission = findOr404(db.commissions || [], params.id, 'Comissão');
+  if (commission.status === 'cancelada') {
+    throw new HttpError(409, 'Comissão cancelada não pode ser ajustada.');
+  }
+  const reason = capStr(body.reason, 2000, 'Motivo do ajuste');
+  if (!reason) throw bad('Informe o motivo do ajuste da comissão.');
+  const amount = numField(body.amount, 'Valor da comissão');
+  if (amount === null) throw bad('Informe o novo valor da comissão.');
+  const sellerAmountIn = numField(body.sellerAmount, 'Valor do vendedor');
+  withSellerShare(commission);
+  const newAmount = round2(amount);
+  const newSellerAmount = sellerAmountIn === null
+    ? sellerAmountFor(newAmount, commission.sellerId) : round2(sellerAmountIn);
+  const entry = {
+    at: nowIso(), by: user.id, reason,
+    fromAmount: commission.amount, toAmount: newAmount,
+    fromSellerAmount: commission.sellerAmount, toSellerAmount: newSellerAmount,
+    status: commission.status,
+  };
+  if (!Array.isArray(commission.adjustments)) commission.adjustments = [];
+  if (commission.status === 'paga') {
+    const diffAmount = round2(newAmount - (Number(commission.amount) || 0));
+    const diffSeller = round2(newSellerAmount - (Number(commission.sellerAmount) || 0));
+    if (diffAmount === 0 && diffSeller === 0) {
+      throw bad('O ajuste não gera diferença: os valores são os mesmos da comissão já paga.');
+    }
+    const diff = {
+      ...commission,
+      id: uid(),
+      amount: diffAmount, sellerAmount: diffSeller,
+      status: 'a_receber',
+      month: todaySP().slice(0, 7),
+      createdAt: nowIso(), updatedAt: nowIso(),
+      receivedAt: null, receivedBy: null, paidAt: null, paidBy: null,
+      cancelledAt: null, cancelReason: '',
+      isAdjustment: true, adjustmentOf: commission.id,
+      adjustmentReason: reason,
+      manualAmount: true, manualAmountValue: diffAmount,
+      manualSellerAmount: true, manualSellerAmountValue: diffSeller,
+      adjustments: [entry],
+    };
+    commission.adjustments.push({ ...entry, differenceId: diff.id });
+    commission.updatedAt = nowIso();
+    db.commissions.push(diff);
+    saveDb();
+    return { adjusted: commission, difference: diff };
+  }
+  commission.amount = newAmount;
+  commission.sellerAmount = newSellerAmount;
+  commission.sellerPercent = sellerSharePercent(commission.sellerId);
+  commission.manualAmount = true;
+  commission.manualAmountValue = newAmount;
+  commission.manualSellerAmount = sellerAmountIn !== null;
+  commission.manualSellerAmountValue = sellerAmountIn !== null ? newSellerAmount : undefined;
+  commission.adjustmentReason = reason;
+  commission.adjustments.push(entry);
+  commission.updatedAt = nowIso();
+  saveDb();
+  return { adjusted: commission, difference: null };
+});
+
+/** Marcar todas as recebidas da folha como pagas, com data. Só gestor. */
+route('POST', '/api/commissions/pay-all', (req, res, body) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const seller = findOr404(db.sellers, str(body.sellerId), 'Vendedor');
+  const ids = Array.isArray(body.ids) ? body.ids.map((x) => str(x)).filter(Boolean) : [];
+  if (!ids.length) throw bad('Nenhuma comissão selecionada para pagar.');
+  if (ids.length > 500) throw bad('Comissões demais de uma vez. Filtre um período menor.');
+  const paidAt = commissionDate(body);
+  const rows = ids.map((id) => findOr404(db.commissions || [], id, 'Comissão'));
+  for (const c of rows) {
+    if (c.sellerId !== seller.id) {
+      throw new HttpError(409, 'A folha tem comissão de outro vendedor. Atualize a tela e tente de novo.');
+    }
+    if (c.status !== 'recebida') {
+      throw new HttpError(409,
+        'Só comissão recebida da administradora pode ser paga ao vendedor. Atualize a folha e tente de novo.');
+    }
+    withSellerShare(c);
+    if (c.sellerAmount === null || c.sellerAmount === undefined) {
+      throw new HttpError(409,
+        'Há comissão sem valor na folha. Cadastre o percentual do código antes de pagar.');
+    }
+    if (c.receivedAt && paidAt < c.receivedAt) {
+      throw bad('A data do pagamento não pode ser anterior ao recebimento de uma das comissões.');
+    }
+  }
+  let total = 0;
+  for (const c of rows) {
+    c.status = 'paga';
+    c.paidAt = paidAt;
+    c.paidBy = user.id;
+    c.updatedAt = nowIso();
+    total = round2(total + (Number(c.sellerAmount) || 0));
+  }
+  saveDb();
+  return { paid: rows.length, total, paidAt, sellerId: seller.id };
 });
 
 // ------------------------------------------------------------- HTTP / static

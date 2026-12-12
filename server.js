@@ -183,7 +183,7 @@ function seedDemo(db) {
   const sale = {
     id: uid(), leadId: lead.id, sellerId: sellers[0].id, value: 500000, segment: 'imoveis',
     date: today, group: 'DEMO-1', quota: '001', administradoraId: db.administradoras[0].id,
-    bidPercent: 30, bidValue: 150000, dm: 0, entryValue: 10000,
+    code: 4, bidPercent: 30, bidValue: 150000, netCredit: 350000, dm: 0, entryValue: 10000,
     installmentOriginal: 3200, installmentReduced: 2400, status: 'aprovada',
     review: { by: 'demo', at: nowIso(), reason: '', checklist: { docs: true, preCheck: true, payment: true, receipt: true } },
     preCheckPending: false, createdAt: nowIso(), updatedAt: nowIso(),
@@ -270,6 +270,15 @@ function loadDb() {
   const base = emptyDb();
   for (const key of Object.keys(base)) if (db[key] === undefined) db[key] = base[key];
   if (!db.settings || typeof db.settings.companyGoal !== 'number') db.settings = base.settings;
+  /* Vendas antigas sem carta líquida: calcula pela fórmula (carta
+   * contratada − lance embutido) sem travar nada; persiste no próximo save. */
+  for (const sale of db.sales) {
+    if (sale && !sale.isTest && (sale.netCredit === undefined || sale.netCredit === null)
+      && num(sale.value) > 0) {
+      sale.netCredit = Math.max(0,
+        Math.round((num(sale.value) - (num(sale.bidValue) || 0)) * 100) / 100);
+    }
+  }
   if (!Number.isInteger(db.celebrationSeq) || db.celebrationSeq < 0) db.celebrationSeq = 0;
 }
 
@@ -441,12 +450,11 @@ function closingMissing(lead, sale) {
   if (!adminId || !db.administradoras.some((a) => a.id === adminId)) missing.push('administradora');
   const bid = num(sale.bidPercent);
   if (!(bid > 0 && bid <= 100)) missing.push('lance (%)');
-  if (num(sale.dm) === null || num(sale.dm) < 0) missing.push('DM');
   if (num(sale.entryValue) === null || num(sale.entryValue) < 0) missing.push('valor de entrada');
   if (!(num(sale.installmentOriginal) > 0)) missing.push('parcela original');
   if (!(num(sale.installmentReduced) > 0)) missing.push('parcela reduzida');
   if (!isDateStr(sale.date)) missing.push('data da venda');
-  if (!(num(sale.value) > 0)) missing.push('valor da venda');
+  if (!(num(sale.value) > 0)) missing.push('carta contratada (valor da venda)');
   for (const key of REQUIRED_DOC_KEYS) {
     if (!documentOf(lead.id, key)) {
       missing.push(`${docCategory(key).label.toLowerCase()} fixado`);
@@ -604,15 +612,35 @@ function newLead(body, user) {
   return lead;
 }
 
+/** Código da tabela/comissão (COD 1 a 7): vazio é aceito (venda antiga
+ *  sem código não trava), qualquer outro valor é recusado. */
+function codeOrNull(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const n = typeof value === 'string' && /^[1-7]$/.test(value.trim())
+    ? Number(value.trim()) : value;
+  if (!Number.isInteger(n) || n < 1 || n > 7) {
+    throw bad('Código inválido. Selecione de Código 1 a Código 7.');
+  }
+  return n;
+}
+
 /** Campos de fechamento vindos do corpo (venda nova, edição ou reenvio). */
 const SALE_NUM_LABELS = {
-  value: 'Valor da venda', bidValue: 'Valor do lance', dm: 'DM',
+  value: 'Carta contratada', bidValue: 'Valor do lance', dm: 'DM',
   entryValue: 'Valor de entrada', installmentOriginal: 'Parcela original',
   installmentReduced: 'Parcela reduzida',
 };
+/** Carta líquida automática: carta contratada − lance embutido.
+ *  Sem lance, o cliente pega a carta inteira. null se ainda não há carta. */
+function autoNetCredit(sale) {
+  if (!(num(sale.value) > 0)) return null;
+  return Math.max(0, Math.round((num(sale.value) - (num(sale.bidValue) || 0)) * 100) / 100);
+}
 function applySaleFields(sale, body, lead) {
   // Ausência (undefined) preserva; null explícito volta a "faltando" na trava
-  // (DM/entrada zerados de propósito são aceitos, ausentes não).
+  // (entrada zerada de propósito é aceita, ausente não; DM saiu da
+  // tela/trava a pedido do Flavio — dado antigo com DM continua aceito.)
   for (const key of Object.keys(SALE_NUM_LABELS)) {
     if (body[key] !== undefined) sale[key] = numField(body[key], SALE_NUM_LABELS[key]);
   }
@@ -628,10 +656,32 @@ function applySaleFields(sale, body, lead) {
   if (body.group !== undefined) sale.group = capStr(body.group, 64, 'Grupo');
   if (body.quota !== undefined) sale.quota = capStr(body.quota, 64, 'Cota');
   if (body.administradoraId !== undefined) sale.administradoraId = str(body.administradoraId) || null;
+  if (body.code !== undefined) sale.code = codeOrNull(body.code);
   // preCheckPending NUNCA vem do cliente: deriva do áudio fixado/revisão.
-  // Lance recalculado no servidor: percentual x valor da venda.
+  // Lance recalculado no servidor: percentual x carta contratada.
   if (num(sale.bidPercent) > 0 && num(sale.value) > 0) {
     sale.bidValue = Math.round(sale.value * sale.bidPercent) / 100;
+  }
+  /* Carta líquida que o cliente pega: automática (contratada − lance
+   * embutido), mas editável manualmente quando a administradora informa
+   * outro líquido. Valor manual diferente da fórmula fica marcado
+   * (netCreditManual) e não é sobrescrito ao mudar carta/lance; apagar o
+   * campo volta para a fórmula. Venda antiga sem líquida ganha a fórmula. */
+  if (body.netCredit !== undefined) {
+    const manual = numField(body.netCredit, 'Carta líquida');
+    if (manual === null) {
+      sale.netCreditManual = false;
+      sale.netCredit = autoNetCredit(sale);
+    } else {
+      sale.netCredit = manual;
+      sale.netCreditManual = manual !== autoNetCredit(sale);
+    }
+  } else if (!sale.netCreditManual) {
+    sale.netCredit = autoNetCredit(sale);
+  }
+  if (sale.netCredit !== null && sale.netCredit !== undefined
+    && num(sale.value) > 0 && sale.netCredit > num(sale.value)) {
+    throw bad('Carta líquida não pode ser maior que a carta contratada. Confira os valores.');
   }
   return sale;
 }
@@ -1252,8 +1302,8 @@ const FICHA_LEAD_KEYS = [
   'segment', 'credit', 'administradoraId', 'group', 'quota', 'notes',
 ];
 const FICHA_SALE_KEYS = [
-  'value', 'segment', 'date', 'group', 'quota', 'administradoraId',
-  'bidPercent', 'dm', 'entryValue', 'installmentOriginal', 'installmentReduced',
+  'value', 'netCredit', 'segment', 'date', 'group', 'quota', 'administradoraId',
+  'code', 'bidPercent', 'entryValue', 'installmentOriginal', 'installmentReduced',
 ];
 /* Completar cadastro (RG, nascimento, endereço...) não reabre a aprovação. */
 const FICHA_NON_CRITICAL_LEAD_KEYS = new Set([
@@ -1603,7 +1653,7 @@ route('POST', '/api/sales/test', (req, res, body) => {
     clientName: capStr(body.clientName, 160, 'Cliente de teste') || 'Cliente de teste',
     segment: enumOr(body.segment, SEGMENTS, 'veiculos', 'Segmento'),
     date: todaySP(), group: '', quota: '', administradoraId: null,
-    bidPercent: null, bidValue: null, dm: null, entryValue: null,
+    code: null, bidPercent: null, bidValue: null, netCredit: null, dm: null, entryValue: null,
     installmentOriginal: null, installmentReduced: null,
     status: 'aprovada', isTest: true, preCheckPending: false,
     review: {
@@ -1643,7 +1693,7 @@ route('POST', '/api/sales', (req, res, body) => {
     id: uid(), leadId: lead.id,
     sellerId: isVendedor(user) ? user.sellerId : (str(body.sellerId) || lead.sellerId),
     value: null, segment: lead.segment, date: '', group: lead.group, quota: lead.quota,
-    administradoraId: lead.administradoraId, bidPercent: null, bidValue: null,
+    administradoraId: lead.administradoraId, code: null, bidPercent: null, bidValue: null, netCredit: null,
     dm: null, entryValue: null, installmentOriginal: null, installmentReduced: null,
     status: 'aguardando', review: null, preCheckPending: !hasPreCheckAudio(lead.id),
     createdAt: nowIso(), updatedAt: nowIso(),

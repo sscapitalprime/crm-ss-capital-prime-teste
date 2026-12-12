@@ -14,6 +14,29 @@ const MARITAL = { solteiro: "Solteiro(a)", casado: "Casado(a)", uniao_estavel: "
 const ROLES = { gestor: "Gestor", administrativo: "Administrativo", vendedor: "Vendedor" };
 const ACTIVITY_TYPES = { ligacao: "Ligação", whatsapp: "WhatsApp", reuniao: "Reunião", visita: "Visita" };
 const SALE_STATUS = { aguardando: ["Aguardando o administrativo", "badge-warn"], aprovada: ["Aprovada", "badge-ok"], devolvida: ["Devolvida", "badge-bad"] };
+/* Código da tabela/comissão: COD 1 a 7, cada um uma comissão diferente.
+   Vai no fechamento e em destaque na ficha, p/ o administrativo preencher
+   na administradora sem errar. Vazio = venda antiga sem código (não trava). */
+const SALE_CODES = { 1: "Código 1", 2: "Código 2", 3: "Código 3", 4: "Código 4", 5: "Código 5", 6: "Código 6", 7: "Código 7" };
+const saleCodeLabel = (code) => (SALE_CODES[code] || "");
+/* Carta total/contratada = sale.value. Carta líquida = o que o cliente
+   pega: contratada − lance embutido (automática, editável manualmente).
+   Venda antiga sem líquida salva calcula pela fórmula, sem travar. */
+const autoNetCredit = (value, bidPercent) => {
+  const v = Number(value) || 0;
+  if (!(v > 0)) return null;
+  const bid = Math.round(v * (Number(bidPercent) || 0)) / 100;
+  return Math.max(0, Math.round((v - bid) * 100) / 100);
+};
+const saleNetCredit = (sale) => {
+  if (!sale) return null;
+  if (sale.netCredit != null) return Number(sale.netCredit);
+  if (!(Number(sale.value) > 0)) return null;
+  return Math.max(0, Math.round((Number(sale.value) - (Number(sale.bidValue) || 0)) * 100) / 100);
+};
+const saleCodeOptions = (selected) => `<option value="">Selecione o código</option>`
+  + Object.entries(SALE_CODES).map(([v, label]) =>
+    `<option value="${v}" ${String(selected || "") === v ? "selected" : ""}>${label}</option>`).join("");
 const TABS = [
   ["painel", "Painel"], ["gamificacao", "Gamificação"], ["graficos", "Gráficos"], ["leads", "Leads"],
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
@@ -2434,7 +2457,7 @@ function saleCardHtml(sale, opts) {
     <div class="record-meta">
       <span class="badge ${statusCls}">${esc(statusLabel)}</span>
       <span class="badge badge-royal">${esc(SEGMENTS[sale.segment] || sale.segment || "")}</span>
-      ${sale.isTest ? `<span class="badge badge-test">Sem documentos · só para testar a Gamificação</span>` : `<span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}</span>`}
+      ${sale.isTest ? `<span class="badge badge-test">Sem documentos · só para testar a Gamificação</span>` : `<span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}${saleCodeLabel(sale.code) ? " · " + esc(saleCodeLabel(sale.code)) : ""}</span>`}
       <span class="badge badge-gray">1 cota</span>
       ${sale.isTest ? "" : sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem fixada</span>`}
       ${!sale.isTest && sale.leadId ? (missingRequiredDocs(sale.leadId).length
@@ -2442,8 +2465,10 @@ function saleCardHtml(sale, opts) {
         : `<span class="badge badge-ok">✓ Documentos 4/4</span>`) : ""}
     </div>
     <dl class="kv">
-      <div><dt>Lance</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
-      <div><dt title="DM: valor combinado na proposta, quando houver">DM</dt><dd>${sale.dm == null ? "—" : fmtMoney(sale.dm)}</dd></div>
+      ${sale.isTest ? "" : `<div><dt>Código (COD)</dt><dd>${saleCodeLabel(sale.code) ? `<strong class="sale-code">${esc(saleCodeLabel(sale.code))}</strong>` : "—"}</dd></div>
+      <div><dt>Carta total / contratada</dt><dd>${fmtMoney(sale.value)}</dd></div>
+      <div><dt>Carta líquida (cliente pega)</dt><dd><strong class="sale-net">${saleNetCredit(sale) == null ? "—" : fmtMoney(saleNetCredit(sale))}</strong></dd></div>`}
+      <div><dt>Lance embutido</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
       <div><dt>Entrada</dt><dd>${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
       <div><dt>Parcela original</dt><dd>${fmtMoney(sale.installmentOriginal)}</dd></div>
       <div><dt>Parcela reduzida</dt><dd>${fmtMoney(sale.installmentReduced)}</dd></div>
@@ -2561,7 +2586,8 @@ function saleFormModal(sale, presetLeadId) {
   const leadOpts = `<option value="">Selecione o cliente (lead)</option>` + (D().leads || []).map((l) =>
     `<option value="${esc(l.id)}" ${l.id === leadId ? "selected" : ""}>${esc(l.name)}${l.credit ? " · crédito " + fmtMoney(l.credit) : ""}</option>`).join("");
   const bid = Number(s.bidPercent) || 30;
-  const bidChoice = [30, 40, 50].includes(bid) ? String(bid) : "outro";
+  const bidChoice = [25, 30, 40, 50].includes(bid) ? String(bid) : "outro";
+  const initialNet = sale ? saleNetCredit(s) : autoNetCredit(lead && lead.credit, bid);
   const root = openModal(sale ? "Editar venda" : "Fechamento ganho",
     "Venda vinculada ao cliente, sem venda avulsa. Ao salvar, ela vai para a conferência do administrativo.",
     `<form id="sale-form" novalidate>
@@ -2569,23 +2595,25 @@ function saleFormModal(sale, presetLeadId) {
     <div class="form-grid">
       ${field("Cliente (lead)", selectIn("vf-lead", leadOpts), { id: "vf-lead", required: true })}
       ${field("Vendedor", selectIn("vf-seller", sellerOptions(s.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor")), { id: "vf-seller", required: true })}
-      ${field("Valor da venda / crédito (R$)", moneyIn("vf-value", s.value || (lead && lead.credit)), { id: "vf-value", money: true, required: true })}
+      ${field("Carta total / contratada (R$)", moneyIn("vf-value", s.value || (lead && lead.credit)), { id: "vf-value", money: true, required: true, help: "É a carta que está sendo vendida. A carta líquida do cliente sai dela menos o lance embutido." })}
       ${field("Segmento", selectIn("vf-segment", optionsHtml(SEGMENTS, s.segment || (lead && lead.segment) || "veiculos")), { id: "vf-segment" })}
       ${field("Data da venda", dateIn("vf-date", s.date || todaySP()), { id: "vf-date", required: true })}
       ${field("Administradora", selectIn("vf-adm", admOptions(s.administradoraId || (lead && lead.administradoraId))), { id: "vf-adm", required: true })}
       ${field("Grupo", textIn("vf-group", s.group || (lead && lead.group), "Ex.: 1234"), { id: "vf-group", required: true })}
       ${field("Cota", textIn("vf-quota", s.quota || (lead && lead.quota), "Ex.: 056"), { id: "vf-quota", required: true })}
-      <div class="form-section">Lance</div>
-      <div class="field full"><label>Lance ofertado</label>
-        <div class="radio-cards" role="radiogroup" aria-label="Percentual de lance">
-          ${[30, 40, 50].map((p) => `<label class="radio-card"><input type="radio" name="vf-bid" value="${p}" ${bidChoice === String(p) ? "checked" : ""}><span>${p}%</span></label>`).join("")}
-          <label class="radio-card"><input type="radio" name="vf-bid" value="outro" ${bidChoice === "outro" ? "checked" : ""}><span>Outro %</span></label>
+      ${field("Código (COD)", selectIn("vf-code", saleCodeOptions(s.code)), { id: "vf-code", help: "Código 1 a 7 da tabela (cada código é uma comissão). Aparece em destaque na ficha cadastral para o administrativo preencher na administradora sem errar." })}
+      <div class="form-section">Lance embutido — quanto o cliente pega</div>
+      <div class="field full"><label>Lance embutido</label>
+        <div class="radio-cards" role="radiogroup" aria-label="Percentual de lance embutido">
+          ${[25, 30, 40, 50].map((p) => `<label class="radio-card"><input type="radio" name="vf-bid" value="${p}" ${bidChoice === String(p) ? "checked" : ""}><span><strong>${p}%</strong><small class="radio-net" id="vf-net-${p}">cliente pega —</small></span></label>`).join("")}
+          <label class="radio-card"><input type="radio" name="vf-bid" value="outro" ${bidChoice === "outro" ? "checked" : ""}><span><strong>Outro %</strong><small class="radio-net">digite ao lado</small></span></label>
         </div></div>
       ${field("Outro percentual (%)", `<input id="vf-bid-custom" type="number" min="0" step="0.1" value="${bidChoice === "outro" ? esc(bid) : ""}" placeholder="Ex.: 35">`, { id: "vf-bid-custom" })}
-      <div class="field"><label>Valor estimado do lance</label>
-        <div class="bid-estimate"><span class="muted small">sobre o valor da venda</span><strong id="vf-bid-estimate">R$ 0,00</strong></div></div>
+      <div class="field"><label>Valor do lance embutido</label>
+        <div class="bid-estimate"><span class="muted small">sobre a carta total</span><strong id="vf-bid-estimate">R$ 0,00</strong>
+        <span class="bid-net-line">Cliente pega líquido: <strong id="vf-net-estimate">—</strong></span></div></div>
       <div class="form-section">Valores do fechamento</div>
-      ${field("DM (R$)", moneyIn("vf-dm", s.dm), { id: "vf-dm", money: true, help: "DM é o valor combinado na proposta, quando houver. Confira com a administradora; pode ficar em branco." })}
+      ${field("Carta líquida que o cliente pega (R$)", moneyIn("vf-net", initialNet), { id: "vf-net", money: true, className: "field-net", help: "Calculada na hora: carta total menos o lance embutido. Se a administradora informar outro líquido, edite aqui; apagar o campo volta para o cálculo automático." })}
       ${field("Valor de entrada (R$)", moneyIn("vf-entry", s.entryValue), { id: "vf-entry", money: true, help: "Pode ficar em branco se não houver entrada." })}
       ${field("Parcela original (R$)", moneyIn("vf-inst-orig", s.installmentOriginal), { id: "vf-inst-orig", money: true, required: true })}
       ${field("Parcela reduzida (R$)", moneyIn("vf-inst-red", s.installmentReduced), { id: "vf-inst-red", money: true, required: true })}
@@ -2607,10 +2635,24 @@ function saleFormModal(sale, presetLeadId) {
     if (!chosen) return 0;
     return chosen.value === "outro" ? (parseFloat($("#vf-bid-custom", form).value.replace(",", ".")) || 0) : Number(chosen.value);
   };
+  let netManual = !!s.netCreditManual;
   const updateEstimate = () => {
     const value = parseMoney($("#vf-value", form).value);
-    $("#vf-bid-estimate", form).textContent = fmtMoney(value * bidPercent() / 100);
+    const pctBid = bidPercent();
+    $("#vf-bid-estimate", form).textContent = fmtMoney(Math.round(value * pctBid) / 100);
+    for (const p of [25, 30, 40, 50]) {
+      const el = $("#vf-net-" + p, form);
+      if (el) el.textContent = value > 0 ? "cliente pega " + fmtMoney(autoNetCredit(value, p)) : "cliente pega —";
+    }
+    const auto = autoNetCredit(value, pctBid);
+    $("#vf-net-estimate", form).textContent = auto == null ? "—" : fmtMoney(auto);
+    if (!netManual) $("#vf-net", form).value = moneyInputValue(auto);
   };
+  $("#vf-net", form).addEventListener("input", () => {
+    const value = parseMoney($("#vf-value", form).value);
+    const typed = $("#vf-net", form).value ? parseMoney($("#vf-net", form).value) : null;
+    netManual = typed !== null && typed !== autoNetCredit(value, bidPercent());
+  });
   form.addEventListener("input", updateEstimate);
   form.addEventListener("change", updateEstimate);
   /* Ao trocar o cliente, puxa vendedor/segmento/crédito dele. */
@@ -2644,8 +2686,9 @@ function saleFormModal(sale, presetLeadId) {
       value, segment: val(f, "vf-segment"), date: val(f, "vf-date"),
       group: val(f, "vf-group"), quota: val(f, "vf-quota"),
       administradoraId: val(f, "vf-adm") || null,
+      code: val(f, "vf-code") ? Number(val(f, "vf-code")) : null,
       bidPercent: pctBid, bidValue: Math.round(value * pctBid) / 100,
-      dm: val(f, "vf-dm") ? moneyVal(f, "vf-dm") : null,
+      netCredit: val(f, "vf-net") ? moneyVal(f, "vf-net") : null,
       entryValue: val(f, "vf-entry") ? moneyVal(f, "vf-entry") : null,
       installmentOriginal: moneyVal(f, "vf-inst-orig"), installmentReduced: moneyVal(f, "vf-inst-red")
     };
@@ -2724,11 +2767,13 @@ function reviewModal(sale) {
   const root = openModal("Conferir venda", (lead ? lead.name : "Cliente") + " · " + fmtMoney(sale.value) + " · vendedor " + sellerName(sale.sellerId),
     `<div class="review-detail"><dl class="kv" style="margin-top:0">
       <div><dt>Segmento</dt><dd>${esc(SEGMENTS[sale.segment] || sale.segment || "—")}</dd></div>
-      <div><dt>Grupo / Cota</dt><dd>${esc(sale.group || "—")} / ${esc(sale.quota || "—")}</dd></div>
+      <div><dt>Grupo / Cota / Código</dt><dd>${esc(sale.group || "—")} / ${esc(sale.quota || "—")} / ${saleCodeLabel(sale.code) ? `<strong class="sale-code">${esc(saleCodeLabel(sale.code))}</strong>` : "—"}</dd></div>
       <div><dt>Administradora</dt><dd>${esc(sale.administradoraId && admById(sale.administradoraId) ? admById(sale.administradoraId).name : "—")}</dd></div>
       <div><dt>Data</dt><dd>${fmtDate(sale.date)}</dd></div>
-      <div><dt>Lance</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
-      <div><dt title="DM: valor combinado na proposta, quando houver">DM / Entrada</dt><dd>${sale.dm == null ? "—" : fmtMoney(sale.dm)} / ${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
+      <div><dt>Carta total / contratada</dt><dd>${fmtMoney(sale.value)}</dd></div>
+      <div><dt>Carta líquida (cliente pega)</dt><dd><strong class="sale-net">${saleNetCredit(sale) == null ? "—" : fmtMoney(saleNetCredit(sale))}</strong></dd></div>
+      <div><dt>Lance embutido</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
+      <div><dt>Entrada</dt><dd>${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
       <div><dt>Parcelas</dt><dd>${fmtMoney(sale.installmentOriginal)} → ${fmtMoney(sale.installmentReduced)}</dd></div>
       <div><dt>Pré-checagem</dt><dd>${sale.preCheckPending ? "Pendente (alerta ativo)" : "Áudio fixado"}</dd></div>
     </dl>
@@ -2856,12 +2901,13 @@ function fichaSections(data) {
       { path: saleOrLead("segment"), label: "Segmento", type: "select", options: SEGMENTS },
       { path: "lead.credit", label: "Crédito desejado (R$)", type: "money" },
       ...(sale ? [
-        { path: "sale.value", label: "Valor da venda / crédito (R$)", type: "money" },
+        { path: "sale.value", label: "Carta total / contratada (R$)", type: "money", highlight: true },
+        { path: "sale.netCredit", label: "Carta líquida que o cliente pega (R$)", type: "money", highlight: true },
+        { path: "sale.code", label: "Código (COD)", type: "code", highlight: true },
         { path: "sale.group", label: "Grupo", type: "text" },
         { path: "sale.quota", label: "Cota", type: "text" },
-        { path: "sale.bidPercent", label: "Lance (%)", type: "percent" },
-        { path: "sale.bidValue", label: "Valor estimado do lance", type: "readonly", format: "money" },
-        { path: "sale.dm", label: "DM (R$)", type: "money" },
+        { path: "sale.bidPercent", label: "Lance embutido (%)", type: "percent" },
+        { path: "sale.bidValue", label: "Valor do lance embutido", type: "readonly", format: "money" },
         { path: "sale.entryValue", label: "Valor de entrada (R$)", type: "money" },
         { path: "sale.installmentOriginal", label: "Parcela original (R$)", type: "money" },
         { path: "sale.installmentReduced", label: "Parcela reduzida (R$)", type: "money" },
@@ -2894,6 +2940,7 @@ function fichaDisplay(field, raw) {
     return adm ? adm.name : String(raw);
   }
   if (field.format === "saleStatus") return (SALE_STATUS[raw] || [raw])[0];
+  if (field.type === "code") return saleCodeLabel(raw);
   return String(raw);
 }
 function fichaInputHtml(field, data) {
@@ -2903,6 +2950,8 @@ function fichaInputHtml(field, data) {
     const display = fichaDisplay(field, raw);
     return `<div class="ficha-value${display ? "" : " empty"}" id="${id}">${esc(display || "Não informado")}</div>`;
   }
+  if (field.type === "code")
+    return `<select id="${id}" data-ficha-path="${esc(field.path)}" aria-label="Código da tabela, de Código 1 a Código 7">${saleCodeOptions(raw)}</select>`;
   if (field.type === "select")
     return `<select id="${id}" data-ficha-path="${esc(field.path)}">${optionsHtml(field.options, raw || "")}</select>`;
   if (field.type === "adm")
@@ -2927,7 +2976,7 @@ function fichaCurrentDisplay(root, data, field) {
   const el = $("#" + fichaFieldId(field.path), root);
   if (!el || el.tagName === "DIV") return fichaDisplay(field, fichaGet(data, field.path));
   if (field.type === "money") return el.value ? fmtMoney(parseMoney(el.value)) : "";
-  if (field.type === "select" || field.type === "adm")
+  if (field.type === "select" || field.type === "adm" || field.type === "code")
     return el.options[el.selectedIndex] ? el.options[el.selectedIndex].textContent.trim() : "";
   if (field.type === "date") return el.value ? fmtDate(el.value) : "";
   if (field.type === "percent") return el.value ? fmtPct(parseFloat(el.value.replace(",", "."))) : "";
@@ -2985,7 +3034,7 @@ function printFicha(root, data) {
   }
   const sections = fichaSections(data).map((section) => `
     <h2>${esc(section.title)}</h2>
-    <table>${section.fields.map((field) => `<tr>
+    <table>${section.fields.map((field) => `<tr${field.highlight ? ' class="print-highlight"' : ""}>
       <th>${esc(field.label)}</th>
       <td>${esc(fichaCurrentDisplay(root, data, field) || "Não informado")}</td></tr>`).join("")}
     </table>`).join("");
@@ -2997,6 +3046,10 @@ function printFicha(root, data) {
       <p>SOLUÇÕES EM CONSÓRCIO · Ficha cadastral</p></header>
     <h1>${esc(fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "Cliente")}</h1>
     <p class="print-sub">Ficha da SS Capital Prime para preenchimento junto à administradora · Emitida em ${esc(fmtDateTime(new Date().toISOString()))}</p>
+    ${data.sale && fichaCurrentDisplay(root, data, { path: "sale.code", type: "code" })
+      ? `<p class="print-code">${esc(fichaCurrentDisplay(root, data, { path: "sale.code", type: "code" }))}</p>` : ""}
+    ${data.sale ? `<p class="print-net">Carta total / contratada: <strong>${esc(fichaCurrentDisplay(root, data, { path: "sale.value", type: "money" }) || "Não informado")}</strong>
+      · Carta líquida que o cliente pega: <strong>${esc(fichaCurrentDisplay(root, data, { path: "sale.netCredit", type: "money" }) || "Não informado")}</strong></p>` : ""}
     ${sections}
     <h2>Documentos e lista de conferência</h2>
     <table>${docs}</table>
@@ -3026,6 +3079,7 @@ function fichaCollect(root, data) {
       let value = el.value.trim();
       if (field.type === "money") value = value ? parseMoney(value) : null;
       else if (field.type === "percent") value = value ? parseFloat(value.replace(",", ".")) : null;
+      else if (field.type === "code") value = value ? Number(value) : null;
       else if (field.type === "cpf" || field.type === "phone" || field.type === "zip")
         value = onlyDigits(value);
       else if (field.path === "lead.state") value = value.toUpperCase();
@@ -3044,8 +3098,10 @@ function renderFicha(root, data) {
   <div class="ficha-hero">
     <div class="who"><strong>${esc(lead.name)}</strong>
       <small>${esc(data.administradora ? data.administradora.name : "Administradora a definir")}
-      ${sale && (sale.group || sale.quota) ? " · Grupo " + esc(sale.group || "—") + " · Cota " + esc(sale.quota || "—") : ""}
+      ${sale && (sale.group || sale.quota) ? " · Grupo " + esc(sale.group || "—") + " · Cota " + esc(sale.quota || "—") : ""}${sale && saleCodeLabel(sale.code) ? " · " + esc(saleCodeLabel(sale.code)) : ""}
       ${data.seller ? " · Vendedor: " + esc(data.seller.name) : ""}</small></div>
+    ${sale && saleCodeLabel(sale.code) ? `<span class="ficha-code-badge" title="Código da tabela para preencher na administradora">${esc(saleCodeLabel(sale.code))}</span>` : ""}
+    ${sale && saleNetCredit(sale) != null ? `<span class="ficha-net-badge" title="Carta líquida que o cliente pega">Cliente pega ${esc(fmtMoney(saleNetCredit(sale)))}</span>` : ""}
     ${statusBadge}
   </div>
   <p class="form-note">Ficha da <strong>SS Capital Prime</strong>: use os dados abaixo como guia enquanto preenche no sistema da administradora. Copie campo a campo ou a ficha inteira, sem redigitar.${data.canEdit ? " Complete o que faltar (RG, nascimento, endereço…) e salve: fica guardado no cadastro do cliente." : " Você está vendo a ficha do seu cliente em leitura."}</p>
@@ -3065,7 +3121,7 @@ function renderFicha(root, data) {
       ${section.title === "Dados da venda" && !sale
         ? `<p class="muted small ficha-note">Ainda sem venda registrada: os dados de lance, parcelas e fechamento aparecem aqui quando a venda for fechada.</p>` : ""}
       <div class="ficha-grid">
-        ${section.fields.map((field) => `<div class="ficha-field${field.full ? " full" : ""}">
+        ${section.fields.map((field) => `<div class="ficha-field${field.full ? " full" : ""}${field.highlight ? " ficha-field-code" : ""}">
           <label for="${fichaFieldId(field.path)}">${esc(field.label)}</label>
           <div class="ficha-control">${fichaInputHtml(field, data)}
             <button type="button" class="ficha-copy btn-copy" data-ficha-copy="${esc(field.path)}"
@@ -3102,6 +3158,28 @@ function renderFicha(root, data) {
       copiedFeedback(btn);
   }));
   const fichaForm = $("#ficha-form", root);
+  /* Carta líquida automática na ficha: mudar carta total ou lance recalcula
+     na hora, salvo se o líquido foi editado manualmente (aqui ou antes). */
+  let fichaNetManual = !!(sale && sale.netCreditManual);
+  const fichaAutoNet = () => {
+    const valueEl = $("#" + fichaFieldId("sale.value"), root);
+    const bidEl = $("#" + fichaFieldId("sale.bidPercent"), root);
+    if (!valueEl || !bidEl) return null;
+    return autoNetCredit(parseMoney(valueEl.value),
+      parseFloat(String(bidEl.value).replace(",", ".")) || 0);
+  };
+  if (fichaForm && sale) {
+    fichaForm.addEventListener("input", (ev) => {
+      const path = ev.target && ev.target.dataset ? ev.target.dataset.fichaPath : "";
+      if (path === "sale.netCredit") {
+        const typed = ev.target.value ? parseMoney(ev.target.value) : null;
+        fichaNetManual = typed !== null && typed !== fichaAutoNet();
+      } else if ((path === "sale.value" || path === "sale.bidPercent") && !fichaNetManual) {
+        const netEl = $("#" + fichaFieldId("sale.netCredit"), root);
+        if (netEl && netEl.tagName === "INPUT") netEl.value = moneyInputValue(fichaAutoNet());
+      }
+    });
+  }
   if (fichaForm) {
     fichaForm.addEventListener("input", syncCopyButtons);
     fichaForm.addEventListener("change", syncCopyButtons);
@@ -3146,6 +3224,7 @@ async function fichaModal(leadId, saleId) {
   try {
     const data = await api("/api/leads/" + encodeURIComponent(leadId) + "/ficha"
       + (saleId ? "?saleId=" + encodeURIComponent(saleId) : ""));
+    if (data.sale && data.sale.netCredit == null) data.sale.netCredit = saleNetCredit(data.sale);
     renderFicha(root, data);
   } catch (e) {
     $(".modal-body", root).innerHTML = formErrorHtml(e)

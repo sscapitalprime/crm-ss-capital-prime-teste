@@ -141,7 +141,13 @@ function parseMoney(str) {
   const d = onlyDigits(str);
   return d ? parseInt(d, 10) / 100 : 0;
 }
-function moneyInputValue(v) { return v ? maskMoneyValue(String(Math.round(Number(v) * 100))) : ""; }
+function moneyInputValue(v) {
+  /* Zero de verdade (ex.: entrada zerada) mostra 0,00; campo vazio
+     (null/undefined/"") continua em branco — não vira zero nem null. */
+  if (v === null || v === undefined || v === "") return "";
+  const n = Number(v);
+  return Number.isFinite(n) ? maskMoneyValue(String(Math.round(n * 100))) : "";
+}
 function maskCpf(v) {
   const d = onlyDigits(v).slice(0, 11);
   return d.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2");
@@ -769,11 +775,17 @@ function celebrationCard(opts) {
   const stopCelebrationFx = celebrate(kind !== "sale");
   playCelebrationSound(kind, !!opts.remote, opts.raceSound);
   let remaining = kind === "sale" ? 9000 : 12000, started = Date.now(), timer = null, hovering = false;
+  /* Teto da pausa por hover/foco/toque: a festa não segura a fila por
+     mais de 20 s pausada (somando todas as pausas); depois retoma e
+     fecha no tempo restante, mesmo com o mouse ainda em cima. */
+  const MAX_PAUSE_MS = 20000;
+  let pausedTotalMs = 0, pauseStartedAt = null, pauseCapTimer = null;
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
     if (timer) clearTimeout(timer);
+    if (pauseCapTimer) clearTimeout(pauseCapTimer);
     document.removeEventListener("keydown", onCelebrationKey, true);
     stopCelebrationSound(); stopCelebrationFx(); overlay.remove();
     if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === "function")
@@ -786,10 +798,26 @@ function celebrationCard(opts) {
     timer = setTimeout(close, remaining);
   };
   const pause = () => {
+    if (hovering || closed || pausedTotalMs >= MAX_PAUSE_MS) return;
     hovering = true;
+    pauseStartedAt = Date.now();
     if (timer) { clearTimeout(timer); timer = null; remaining = Math.max(800, remaining - (Date.now() - started)); }
+    pauseCapTimer = setTimeout(() => {
+      pauseCapTimer = null;
+      pausedTotalMs = MAX_PAUSE_MS;
+      pauseStartedAt = null;
+      hovering = false;
+      arm();
+    }, Math.max(0, MAX_PAUSE_MS - pausedTotalMs));
   };
-  const resume = () => { hovering = false; arm(); };
+  const resume = () => {
+    if (!hovering) return;
+    hovering = false;
+    if (pauseStartedAt != null) pausedTotalMs += Date.now() - pauseStartedAt;
+    pauseStartedAt = null;
+    if (pauseCapTimer) { clearTimeout(pauseCapTimer); pauseCapTimer = null; }
+    arm();
+  };
   const onCelebrationKey = (e) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
     else if (e.key === "Tab") { e.preventDefault(); closeBtn.focus({ preventScroll: true }); }
@@ -801,6 +829,7 @@ function celebrationCard(opts) {
   overlay.addEventListener("mouseleave", resume);
   overlay.addEventListener("touchstart", pause, { passive: true });
   overlay.addEventListener("touchend", resume, { passive: true });
+  overlay.addEventListener("touchcancel", resume, { passive: true });
   let focusPauseArmed = false; /* foco inicial programático não pausa */
   overlay.addEventListener("focusin", () => { if (focusPauseArmed) pause(); });
   overlay.addEventListener("focusout", resume);
@@ -896,6 +925,8 @@ function pumpCelebrationQueue() {
 }
 let liveSource = null;
 let liveSeq = null;
+let liveReconnectTimer = null;
+let liveReconnectDelayMs = 3000;
 let liveRefreshPending = false;
 let liveRefreshTimer = null;
 function scheduleLiveRefresh() {
@@ -919,6 +950,18 @@ function tryLiveRefresh() {
     .then(() => window.scrollTo(0, y))
     .catch(() => { /* próxima festa/refresh manual recupera */ });
 }
+function scheduleLiveReconnect() {
+  /* Reconexão manual só quando o EventSource fechou de vez (CLOSED):
+     enquanto ele tenta sozinho (CONNECTING), não duplicar conexão.
+     Backoff dobra até 30 s e zera quando o servidor diz hello. */
+  if (liveReconnectTimer || !S.user) return;
+  const delay = liveReconnectDelayMs;
+  liveReconnectDelayMs = Math.min(30000, liveReconnectDelayMs * 2);
+  liveReconnectTimer = setTimeout(() => {
+    liveReconnectTimer = null;
+    if (S.user) connectLive();
+  }, delay);
+}
 function connectLive() {
   if (!S.user || typeof EventSource === "undefined") return;
   disconnectLive();
@@ -926,6 +969,7 @@ function connectLive() {
   const source = new EventSource("/api/events?tab=" + encodeURIComponent(CRM_TAB_ID) + since);
   liveSource = source;
   source.addEventListener("hello", (ev) => {
+    liveReconnectDelayMs = 3000; /* conectou: backoff volta ao início */
     try {
       const data = JSON.parse(ev.data);
       if (liveSeq == null && Number.isInteger(data.seq)) liveSeq = data.seq;
@@ -945,11 +989,20 @@ function connectLive() {
     scheduleLiveRefresh(); /* dashboard/ranking/Corrida ao vivo */
   });
   source.onerror = () => {
-    /* EventSource reconecta sozinho (com Last-Event-ID); sem usuário, fecha. */
-    if (!S.user) disconnectLive();
+    if (source !== liveSource) return; /* fonte antiga já substituída */
+    if (!S.user) { disconnectLive(); return; }
+    /* CONNECTING: o navegador reconecta sozinho (com Last-Event-ID).
+       CLOSED: ele desistiu — agenda a reconexão manual com backoff. */
+    const closedState = typeof EventSource !== "undefined" ? EventSource.CLOSED : 2;
+    if (source.readyState === closedState) {
+      liveSource = null;
+      scheduleLiveReconnect();
+    }
   };
 }
-function disconnectLive() {
+function disconnectLive(resetBackoff) {
+  if (liveReconnectTimer) { clearTimeout(liveReconnectTimer); liveReconnectTimer = null; }
+  if (resetBackoff) liveReconnectDelayMs = 3000;
   if (liveSource) { try { liveSource.close(); } catch (e) { /* já fechou */ } liveSource = null; }
 }
 
@@ -1137,6 +1190,10 @@ function docsPanelHtml(leadId, opts) {
   }
   return `<div class="docs-panel" data-docs-panel="${esc(leadId)}">${docsPanelInnerHtml(leadId, opts)}</div>`;
 }
+/* Gravador da pré-checagem ativo (um por vez): fechar/trocar o modal
+   para a gravação, libera o microfone e o relógio, e cancela o envio —
+   nada de microfone aberto nem upload fantasma depois de fechar. */
+let stopActiveDocRecorder = null;
 function wireDocsPanel(root, leadId, opts) {
   opts = opts || {};
   const panel = $("[data-docs-panel]", root);
@@ -1210,32 +1267,67 @@ function wireDocsPanel(root, leadId, opts) {
   });
   const recordBtn = $("[data-doc-record]", panel);
   if (recordBtn) {
+    /* Painel novo substitui o anterior: encerra qualquer gravação velha. */
+    if (stopActiveDocRecorder) stopActiveDocRecorder();
     let recorder = null, stream = null, chunks = [], timer = null, startedAt = 0;
+    let cancelled = false, requestingMic = false;
     const status = $("[data-doc-record-status]", panel);
     const stopTracks = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
+    const clearTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
+    /* Fechar o modal (ou trocar de painel) chama isto: cancela sem
+       enviar, para o relógio e libera o microfone na hora. Se o
+       getUserMedia ainda estiver pendente, o cancelled faz o stream
+       ser liberado assim que ele chegar, sem começar a gravar. */
+    const cancelRecording = () => {
+      cancelled = true;
+      clearTimer();
+      if (recorder && recorder.state === "recording") {
+        try { recorder.stop(); } catch (e) { /* já parou */ }
+      }
+      stopTracks();
+      chunks = [];
+      if (stopActiveDocRecorder === cancelRecording) stopActiveDocRecorder = null;
+    };
+    stopActiveDocRecorder = cancelRecording;
     recordBtn.addEventListener("click", async () => {
       if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+      if (requestingMic) return; /* permissão do microfone já pedida */
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia
         || typeof MediaRecorder === "undefined") {
         toast("Este navegador não permite gravar aqui. Envie o áudio da pré-checagem vindo do WhatsApp pelo botão Enviar áudio.", true);
         return;
       }
+      requestingMic = true;
+      let micStream = null;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (e) {
-        toast("Microfone não liberado. Permita o microfone no navegador ou envie o áudio do WhatsApp.", true);
+        requestingMic = false;
+        if (!cancelled && recordBtn.isConnected)
+          toast("Microfone não liberado. Permita o microfone no navegador ou envie o áudio do WhatsApp.", true);
         return;
       }
+      requestingMic = false;
+      if (cancelled || !recordBtn.isConnected) {
+        /* Modal fechou enquanto o navegador pedia o microfone:
+           libera o stream e não grava nem envia nada. */
+        micStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream = micStream;
       chunks = [];
-      recorder = new MediaRecorder(stream);
-      recorder.addEventListener("dataavailable", (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); });
-      recorder.addEventListener("stop", async () => {
-        clearInterval(timer); stopTracks();
+      const rec = new MediaRecorder(stream);
+      recorder = rec;
+      rec.addEventListener("dataavailable", (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); });
+      rec.addEventListener("stop", async () => {
+        clearTimer(); stopTracks();
+        if (cancelled || !recordBtn.isConnected) { chunks = []; return; } /* sem upload fantasma */
         recordBtn.disabled = true; recordBtn.textContent = "Enviando gravação…";
         if (status) { status.hidden = false; status.textContent = "Gravação encerrada. Fixando o áudio no cliente…"; }
-        const type = recorder.mimeType || "audio/webm";
+        const type = rec.mimeType || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
         const blob = new Blob(chunks, { type });
+        chunks = [];
         try {
           if (!blob.size) throw new Error("A gravação ficou vazia. Grave novamente.");
           await uploadDocument(leadId, "pre_checagem", blob, "pre-checagem-gravada." + ext);
@@ -1244,10 +1336,11 @@ function wireDocsPanel(root, leadId, opts) {
         } catch (e) {
           toast(e.message, true);
           recordBtn.disabled = false; recordBtn.textContent = "● Gravar áudio";
+          recordBtn.classList.remove("doc-recording");
           if (status) status.hidden = true;
         }
       });
-      recorder.start();
+      rec.start();
       startedAt = Date.now();
       recordBtn.textContent = "■ Parar e enviar (0:00)";
       recordBtn.classList.add("doc-recording");
@@ -1984,6 +2077,8 @@ let tvRotateTimer = null;
 let tvRefreshTimer = null;
 let tvClockTimer = null;
 let tvWakeLock = null;
+let tvWakeLockPending = false;
+let tvEntering = false; /* trava contra duplo clique enquanto entra */
 let tvFullscreen = false;
 let tvReturnFocus = null;
 
@@ -2032,6 +2127,7 @@ function tvArmRotation() {
 }
 async function tvRefreshData() {
   if (!tvMode || !S.user) return;
+  const previousMonth = S.month;
   try {
     await post("/api/tv/keepalive", {}); /* sessão viva enquanto a TV está ligada */
     const current = todaySP().slice(0, 7);
@@ -2039,15 +2135,27 @@ async function tvRefreshData() {
     await loadState();
     renderTvSlide();
   } catch (e) {
+    S.month = previousMonth; /* falha não dessincroniza mês x dados na tela */
     if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
     /* sem rede por um instante: mantém o último slide e tenta no próximo ciclo */
   }
 }
 async function tvRequestWakeLock() {
+  if (!navigator.wakeLock || tvWakeLock || tvWakeLockPending) return;
+  tvWakeLockPending = true;
   try {
-    if (navigator.wakeLock && !tvWakeLock)
-      tvWakeLock = await navigator.wakeLock.request("screen");
+    const lock = await navigator.wakeLock.request("screen");
+    if (!tvMode) { /* saiu da TV enquanto pedia: libera na hora */
+      try { lock.release(); } catch (e) { /* já liberou */ }
+      return;
+    }
+    tvWakeLock = lock;
+    /* O navegador pode liberar sozinho (aba oculta, bateria...):
+       limpa a referência p/ o próximo visibilitychange readquirir. */
+    if (lock && typeof lock.addEventListener === "function")
+      lock.addEventListener("release", () => { if (tvWakeLock === lock) tvWakeLock = null; });
   } catch (e) { /* TV/navegador sem wake lock: segue sem */ }
+  finally { tvWakeLockPending = false; }
 }
 function tvReleaseWakeLock() {
   if (tvWakeLock) {
@@ -2070,10 +2178,18 @@ function onTvVisibility() {
   if (tvMode && document.visibilityState === "visible") tvRequestWakeLock();
 }
 async function enterTvMode() {
-  if (tvMode || !S.user || !S.data) return;
+  if (tvMode || tvEntering || !S.user || !S.data) return;
+  tvEntering = true; /* antes de qualquer await: duplo clique não entra 2x */
+  try {
   unlockCelebrationSound(); /* clique de entrada destrava aplausos/fogos */
+  const previousMonth = S.month;
   S.month = todaySP().slice(0, 7); /* TV é resultado ao vivo do mês atual */
-  await loadState();
+  try {
+    await loadState();
+  } catch (e) {
+    S.month = previousMonth; /* mês volta a combinar com os dados na tela */
+    throw e;
+  }
   tvMode = true;
   tvSlide = 0;
   tvReturnFocus = document.activeElement;
@@ -2128,7 +2244,10 @@ async function enterTvMode() {
     }
   } catch (e) { tvFullscreen = false; /* sem tela cheia do navegador: overlay já cobre tudo */ }
   const exitBtn = overlay.querySelector("[data-tv-exit]");
-  if (exitBtn) exitBtn.focus({ preventScroll: true });
+  if (exitBtn && tvMode && exitBtn.isConnected) exitBtn.focus({ preventScroll: true });
+  } finally {
+    tvEntering = false;
+  }
 }
 function exitTvMode() {
   if (!tvMode) return;
@@ -2308,6 +2427,7 @@ function openModal(title, subtitle, bodyHtml, opts) {
   return root;
 }
 function closeModal(keepReturnFocus) {
+  if (stopActiveDocRecorder) stopActiveDocRecorder(); /* microfone nunca fica aberto */
   $("#modal-root").innerHTML = "";
   document.documentElement.classList.remove("modal-open");
   document.body.classList.remove("modal-open");
@@ -3046,7 +3166,7 @@ function reviewModal(sale) {
       <span class="small muted">Guia da SS Capital Prime para preencher junto à administradora.</span>
     </div>` : ""}</div>
     ${sale.leadId ? `<div class="form-section" style="margin-top:18px">Documentos fixados no cliente</div>
-    <div id="rv-docs">${docsPanelHtml(sale.leadId)}</div>` : ""}
+    <div id="rv-docs-panel">${docsPanelHtml(sale.leadId)}</div>` : ""}
     <form id="review-form" novalidate>
       <div class="form-section" style="margin-top:18px">Lista de conferência</div>
       <div class="checklist">
@@ -3111,8 +3231,8 @@ function reviewModal(sale) {
   };
   $("#review-form", root).addEventListener("submit", (ev) => { ev.preventDefault(); decide("aprovada"); });
   $("#rv-return", root).addEventListener("click", () => decide("devolvida"));
-  const rvDocs = $("#rv-docs", root);
-  if (rvDocs && sale.leadId) wireDocsPanel(rvDocs, sale.leadId);
+  const rvDocsPanel = $("#rv-docs-panel", root);
+  if (rvDocsPanel && sale.leadId) wireDocsPanel(rvDocsPanel, sale.leadId);
   const fichaBtn = $("#rv-ficha", root);
   if (fichaBtn) fichaBtn.addEventListener("click", () => fichaModal(sale.leadId, sale.id));
 }
@@ -3355,11 +3475,14 @@ function fichaCollect(root, data) {
   return { lead, sale, saleId: data.sale ? data.sale.id : null };
 }
 function renderFicha(root, data) {
+  if (!root || !data || !data.lead) return;
+  const modalBody = $(".modal-body", root);
+  if (!modalBody) return; /* modal fechou enquanto a ficha carregava/salvava */
   const lead = data.lead, sale = data.sale;
   const statusBadge = sale
     ? `<span class="badge ${(SALE_STATUS[sale.status] || ["", "badge-gray"])[1]}">${esc((SALE_STATUS[sale.status] || [sale.status])[0])}</span>`
     : `<span class="badge badge-gray">Sem venda registrada</span>`;
-  $(".modal-body", root).innerHTML = `
+  modalBody.innerHTML = `
   <div class="ficha-hero">
     <div class="who"><strong>${esc(lead.name)}</strong>
       <small>${esc(data.administradora ? data.administradora.name : "Administradora a definir")}
@@ -3453,6 +3576,7 @@ function renderFicha(root, data) {
   $$("[data-ficha-print]", root).forEach((btn) => btn.addEventListener("click", () => printFicha(root, data)));
   $("[data-ficha-close]", root).addEventListener("click", requestCloseModal);
   const save = async (btn) => {
+    const modalEl = $(".modal", root);
     const errBox = $("#form-error", root);
     const btnLabel = btn ? btn.innerHTML : "";
     if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = "Salvando…"; }
@@ -3460,12 +3584,14 @@ function renderFicha(root, data) {
     try {
       const saved = await put("/api/leads/" + lead.id + "/ficha", fichaCollect(root, data));
       await refresh(true);
-      renderFicha(root, saved);
+      /* Modal fechou (ou trocou) durante a chamada: a ficha salvou do
+         mesmo jeito, só não desenha por cima de outra tela. */
+      if (modalEl && modalEl.isConnected) renderFicha(root, saved);
       toast(saved.reopenedReview
         ? "Ficha salva. Como um dado crítico da venda aprovada mudou, ela voltou para conferência do administrativo."
         : "Ficha cadastral salva no cadastro do cliente.");
     } catch (e) {
-      if (errBox) {
+      if (errBox && errBox.isConnected) {
         errBox.innerHTML = formErrorHtml(e);
         errBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
       } else toast(e.message, true);
@@ -3486,16 +3612,22 @@ async function fichaModal(leadId, saleId) {
     "Dados do cliente organizados para preencher junto à administradora, sem redigitar.",
     `<div class="empty" style="padding:34px 18px"><strong>Carregando a ficha…</strong>
      <p>Buscando os dados do cliente e da venda.</p></div>`, { wide: true });
+  const modalEl = $(".modal", root);
   try {
     const data = await api("/api/leads/" + encodeURIComponent(leadId) + "/ficha"
       + (saleId ? "?saleId=" + encodeURIComponent(saleId) : ""));
+    if (!modalEl || !modalEl.isConnected) return; /* fechou/trocou carregando */
     if (data.sale && data.sale.netCredit == null) data.sale.netCredit = saleNetCredit(data.sale);
     renderFicha(root, data);
   } catch (e) {
-    $(".modal-body", root).innerHTML = formErrorHtml(e)
+    if (!modalEl || !modalEl.isConnected) return;
+    const modalBody = $(".modal-body", root);
+    if (!modalBody) return;
+    modalBody.innerHTML = formErrorHtml(e)
       + `<div class="modal-actions"><button class="btn btn-ghost" data-ficha-close>Fechar</button></div>`;
     refreshModalSnapshot();
-    $("[data-ficha-close]", root).addEventListener("click", requestCloseModal);
+    const closeBtn = $("[data-ficha-close]", root);
+    if (closeBtn) closeBtn.addEventListener("click", requestCloseModal);
   }
 }
 
@@ -4115,9 +4247,11 @@ function bindScreen() {
         case "month-prev": S.month = shiftMonth(S.month, -1); await refresh(true); break;
         case "month-next": S.month = shiftMonth(S.month, 1); await refresh(true); break;
         case "logout":
-          exitTvMode();
-          disconnectLive();
+          /* Só desconecta (TV/SSE) depois que o logout dá certo: se a
+             chamada falhar, a sessão continua viva e conectada. */
           await post("/api/logout", {});
+          exitTvMode();
+          disconnectLive(true);
           S.user = null; S.data = null; S.tab = "painel";
           renderAuth(false); toast("Você saiu do CRM. Até logo!");
           break;

@@ -265,6 +265,30 @@ function loadDb() {
       'commissions']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
+    /* Usuário inválido na lista = banco adulterado/corrompido: bloqueia
+       em manutenção (503), nunca trata como "sem usuários" p/ setup. */
+    if (Array.isArray(db.users)) {
+      for (const u of db.users) {
+        if (!u || typeof u !== 'object' || Array.isArray(u)
+          || typeof u.id !== 'string' || !u.id
+          || !validEmail(u.email) || !ROLES.includes(u.role)
+          || typeof u.salt !== 'string' || !u.salt
+          || typeof u.passHash !== 'string' || !u.passHash) {
+          throw new Error('lista de usuários inválida');
+        }
+      }
+    }
+    /* Banco parseável COM dados (leads/vendas/documentos/equipe...) mas
+       SEM nenhum usuário NÃO reabre o setup: seria tomar a empresa de
+       quem já tem cliente cadastrado. Bloqueia em manutenção (503),
+       igual banco corrompido, até recuperação manual. Banco realmente
+       vazio (sem dados) continua abrindo o primeiro acesso. */
+    const hasBusinessData = ['leads', 'sales', 'documents', 'sellers', 'teams',
+      'surveys', 'activities', 'commissions']
+      .some((key) => Array.isArray(db[key]) && db[key].length > 0);
+    if (hasBusinessData && (!Array.isArray(db.users) || db.users.length === 0)) {
+      throw new Error('banco com dados mas sem usuários (setup não reabre)');
+    }
   } catch (err) {
     // Banco corrompido: preserva o original, grava marcador e BLOQUEIA a API
     // (503). Nunca reabre setup nem sobrescreve com banco vazio.
@@ -348,7 +372,9 @@ function publicUser(user, { omitPhoto = false } = {}) {
   return rest;
 }
 function sessionCookie(req, token, maxAgeSeconds) {
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  /* Proxy pode mandar lista ("https, http"): vale o primeiro valor. */
+  const proto = str(req.headers['x-forwarded-proto']).split(',')[0].trim().toLowerCase();
+  const secure = proto === 'https' ? '; Secure' : '';
   return `crm_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
 }
 function createSession(res, req, userId) {
@@ -582,8 +608,11 @@ function sanitizeSpouse(raw) {
   return Object.values(spouse).some(Boolean) ? spouse : null;
 }
 
-/** Monta/atualiza um lead a partir do corpo, respeitando o papel do usuário. */
-function applyLeadFields(lead, body, user) {
+/** Monta/atualiza um lead a partir do corpo, respeitando o papel do usuário.
+ *  O dono (sellerId) só é definido na criação ou numa transferência
+ *  explícita (opts.allowSellerChange, PUT do lead pelo gestor): ficha e
+ *  reenvio de venda nunca transferem o lead de vendedor por tabela. */
+function applyLeadFields(lead, body, user, opts = {}) {
   requireSellerLink(user);
   const set = (key, value) => { if (value !== undefined) lead[key] = value; };
   set('name', body.name !== undefined ? capStr(body.name, 160, 'Nome') : undefined);
@@ -629,9 +658,15 @@ function applyLeadFields(lead, body, user) {
     lead.nextContact = body.nextContact || null;
   }
   set('notes', body.notes !== undefined ? capStr(body.notes, 2000, 'Observações') : undefined);
-  // Vendedor nunca transfere lead: o dono é sempre ele mesmo.
-  if (isVendedor(user)) lead.sellerId = user.sellerId;
-  else if (body.sellerId !== undefined) lead.sellerId = str(body.sellerId) || null;
+  if (opts.creation) {
+    // Na criação: vendedor é sempre o dono; gestor pode cadastrar p/ outro.
+    if (isVendedor(user)) lead.sellerId = user.sellerId;
+    else if (body.sellerId !== undefined) lead.sellerId = str(body.sellerId) || null;
+  } else if (opts.allowSellerChange && !isVendedor(user) && body.sellerId !== undefined) {
+    lead.sellerId = str(body.sellerId) || null;
+  }
+  /* Fora isso o sellerId fica como está: vendedor editando o próprio
+     lead não muda nada, e reenvio/ficha não roubam nem transferem. */
   if (lead.sellerId && !db.sellers.some((s) => s.id === lead.sellerId)) throw bad('Vendedor não encontrado.');
   if (lead.administradoraId && !db.administradoras.some((a) => a.id === lead.administradoraId)) {
     throw bad('Administradora não encontrada.');
@@ -648,7 +683,7 @@ function newLead(body, user) {
     stage: 'novo', sellerId: null, administradoraId: null, group: '', quota: '',
     nextContact: null, notes: '', createdAt: nowIso(), updatedAt: nowIso(),
   };
-  applyLeadFields(lead, body, user);
+  applyLeadFields(lead, body, user, { creation: true });
   if (!lead.name) throw bad('Informe o nome do cliente.');
   return lead;
 }
@@ -677,6 +712,17 @@ const SALE_NUM_LABELS = {
 function autoNetCredit(sale) {
   if (!(num(sale.value) > 0)) return null;
   return Math.max(0, Math.round((num(sale.value) - (num(sale.bidValue) || 0)) * 100) / 100);
+}
+/** Grupo/cota/administradora vazios na venda herdam do lead: nunca
+ *  grava vazio por cima nem apaga o que o lead já tinha. */
+function backfillSaleFromLead(sale, lead) {
+  if (!sale || !lead) return sale;
+  if (!str(sale.group) && str(lead.group)) sale.group = lead.group;
+  if (!str(sale.quota) && str(lead.quota)) sale.quota = lead.quota;
+  if (!sale.administradoraId && lead.administradoraId) {
+    sale.administradoraId = lead.administradoraId;
+  }
+  return sale;
 }
 function applySaleFields(sale, body, lead) {
   // Ausência (undefined) preserva; null explícito volta a "faltando" na trava
@@ -724,12 +770,17 @@ function applySaleFields(sale, body, lead) {
     && num(sale.value) > 0 && sale.netCredit > num(sale.value)) {
     throw bad('Carta líquida não pode ser maior que a carta contratada. Confira os valores.');
   }
+  backfillSaleFromLead(sale, lead);
   return sale;
 }
 
 /** Unicidade: mesma administradora+grupo+cota em venda ativa (aguardando/aprovada). */
 function assertNoDuplicateSale(sale) {
-  const norm = (v) => str(v).toUpperCase();
+  /* Grupo/cota numéricos comparam sem zeros à esquerda: 056 = 56. */
+  const norm = (v) => {
+    const text = str(v).toUpperCase();
+    return /^\d+$/.test(text) ? text.replace(/^0+(?=\d)/, '') : text;
+  };
   if (!sale.administradoraId || !norm(sale.group) || !norm(sale.quota)) return;
   const dup = db.sales.some((other) => other.id !== sale.id
     && !other.isTest
@@ -1238,7 +1289,9 @@ function buildState(user, month) {
       const real = approvedIn(m).filter((s) => !s.isTest);
       return {
         month: m,
-        total: approvedIn(m).reduce((sum, s) => sum + numOr(s.value, 0), 0),
+        /* Total da evolução é produção real: venda de teste fora,
+           consistente com count e ticketAverage logo abaixo. */
+        total: real.reduce((sum, s) => sum + numOr(s.value, 0), 0),
         count: real.length,
         ticketAverage: real.length
           ? Math.round((real.reduce((sum, s) => sum + numOr(s.value, 0), 0) / real.length) * 100) / 100
@@ -1268,7 +1321,13 @@ function buildState(user, month) {
     users: isGestor(user)
       ? db.users.map((u) => publicUser(u, { omitPhoto: !!u.sellerId }))
       : [publicUser(user, { omitPhoto: !!user.sellerId })],
-    sellers: db.sellers,
+    /* E-mail/telefone dos vendedores: só o gestor recebe. Administrativo
+       e vendedor veem nome/equipe/meta/foto p/ ranking e filtros. */
+    sellers: isGestor(user) ? db.sellers
+      : db.sellers.map((seller) => {
+        const { email, phone, ...rest } = seller;
+        return rest;
+      }),
     teams: db.teams,
     leads, sales, surveys, activities, documents,
     commissions, commissionSettings,
@@ -1347,13 +1406,17 @@ route('POST', '/api/setup', (req, res, body) => {
   createSession(res, req, user.id); // já salva o banco
   return { status: 201, body: { user: publicUser(user) } };
 });
-// Rate limit de login em memória, por e-mail+IP (janela deslizante).
+// Rate limit em memória (janela deslizante). A chave usa o endereço
+// real da conexão (socket), NUNCA o X-Forwarded-For: esse cabeçalho é
+// forjável pelo cliente e trocá-lo a cada tentativa furava o limite.
 const loginFailures = new Map();
 const dummyPassword = hashPassword(crypto.randomBytes(24).toString('hex'));
+function rateLimitKey(req, identity) {
+  const ip = (req.socket && req.socket.remoteAddress) || 'sem-ip';
+  return `${identity}|${ip}`;
+}
 function loginKey(req, email) {
-  const forwarded = str(req.headers['x-forwarded-for']).split(',')[0].trim();
-  const ip = forwarded || (req.socket && req.socket.remoteAddress) || 'sem-ip';
-  return `${email}|${ip}`;
+  return rateLimitKey(req, email);
 }
 function recentLoginFailures(key) {
   const cutoff = Date.now() - LOGIN_WINDOW_MS;
@@ -1429,9 +1492,20 @@ route('PUT', '/api/me/photo', (req, res, body) => {
 });
 route('POST', '/api/change-password', (req, res, body) => {
   const user = requireUser(req);
+  /* Mesmo limite do login: senha atual errada repetida trava por um
+     tempo (chave por usuário + endereço real da conexão). */
+  const key = rateLimitKey(req, `change-password|${user.id}`);
+  if (recentLoginFailures(key).length >= LOGIN_MAX_FAILURES) {
+    throw new HttpError(429,
+      'Muitas tentativas de trocar a senha. Aguarde alguns minutos e tente novamente.');
+  }
   if (!verifyPassword(typeof body.current === 'string' ? body.current : '', user)) {
+    const list = recentLoginFailures(key);
+    list.push(Date.now());
+    loginFailures.set(key, list);
     throw new HttpError(401, 'Senha atual incorreta.');
   }
+  loginFailures.delete(key);
   if (typeof body.next !== 'string' || body.next.length < 6 || body.next.length > 200) {
     throw bad('A nova senha precisa ter entre 6 e 200 caracteres.');
   }
@@ -1462,23 +1536,95 @@ route('PUT', '/api/leads/:id', (req, res, body, params) => {
   requireNotAdministrativo(user);
   const lead = findOr404(db.leads, params.id, 'Lead');
   assertOwns(user, lead.sellerId);
-  const before = lead.stage;
-  applyLeadFields(lead, body, user);
-  if (!lead.name) throw bad('Informe o nome do cliente.');
-  if (lead.stage === 'fechado_ganho' && before !== 'fechado_ganho') {
-    // Aceita os campos de fechamento no corpo ou usa a venda já registrada.
-    const sale = db.sales.find((s) => s.leadId === lead.id && s.status !== 'devolvida')
-      || db.sales.find((s) => s.leadId === lead.id);
-    try {
-      assertClosingComplete(lead, { ...(sale || {}), ...body, sellerId: lead.sellerId });
-    } catch (err) {
-      lead.stage = before;
-      throw err;
+  /* Trabalha em cópia: validação que falha não deixa nada pela metade,
+     igual à ficha cadastral. */
+  const beforeLead = structuredClone(lead);
+  const nextLead = structuredClone(lead);
+  applyLeadFields(nextLead, body, user, { allowSellerChange: true });
+  if (!nextLead.name) throw bad('Informe o nome do cliente.');
+  const leadSales = db.sales.filter((sale) => sale.leadId === lead.id && !sale.isTest);
+  const activeSales = leadSales.filter((sale) =>
+    sale.status === 'aguardando' || sale.status === 'aprovada');
+  const approvedSales = activeSales.filter((sale) => sale.status === 'aprovada');
+  /* Grupo/cota/administradora não são apagados do lead enquanto há
+     venda ativa: vazio herda o valor da venda. */
+  for (const sale of activeSales) {
+    if (!str(nextLead.group) && str(sale.group)) nextLead.group = sale.group;
+    if (!str(nextLead.quota) && str(sale.quota)) nextLead.quota = sale.quota;
+    if (!nextLead.administradoraId && sale.administradoraId) {
+      nextLead.administradoraId = sale.administradoraId;
     }
   }
-  lead.updatedAt = nowIso();
+  if (nextLead.stage === 'fechado_ganho' && beforeLead.stage !== 'fechado_ganho') {
+    /* Só fecha como ganho com venda registrada não-devolvida e ficha
+       completa: venda devolvida (ou campo solto no corpo) não valida. */
+    const sale = activeSales.find((x) => closingMissing(nextLead, x).length === 0)
+      || activeSales[0] || null;
+    if (!sale) {
+      throw new HttpError(422,
+        'Ficha incompleta. Falta: venda registrada aguardando ou aprovada.',
+        ['venda registrada aguardando ou aprovada']);
+    }
+    assertClosingComplete(nextLead, sale);
+  }
+  if (approvedSales.length) {
+    /* Ficha de venda aprovada não perde dado obrigatório: apagar ou
+       invalidar nome/telefone/e-mail/CPF/crédito/vendedor (ou cônjuge
+       quando casado) é recusado, como na ficha cadastral. Documento
+       fixado não muda por aqui, então sai da conta. */
+    const docMissing = new Set(REQUIRED_DOC_KEYS
+      .map((key) => `${docCategory(key).label.toLowerCase()} fixado`));
+    if (!nextLead.sellerId) {
+      throw new HttpError(422, 'Ficha incompleta. Falta: vendedor.', ['vendedor']);
+    }
+    /* Campo só da venda (lance, parcelas, data, carta) não se corrige
+       pelo lead: não trava a edição do cadastro por ele. */
+    const saleOnlyMissing = new Set(['lance (%)', 'valor de entrada',
+      'parcela original', 'parcela reduzida', 'data da venda',
+      'carta contratada (valor da venda)']);
+    for (const sale of approvedSales) {
+      const missing = closingMissing(nextLead, sale)
+        .filter((m) => !docMissing.has(m) && !saleOnlyMissing.has(m));
+      if (missing.length) {
+        throw new HttpError(422, `Ficha incompleta. Falta: ${missing.join(', ')}.`, missing);
+      }
+    }
+  }
+  /* Mudança crítica com venda aprovada reabre a conferência e cancela
+     a comissão, consistente com ficha/venda/documento: nome, CPF,
+     contato, crédito, vendedor, etapa saindo de fechado_ganho e os
+     demais campos críticos da ficha (estado civil/cônjuge, segmento,
+     administradora, grupo, cota). Observação/retorno/captação e
+     completar cadastro (RG, endereço...) não reabrem. */
+  const criticalKeys = ['name', 'phone', 'email', 'cpf', 'maritalStatus',
+    'segment', 'credit', 'sellerId', 'administradoraId', 'group', 'quota'];
+  const spouseMatters = ['casado', 'uniao_estavel'].includes(beforeLead.maritalStatus)
+    || ['casado', 'uniao_estavel'].includes(nextLead.maritalStatus);
+  const spouseOf = (l) => (l.spouse ? {
+    name: l.spouse.name || null, phone: l.spouse.phone || null,
+    email: l.spouse.email || null, cpf: l.spouse.cpf || null,
+  } : null);
+  const criticalChange = criticalKeys.some((key) =>
+    JSON.stringify(beforeLead[key] ?? null) !== JSON.stringify(nextLead[key] ?? null))
+    || (spouseMatters
+      && JSON.stringify(spouseOf(beforeLead)) !== JSON.stringify(spouseOf(nextLead)))
+    || (beforeLead.stage === 'fechado_ganho' && nextLead.stage !== 'fechado_ganho');
+  let reopenedReview = false;
+  if (criticalChange && approvedSales.length) {
+    for (const sale of approvedSales) {
+      sale.status = 'aguardando';
+      sale.review = null;
+      sale.preCheckPending = !hasPreCheckAudio(lead.id);
+      sale.updatedAt = nowIso();
+      cancelCommissionForSale(sale,
+        'Cadastro de cliente com venda aprovada foi alterado e ela voltou para conferência do administrativo.');
+    }
+    reopenedReview = true;
+  }
+  nextLead.updatedAt = nowIso();
+  Object.assign(lead, nextLead);
   saveDb();
-  return lead;
+  return { ...lead, reopenedReview };
 });
 route('DELETE', '/api/leads/:id', (req, res, body, params) => {
   const user = requireUser(req);
@@ -1487,12 +1633,16 @@ route('DELETE', '/api/leads/:id', (req, res, body, params) => {
   if (db.sales.some((s) => s.leadId === lead.id)) {
     throw new HttpError(409, 'Este lead possui venda registrada e não pode ser excluído.');
   }
+  const docsToRemove = documentsOfLead(lead.id);
   db.leads = db.leads.filter((l) => l.id !== lead.id);
-  for (const doc of documentsOfLead(lead.id)) removeStoredFile(doc);
   db.documents = (db.documents || []).filter((d) => d.leadId !== lead.id);
   for (const s of db.surveys) if (s.leadId === lead.id) s.leadId = null;
   for (const a of db.activities) if (a.leadId === lead.id) a.leadId = null;
+  /* Banco primeiro: se salvar falhar, nenhum arquivo foi apagado e o
+     lead continua inteiro. Arquivo órfão é recuperável; documento
+     apagado com o cadastro ainda vivo, não. */
   saveDb();
+  for (const doc of docsToRemove) removeStoredFile(doc);
   return { ok: true };
 });
 route('POST', '/api/leads/:id/followup', (req, res, body, params) => {
@@ -1756,14 +1906,21 @@ route('DELETE', '/api/documents/:id', (req, res, body, params) => {
 /** Envio binário (POST /api/leads/:id/documents, cabeçalhos x-doc-category
  *  e x-file-name). Uma vaga por categoria: enviar de novo substitui. */
 async function handleDocumentUpload(req, res, leadId) {
-  const user = requireUser(req);
-  const lead = findOr404(db.leads, leadId, 'Cliente');
+  let user = requireUser(req);
+  let lead = findOr404(db.leads, leadId, 'Cliente');
   assertCanUploadDocument(user, lead);
   const category = str(req.headers['x-doc-category']);
   const cat = docCategory(category);
   if (!cat) throw bad('Categoria de documento inválida.');
   const limit = cat.audio ? MAX_AUDIO_BYTES : MAX_DOC_BYTES;
   const bytes = await readRawBody(req, Math.max(limit, MAX_AUDIO_BYTES));
+  /* O corpo pode demorar (áudio grande, rede lenta): reconfere sessão
+     e permissão com o estado atual antes de gravar qualquer coisa —
+     lead transferido/excluído ou acesso desativado no meio do envio
+     não fixa documento. */
+  user = requireUser(req);
+  lead = findOr404(db.leads, leadId, 'Cliente');
+  assertCanUploadDocument(user, lead);
   if (!bytes.length) throw bad('Arquivo vazio. Escolha o arquivo novamente.');
   if (bytes.length > limit) {
     throw new HttpError(413, cat.audio
@@ -2008,17 +2165,21 @@ route('POST', '/api/sales/:id/resubmit', (req, res, body, params) => {
   assertOwns(user, sale.sellerId);
   if (sale.status !== 'devolvida') throw new HttpError(409, 'Só venda devolvida pode ser reenviada.');
   const lead = findOr404(db.leads, sale.leadId, 'Lead');
+  assertOwns(user, lead.sellerId); // venda própria com lead alheio não reenvia
   // Correções podem vir no corpo do reenvio ou já ter sido feitas via PUT.
   if (body && Object.keys(body).length) {
     if (body.lead && typeof body.lead === 'object') applyLeadFields(lead, body.lead, user);
     applySaleFields(sale, body, lead);
   }
+  backfillSaleFromLead(sale, lead); // mesmo sem corpo: vazio herda do lead
   assertClosingComplete(lead, sale);
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
-  assertNoDuplicateSale(sale);
+  assertNoDuplicateSale(sale); // duplicidade confere depois do backfill
   sale.status = 'aguardando';
   sale.updatedAt = nowIso();
   lead.stage = 'fechado_ganho';
+  lead.group = sale.group; lead.quota = sale.quota;
+  lead.administradoraId = sale.administradoraId;
   lead.updatedAt = nowIso();
   saveDb();
   return sale;
@@ -2064,7 +2225,12 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   sale.updatedAt = nowIso();
   const lead = db.leads.find((l) => l.id === sale.leadId);
   if (lead) {
+    backfillSaleFromLead(sale, lead);
     lead.stage = decision === 'aprovada' ? 'fechado_ganho' : 'negociacao';
+    if (decision === 'aprovada') {
+      lead.group = sale.group; lead.quota = sale.quota;
+      lead.administradoraId = sale.administradoraId;
+    }
     lead.updatedAt = nowIso();
   }
   /* Comissão: nasce na aprovação; na devolução, cancela com o motivo
@@ -2449,8 +2615,20 @@ route('POST', '/api/commissions/:id/receive', (req, res, body, params) => {
   if (commission.status !== 'a_receber') {
     throw new HttpError(409, 'Esta comissão já foi marcada como recebida.');
   }
+  if (commission.amount === null || commission.amount === undefined) {
+    throw new HttpError(409,
+      'Esta comissão ainda não tem valor. Cadastre o percentual do código '
+      + '(e confira o código da venda) antes de marcar como recebida.');
+  }
+  const receivedAt = commissionDate(body);
+  /* Recebida não pode ser anterior à venda nem à aprovação dela. */
+  const approvedAt = dateInSP(commission.createdAt);
+  const earliest = [commission.saleDate, approvedAt].filter(isDateStr).sort().pop();
+  if (earliest && receivedAt < earliest) {
+    throw bad('A data de recebimento não pode ser anterior à venda aprovada.');
+  }
   commission.status = 'recebida';
-  commission.receivedAt = commissionDate(body);
+  commission.receivedAt = receivedAt;
   commission.receivedBy = user.id;
   commission.updatedAt = nowIso();
   saveDb();
@@ -2471,8 +2649,17 @@ route('POST', '/api/commissions/:id/pay', (req, res, body, params) => {
     throw new HttpError(409,
       'Marque primeiro como recebida da administradora; depois pague ao vendedor.');
   }
+  if (commission.amount === null || commission.amount === undefined) {
+    throw new HttpError(409,
+      'Esta comissão ainda não tem valor. Cadastre o percentual do código '
+      + '(e confira o código da venda) antes de pagar ao vendedor.');
+  }
+  const paidAt = commissionDate(body);
+  if (commission.receivedAt && paidAt < commission.receivedAt) {
+    throw bad('A data do pagamento ao vendedor não pode ser anterior ao recebimento.');
+  }
   commission.status = 'paga';
-  commission.paidAt = commissionDate(body);
+  commission.paidAt = paidAt;
   commission.paidBy = user.id;
   commission.updatedAt = nowIso();
   saveDb();
@@ -2491,6 +2678,12 @@ route('POST', '/api/commissions/:id/undo', (req, res, body, params) => {
     commission.status = 'a_receber';
     commission.receivedAt = null;
     commission.receivedBy = null;
+    /* Voltou a "a receber": recalcula pelo percentual/base vigentes
+       (enquanto recebida, o valor estava congelado). */
+    const sale = db.sales.find((x) => x.id === commission.saleId);
+    if (sale && !sale.isTest) {
+      Object.assign(commission, commissionSnapshot(sale), commissionCalc(sale));
+    }
   } else {
     throw new HttpError(409, 'Esta comissão não tem marcação para desfazer.');
   }
@@ -2509,7 +2702,7 @@ function securityHeaders(req) {
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
   };
-  const proto = str(req && req.headers['x-forwarded-proto']).split(',')[0].trim();
+  const proto = str(req && req.headers['x-forwarded-proto']).split(',')[0].trim().toLowerCase();
   if (proto === 'https') {
     headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
   }

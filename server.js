@@ -172,7 +172,7 @@ function emptyDb() {
      * Promove (4,50% sobre a carta total, confirmada pelo Flavio) vem
      * cadastrada como ponto de partida editável; outras administradoras
      * começam em branco. */
-    commissions: [], commissionSettings: {}, payrollPayments: [],
+    commissions: [], commissionSettings: {}, payrollPayments: [], borderoChecks: [],
   };
 }
 
@@ -265,7 +265,7 @@ function loadDb() {
     if (!db || typeof db !== 'object' || Array.isArray(db)) throw new Error('formato inesperado');
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
-      'commissions', 'payrollPayments']) {
+      'commissions', 'payrollPayments', 'borderoChecks']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Usuário inválido na lista = banco adulterado/corrompido: bloqueia
@@ -287,7 +287,7 @@ function loadDb() {
        igual banco corrompido, até recuperação manual. Banco realmente
        vazio (sem dados) continua abrindo o primeiro acesso. */
     const hasBusinessData = ['leads', 'sales', 'documents', 'sellers', 'teams',
-      'surveys', 'activities', 'commissions', 'payrollPayments']
+      'surveys', 'activities', 'commissions', 'payrollPayments', 'borderoChecks']
       .some((key) => Array.isArray(db[key]) && db[key].length > 0);
     if (hasBusinessData && (!Array.isArray(db.users) || db.users.length === 0)) {
       throw new Error('banco com dados mas sem usuários (setup não reabre)');
@@ -838,9 +838,20 @@ function assertNoDuplicateSale(sale) {
  *   cria outra. Venda de teste NUNCA gera comissão.
  * - Mudar a grade recalcula só parcelas previstas (recebida/paga é
  *   dinheiro que já se moveu e fica congelada).
+ * - Imposto do CNPJ: a administradora paga a comissão do
+ *   representante MENOS o imposto (ensino do Flavio: 6%). O
+ *   percentual é editável por administradora (padrão 6%; 0 = sem
+ *   desconto) e tudo mostra comissão BRUTA, desconto de imposto e
+ *   LÍQUIDA a receber. O desconto NÃO altera a premiação/salário
+ *   do vendedor; na folha do dia 1º ele entra como líquido
+ *   recebido em caixa para conferir contra o caixa necessário.
  */
 const COMMISSION_BASES = ['total', 'liquida'];
 const COMMISSION_PERIODICITIES = ['semanal', 'mensal'];
+/* Imposto do CNPJ descontado pela administradora ao pagar a
+   comissão do representante: padrão 6%, editável pelo gestor
+   por administradora (0 desliga o desconto). */
+const DEFAULT_TAX_PERCENT = 6;
 /** Premiação do vendedor (correção do Flavio): empresa paga
  *  premiação, não repasse direto. Promove: batendo R$ 350.000 ou
  *  mais vendido NO MÊS CALENDÁRIO, o vendedor ganha 0,6% sobre o
@@ -984,10 +995,15 @@ function normalizeCommissionSettings(raw) {
       const sum = scheduleSum(schedules[code]);
       rates[code] = sum > 0 ? sum : null;
     }
+    const taxRaw = num(safe.taxPercent);
     out[admId] = {
       base: COMMISSION_BASES.includes(safe.base) ? safe.base : 'total',
       periodicity: COMMISSION_PERIODICITIES.includes(safe.periodicity)
         ? safe.periodicity : (isPromoveAdm(adm) ? 'semanal' : 'mensal'),
+      /* Sem percentual salvo (ou apagado): padrão de 6% do CNPJ.
+         Zero explícito é respeitado (sem desconto). */
+      taxPercent: taxRaw !== null && taxRaw >= 0 && taxRaw <= 100
+        ? round4(taxRaw) : DEFAULT_TAX_PERCENT,
       award: normalizeAward(safe.award, adm),
       rates, schedules,
     };
@@ -998,11 +1014,24 @@ function commissionConfigFor(administradoraId) {
   const settings = normalizeCommissionSettings(db.commissionSettings);
   if (administradoraId && settings[administradoraId]) return settings[administradoraId];
   return {
-    base: 'total', periodicity: 'mensal',
+    base: 'total', periodicity: 'mensal', taxPercent: DEFAULT_TAX_PERCENT,
     award: { minSold: null, minimumWage: null, awardPercent: null, linearBonusPercent: null },
     rates: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null },
     schedules: blankSchedules(),
   };
+}
+/** Desconto de imposto do CNPJ sobre um valor bruto de comissão.
+ *  Valor negativo (ajuste de diferença) desconta proporcional. */
+function taxForAmount(amount, taxPercent) {
+  if (amount === null || amount === undefined) return null;
+  const pctTax = num(taxPercent);
+  const rate = pctTax !== null && pctTax >= 0 && pctTax <= 100
+    ? pctTax : DEFAULT_TAX_PERCENT;
+  return round2(amount * rate / 100);
+}
+function netForAmount(amount, taxPercent) {
+  if (amount === null || amount === undefined) return null;
+  return round2(amount - taxForAmount(amount, taxPercent));
 }
 /** Percentual total/cronograma/valor da comissão de uma venda, pela
  *  grade única da administradora (qualquer segmento). Sem código ou
@@ -1017,9 +1046,16 @@ function commissionCalc(sale) {
   const percent = schedule.length ? scheduleSum(schedule) : null;
   const amount = percent !== null && baseValue !== null
     ? round2(baseValue * percent / 100) : null;
+  const taxPercent = cfg.taxPercent !== undefined && cfg.taxPercent !== null
+    ? cfg.taxPercent : DEFAULT_TAX_PERCENT;
   return {
     baseType: cfg.base, periodicity: cfg.periodicity || 'mensal',
-    baseValue, cardTotal, cardNet, percent, amount,
+    baseValue, cardTotal, cardNet, percent,
+    /* amount continua sendo a comissão BRUTA (compatibilidade);
+       grossAmount/taxAmount/netAmount deixam a conta explícita. */
+    amount, grossAmount: amount, taxPercent,
+    taxAmount: taxForAmount(amount, taxPercent),
+    netAmount: netForAmount(amount, taxPercent),
     schedule: [...schedule],
   };
 }
@@ -1036,7 +1072,7 @@ function sellerAmountFor(amount, sellerId) {
 }
 /** Parcelas de recebimento previstas a partir do cronograma. A última
  *  absorve o arredondamento p/ somar exatamente o total. */
-function buildInstallments(calc, sellerId, saleDate, existing) {
+function buildInstallments(calc, sellerId, saleDate, existing, frozenTaxPercent) {
   if (!calc.schedule || !calc.schedule.length || calc.amount === null) return [];
   const prev = new Map((existing || []).map((i) => [i.n, i]));
   const sellerTotal = sellerAmountFor(calc.amount, sellerId);
@@ -1044,9 +1080,22 @@ function buildInstallments(calc, sellerId, saleDate, existing) {
     const n = idx + 1;
     const old = prev.get(n);
     const frozen = old && (old.status === 'recebida' || old.status === 'paga');
+    const gross = frozen ? old.amount : round2(calc.baseValue * percent / 100);
+    /* Parcela recebida/paga: imposto/líquido congelados como foram
+       recebidos; prevista usa o percentual vigente da grade. */
+    const taxAmount = frozen && num(old.taxAmount) !== null
+      ? round2(old.taxAmount)
+      : taxForAmount(gross, frozen && frozenTaxPercent !== undefined
+        ? frozenTaxPercent : calc.taxPercent);
     return {
       n, percent,
-      amount: frozen ? old.amount : round2(calc.baseValue * percent / 100),
+      amount: gross, grossAmount: gross,
+      taxPercent: frozen && num(old.taxPercent) !== null ? old.taxPercent
+        : (frozen && frozenTaxPercent !== undefined
+          ? frozenTaxPercent : calc.taxPercent),
+      taxAmount,
+      netAmount: frozen && num(old.netAmount) !== null
+        ? round2(old.netAmount) : round2(gross - taxAmount),
       sellerAmount: frozen ? old.sellerAmount
         : sellerAmountFor(round2(calc.baseValue * percent / 100), sellerId),
       dueDate: old && old.anticipated && isDateStr(old.dueDate) ? old.dueDate
@@ -1077,6 +1126,21 @@ function buildInstallments(calc, sellerId, saleDate, existing) {
     const diff = round2(calc.amount - list.reduce((t, i) => t + (Number(i.amount) || 0), 0));
     const last = adjustable[adjustable.length - 1];
     last.amount = round2(last.amount + diff);
+    last.grossAmount = last.amount;
+    /* Imposto das previstas fecha no total: a última prevista
+       absorve o arredondamento; recebida/paga não se mexe. */
+    for (const inst of adjustable) {
+      inst.taxPercent = calc.taxPercent;
+      inst.taxAmount = taxForAmount(inst.amount, calc.taxPercent);
+      inst.netAmount = round2(inst.amount - inst.taxAmount);
+    }
+    /* Alvo é só o imposto das previstas (recebida/paga mantém o
+       percentual da época em que o dinheiro entrou). */
+    const previstasGross = adjustable.reduce((t, i) => t + (Number(i.amount) || 0), 0);
+    const taxDiff = round2((taxForAmount(previstasGross, calc.taxPercent) || 0)
+      - adjustable.reduce((t, i) => t + (Number(i.taxAmount) || 0), 0));
+    last.taxAmount = round2(last.taxAmount + taxDiff);
+    last.netAmount = round2(last.amount - last.taxAmount);
     if (sellerTotal !== null) {
       const sDiff = round2(sellerTotal
         - list.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0));
@@ -1090,6 +1154,11 @@ function syncCommissionFromInstallments(commission) {
   const list = Array.isArray(commission.installments) ? commission.installments : [];
   if (!list.length) return commission;
   commission.amount = round2(list.reduce((t, i) => t + (Number(i.amount) || 0), 0));
+  commission.grossAmount = commission.amount;
+  commission.taxAmount = list.some((i) => i.taxAmount === null || i.taxAmount === undefined)
+    ? taxForAmount(commission.amount, commission.taxPercent)
+    : round2(list.reduce((t, i) => t + (Number(i.taxAmount) || 0), 0));
+  commission.netAmount = round2(commission.amount - (commission.taxAmount || 0));
   commission.sellerAmount = list.some((i) => i.sellerAmount === null || i.sellerAmount === undefined)
     ? null : round2(list.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0));
   if (commission.status === 'cancelada') return commission;
@@ -1111,6 +1180,10 @@ function syncCommissionFromInstallments(commission) {
 /** Completa sellerPercent/sellerAmount e parcelas de comissão antiga
  *  (sem cronograma: parcela única no mês da venda, pelo status). */
 function withSellerShare(commission) {
+  if (num(commission.taxPercent) === null
+    || commission.taxPercent < 0 || commission.taxPercent > 100) {
+    commission.taxPercent = commissionConfigFor(commission.administradoraId).taxPercent;
+  }
   if (!COMMISSION_PERIODICITIES.includes(commission.periodicity)) {
     commission.periodicity = commissionConfigFor(commission.administradoraId).periodicity;
   }
@@ -1124,6 +1197,9 @@ function withSellerShare(commission) {
         : commission.status === 'recebida' ? 'recebida' : 'prevista';
       commission.installments = [{
         n: 1, percent: commission.percent ?? null, amount: commission.amount,
+        grossAmount: commission.amount, taxPercent: commission.taxPercent,
+        taxAmount: taxForAmount(commission.amount, commission.taxPercent),
+        netAmount: netForAmount(commission.amount, commission.taxPercent),
         sellerAmount: commission.sellerAmount ?? sellerAmountFor(commission.amount, commission.sellerId),
         dueDate: commissionDueDate(commission.saleDate || commission.month, 0, commission.periodicity),
         dueMonth: commissionDueDate(commission.saleDate || commission.month, 0, commission.periodicity).slice(0, 7),
@@ -1146,6 +1222,37 @@ function withSellerShare(commission) {
     }
     inst.dueMonth = inst.dueDate.slice(0, 7);
     if (inst.originalDueDate === undefined) inst.originalDueDate = null;
+    /* Comissão antiga sem imposto gravado: materializa bruta/
+       desconto/líquida pelo percentual da comissão (padrão 6%).
+       Depois de gravado, recebida/paga fica congelada. */
+    if (inst.amount !== null && inst.amount !== undefined) {
+      inst.grossAmount = inst.amount;
+      if (num(inst.taxPercent) === null) inst.taxPercent = commission.taxPercent;
+      if (num(inst.taxAmount) === null) {
+        inst.taxAmount = taxForAmount(inst.amount, inst.taxPercent);
+      }
+      if (num(inst.netAmount) === null) {
+        inst.netAmount = round2(inst.amount - inst.taxAmount);
+      }
+    }
+  }
+  if ((commission.installments || []).length) {
+    const keepStatus = commission.status;
+    const keepReceivedAt = commission.receivedAt;
+    const keepPaidAt = commission.paidAt;
+    syncCommissionFromInstallments(commission);
+    /* Materializar imposto não muda situação nem datas. */
+    commission.status = keepStatus;
+    commission.receivedAt = keepReceivedAt;
+    commission.paidAt = keepPaidAt;
+  } else if (commission.amount !== null && commission.amount !== undefined) {
+    commission.grossAmount = commission.amount;
+    if (num(commission.taxAmount) === null) {
+      commission.taxAmount = taxForAmount(commission.amount, commission.taxPercent);
+    }
+    if (num(commission.netAmount) === null) {
+      commission.netAmount = round2(commission.amount - commission.taxAmount);
+    }
   }
   if (commission.sellerAmount === undefined || commission.sellerAmount === null) {
     commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
@@ -1174,17 +1281,20 @@ function applyCommissionCalc(commission, sale) {
   const allFrozen = Array.isArray(commission.installments)
     && commission.installments.length > 0
     && commission.installments.every((i) => i.status === 'recebida' || i.status === 'paga');
+  const prevTaxPercent = commission.taxPercent;
   const frozenHead = allFrozen ? {
     percent: commission.percent, baseType: commission.baseType,
     baseValue: commission.baseValue, schedule: commission.schedule,
-    periodicity: commission.periodicity,
+    periodicity: commission.periodicity, taxPercent: commission.taxPercent,
+    grossAmount: commission.grossAmount, taxAmount: commission.taxAmount,
+    netAmount: commission.netAmount,
   } : null;
   Object.assign(commission, commissionSnapshot(sale), calc);
   if (frozenHead) Object.assign(commission, frozenHead);
   commission.sellerPercent = sellerSharePercent(commission.sellerId);
   commission.installments = buildInstallments(
     calc, commission.sellerId, sale.date || commission.saleDate || commission.month,
-    commission.installments);
+    commission.installments, prevTaxPercent);
   if (commission.manualAmount && commission.manualAmountValue !== undefined
     && commission.installments.length) {
     scaleInstallmentsToTotal(commission, commission.manualAmountValue,
@@ -1194,6 +1304,9 @@ function applyCommissionCalc(commission, sale) {
     syncCommissionFromInstallments(commission);
   } else {
     commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
+    commission.grossAmount = commission.amount;
+    commission.taxAmount = taxForAmount(commission.amount, commission.taxPercent);
+    commission.netAmount = netForAmount(commission.amount, commission.taxPercent);
   }
   return commission;
 }
@@ -1203,6 +1316,9 @@ function scaleInstallmentsToTotal(commission, newTotal, newSellerTotal) {
   const list = commission.installments || [];
   if (!list.length) {
     commission.amount = newTotal;
+    commission.grossAmount = newTotal;
+    commission.taxAmount = taxForAmount(newTotal, commission.taxPercent);
+    commission.netAmount = netForAmount(newTotal, commission.taxPercent);
     commission.sellerAmount = newSellerTotal !== undefined ? newSellerTotal
       : sellerAmountFor(newTotal, commission.sellerId);
     return commission;
@@ -1231,6 +1347,22 @@ function scaleInstallmentsToTotal(commission, newTotal, newSellerTotal) {
         : round2((targetSeller - frozenSeller) / flexible.length));
     }
   });
+  /* Imposto do ajuste manual: total bruto novo x percentual,
+     distribuído nas parcelas não pagas (paga fica congelada). */
+  if (flexible.length) {
+    const flexibleGross = flexible.reduce((t, i) => t + (Number(i.amount) || 0), 0);
+    const targetTax = taxForAmount(flexibleGross, commission.taxPercent) || 0;
+    const frozenTax = 0;
+    flexible.forEach((inst, idx) => {
+      inst.grossAmount = inst.amount;
+      inst.taxPercent = commission.taxPercent;
+      inst.taxAmount = idx === flexible.length - 1
+        ? round2(targetTax - frozenTax
+          - flexible.slice(0, -1).reduce((t, i) => t + (Number(i.taxAmount) || 0), 0))
+        : taxForAmount(inst.amount, commission.taxPercent);
+      inst.netAmount = round2(inst.amount - inst.taxAmount);
+    });
+  }
   return syncCommissionFromInstallments(commission);
 }
 /** Nasce na aprovação do administrativo. Idempotente por venda ativa. */
@@ -1285,11 +1417,13 @@ function recalcPendingCommissions() {
     withSellerShare(commission);
     const before = JSON.stringify([commission.percent, commission.amount,
       commission.baseType, commission.baseValue, commission.code,
+      commission.taxPercent, commission.taxAmount, commission.netAmount,
       commission.sellerAmount, commission.installments]);
     applyCommissionCalc(commission, sale);
     commission.updatedAt = nowIso();
     const after = JSON.stringify([commission.percent, commission.amount,
       commission.baseType, commission.baseValue, commission.code,
+      commission.taxPercent, commission.taxAmount, commission.netAmount,
       commission.sellerAmount, commission.installments]);
     if (before !== after) changed += 1;
   }
@@ -3031,6 +3165,11 @@ route('PUT', '/api/commission-settings', (req, res, body) => {
   const periodicity = body.periodicity === undefined ? current.periodicity
     : enumOr(body.periodicity, COMMISSION_PERIODICITIES, null, 'Periodicidade');
   if (!periodicity) throw bad('Periodicidade inválida. Escolha semanal ou mensal.');
+  /* Imposto do CNPJ: editável por administradora, padrão 6%.
+     Apagar o campo repõe os 6%; zero desliga o desconto. */
+  const taxInput = body.taxPercent === undefined ? current.taxPercent
+    : numField(body.taxPercent, 'Imposto do CNPJ (%)', { max: 100 });
+  const taxPercent = taxInput === null ? DEFAULT_TAX_PERCENT : round4(taxInput);
   let schedules = cloneSchedules(current.schedules);
   if (body.schedules !== undefined) {
     if (!body.schedules || typeof body.schedules !== 'object' || Array.isArray(body.schedules)) {
@@ -3101,7 +3240,7 @@ route('PUT', '/api/commission-settings', (req, res, body) => {
   if (!db.commissionSettings || typeof db.commissionSettings !== 'object') {
     db.commissionSettings = {};
   }
-  db.commissionSettings[administradoraId] = { base, periodicity, award, schedules };
+  db.commissionSettings[administradoraId] = { base, periodicity, taxPercent, award, schedules };
   db.commissionSettings = normalizeCommissionSettings(db.commissionSettings);
   const recalculated = recalcPendingCommissions();
   saveDb();
@@ -3319,7 +3458,19 @@ function borderoRow(c, inst) {
     cardTotal: c.cardTotal, cardNet: c.cardNet,
     baseType: c.baseType, baseValue: c.baseValue,
     percent: inst.percent, totalPercent: c.percent,
-    amount: inst.amount, commissionAmount: c.amount,
+    /* amount = bruta da parcela; imposto/líquida explícitos. */
+    amount: inst.amount, grossAmount: inst.amount,
+    taxPercent: inst.taxPercent !== undefined && inst.taxPercent !== null
+      ? inst.taxPercent : c.taxPercent,
+    taxAmount: inst.taxAmount !== undefined && inst.taxAmount !== null
+      ? inst.taxAmount : taxForAmount(inst.amount, c.taxPercent),
+    netAmount: inst.netAmount !== undefined && inst.netAmount !== null
+      ? inst.netAmount : netForAmount(inst.amount, c.taxPercent),
+    commissionAmount: c.amount, commissionGrossAmount: c.amount,
+    commissionTaxAmount: c.taxAmount !== undefined && c.taxAmount !== null
+      ? c.taxAmount : taxForAmount(c.amount, c.taxPercent),
+    commissionNetAmount: c.netAmount !== undefined && c.netAmount !== null
+      ? c.netAmount : netForAmount(c.amount, c.taxPercent),
     sellerPercent: c.sellerPercent, sellerAmount: inst.sellerAmount,
     status, installmentStatus: inst.status,
     installment: inst.n,
@@ -3410,6 +3561,181 @@ function borderoSemValor(f) {
     && (!f.status || f.status === 'a_receber'));
 }
 
+
+/** Checklist de conferência do borderô — cuidado do Flavio: não
+ *  mandar borderô errado para a Promove, senão atrasa o pagamento
+ *  dele e dos funcionários. Confere vendas aprovadas, código,
+ *  carta, percentual, bruta, imposto (padrão 6%), líquida, semana,
+ *  duplicidades e comissão sem valor. Item bloqueante impede
+ *  gerar/enviar (PDF/CSV) até corrigir ou o gestor liberar com
+ *  motivo editável registrado; o selo "conferido pelo gestor" com
+ *  data vale só para aquela fotografia do borderô (fingerprint):
+ *  se qualquer valor/linha mudar, o selo caduca e confere de novo.
+ *  Só gestor vê e sela. */
+function borderoFilterSignature(f) {
+  return JSON.stringify({
+    periodType: f.periodType, weekStart: f.weekStart, month: f.month,
+    sellerId: f.sellerId, teamId: f.teamId,
+    administradoraId: f.administradoraId, code: f.code, status: f.status,
+  });
+}
+function borderoFingerprint(f, rows, semValor) {
+  const payload = {
+    filter: borderoFilterSignature(f),
+    rows: rows.map((r) => [r.id, r.saleId, r.sellerId, r.administradoraId,
+      r.group, r.quota, r.code, r.cardTotal, r.baseValue, r.percent,
+      r.totalPercent, r.grossAmount, r.taxPercent, r.taxAmount,
+      r.netAmount, r.sellerAmount, r.installmentStatus, r.dueDate,
+      r.anticipated ? 1 : 0]),
+    semValor: semValor.map((c) => c.id).sort(),
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+function borderoChecklist(f, rows, semValor) {
+  const items = [];
+  const add = (key, label, ok, detail, blocking = true) => {
+    items.push({ key, label, ok: !!ok, detail: detail || '',
+      blocking: !!blocking, severity: ok ? 'ok' : (blocking ? 'bloqueio' : 'alerta') });
+  };
+  const names = (list) => [...new Set(list.map((r) => r.clientName || 'Cliente'))]
+    .slice(0, 5).join(', ');
+  const saleOf = (r) => db.sales.find((x) => x.id === r.saleId);
+  add('parcelas', 'Parcelas no borderô', rows.length > 0,
+    rows.length ? `${rows.length} parcela(s) de ${new Set(rows.map((r) => r.saleId)).size} venda(s).`
+      : 'Nenhuma parcela com valor neste filtro: nada para enviar.');
+  const naoAprovadas = rows.filter((r) => {
+    const sale = saleOf(r);
+    return !sale || sale.isTest || sale.status !== 'aprovada';
+  });
+  add('vendas_aprovadas', 'Vendas aprovadas pelo administrativo',
+    naoAprovadas.length === 0,
+    naoAprovadas.length
+      ? `Venda não aprovada/de teste no borderô: ${names(naoAprovadas)}.`
+      : 'Todas as vendas estão aprovadas (venda de teste fora).');
+  const semCodigo = rows.filter((r) => !(r.code >= 1 && r.code <= 7));
+  add('codigo', 'Código 1–7 em todas as parcelas', semCodigo.length === 0,
+    semCodigo.length ? `Sem código válido: ${names(semCodigo)}. Edite a venda e informe o código.`
+      : 'Todas com código da tabela/comissão.');
+  const semCarta = rows.filter((r) => !(Number(r.cardTotal) > 0)
+    || !(Number(r.baseValue) > 0));
+  add('carta', 'Carta vendida e base de cálculo', semCarta.length === 0,
+    semCarta.length ? `Carta/base zerada: ${names(semCarta)}.`
+      : 'Carta total e base conferidas em todas.');
+  const semPercentual = rows.filter((r) => !(Number(r.percent) > 0)
+    || !(Number(r.totalPercent) > 0) || Number(r.totalPercent) > 100);
+  add('percentual', 'Percentual da grade', semPercentual.length === 0,
+    semPercentual.length ? `Percentual faltando/inválido: ${names(semPercentual)}. Cadastre a grade na aba Comissões.`
+      : 'Percentual da parcela e total da grade presentes.');
+  const brutaErrada = rows.filter((r) => {
+    if (r.grossAmount === null || r.grossAmount === undefined
+      || Number(r.grossAmount) === 0) return true;
+    if (r.isAdjustment || r.manualAmount) return false;
+    const expected = round2(Number(r.baseValue) * Number(r.percent) / 100);
+    return Math.abs(expected - Number(r.grossAmount)) > 0.10;
+  });
+  add('bruta', 'Comissão bruta (base × percentual)', brutaErrada.length === 0,
+    brutaErrada.length ? `Bruta não bate com base × percentual: ${names(brutaErrada)}.`
+      : 'Bruta confere com a base e o percentual da grade.');
+  const impostoErrado = rows.filter((r) => {
+    const pctTax = num(r.taxPercent);
+    if (pctTax === null || pctTax < 0 || pctTax > 100) return true;
+    if (r.taxAmount === null || r.taxAmount === undefined) return true;
+    const expected = round2(Number(r.grossAmount) * pctTax / 100);
+    return Math.abs(expected - Number(r.taxAmount)) > 0.10;
+  });
+  const taxPercents = [...new Set(rows.map((r) => num(r.taxPercent)))];
+  add('imposto', 'Imposto do CNPJ descontado (padrão 6%)',
+    impostoErrado.length === 0,
+    impostoErrado.length ? `Imposto faltando ou não bate: ${names(impostoErrado)}.`
+      : `Desconto aplicado: ${taxPercents.map((v) => `${String(v).replace('.', ',')}%`).join(', ')}.`);
+  if (rows.length && taxPercents.some((v) => v !== DEFAULT_TAX_PERCENT)) {
+    add('imposto_fora_padrao', 'Imposto diferente dos 6% padrão', false,
+      'Há administradora com imposto editado diferente de 6%. Confirme se é isso mesmo antes de enviar.',
+      false);
+  }
+  const liquidaErrada = rows.filter((r) => r.netAmount === null
+    || r.netAmount === undefined
+    || Math.abs(round2(Number(r.grossAmount) - Number(r.taxAmount))
+      - Number(r.netAmount)) > 0.02);
+  add('liquida', 'Líquida a receber (bruta − imposto)',
+    liquidaErrada.length === 0,
+    liquidaErrada.length ? `Líquida não bate: ${names(liquidaErrada)}.`
+      : 'Líquida é o que a empresa paga ao representante.');
+  const adms = [...new Set(rows.map((r) => r.administradoraId))];
+  add('administradora_unica', 'Uma administradora por borderô', adms.length <= 1,
+    adms.length > 1
+      ? 'Borderô mistura administradoras. Filtre uma só antes de enviar (ex.: só Promove).'
+      : (rows.length ? `Administradora: ${rows[0].administradoraName || '—'}.` : 'Sem parcelas.'));
+  const isPromoveRows = rows.length > 0 && rows.every((r) => isPromoveAdm(
+    db.administradoras.find((a) => a.id === r.administradoraId)));
+  const foraSemana = f.periodType === 'semana'
+    ? rows.filter((r) => r.dueDate < f.weekStart || r.dueDate > f.weekEnd) : [];
+  add('semana', 'Semana/período do pagamento',
+    foraSemana.length === 0 && !(isPromoveRows && f.periodType !== 'semana'),
+    isPromoveRows && f.periodType !== 'semana'
+      ? 'Promove paga semanalmente: selecione o período Semana antes de enviar.'
+      : f.periodType === 'semana'
+        ? `Semana de ${f.weekStart} a ${f.weekEnd} (segunda a domingo).`
+        : f.periodType === 'mes' ? `Mês previsto ${f.month}.` : 'Todos os períodos selecionados.');
+  const seen = new Map();
+  const duplicadas = [];
+  for (const r of rows) {
+    const keys = [`parcela:${r.id}`];
+    if (!r.isAdjustment) {
+      keys.push(`venda:${r.saleId}:${r.installment}`);
+      if (r.group && r.quota) {
+        keys.push(`cota:${r.administradoraId}:${String(r.group).trim().toUpperCase().replace(/^0+(?=\d)/, '')}:${String(r.quota).trim().toUpperCase().replace(/^0+(?=\d)/, '')}:${r.installment}`);
+      }
+    }
+    for (const key of keys) {
+      if (seen.has(key) && seen.get(key) !== r.id) duplicadas.push(r);
+      else seen.set(key, r.id);
+    }
+  }
+  add('duplicidades', 'Sem duplicidades', duplicadas.length === 0,
+    duplicadas.length ? `Parcela/cota duplicada: ${names(duplicadas)}.`
+      : 'Nenhuma parcela, venda ou grupo/cota duplicados.');
+  add('sem_valor', 'Sem comissão sem valor', semValor.length === 0,
+    semValor.length
+      ? `${semValor.length} comissão(ões) sem grade/código ficaram fora: `
+        + semValor.slice(0, 5).map((c) => c.clientName || 'Cliente').join(', ')
+        + '. Cadastre a grade/código ou libere com motivo registrado.'
+      : 'Nenhuma comissão sem valor fora do borderô.');
+  const semDados = rows.filter((r) => !r.clientName || !r.sellerName
+    || r.sellerName === '—' || !r.group || !r.quota);
+  add('dados', 'Cliente, vendedor, grupo e cota', semDados.length === 0,
+    semDados.length ? `Falta cliente/vendedor/grupo/cota: ${names(semDados)}.`
+      : 'Identificação completa para a administradora conferir.');
+  const antecipadaSemMotivo = rows.filter((r) => r.anticipated
+    && !str(r.anticipationReason));
+  add('antecipacao', 'Antecipações com motivo', antecipadaSemMotivo.length === 0,
+    antecipadaSemMotivo.length
+      ? `Parcela antecipada sem motivo: ${names(antecipadaSemMotivo)}.`
+      : 'Antecipações (se houver) estão justificadas.');
+  const manuais = rows.filter((r) => r.manualAmount || r.isAdjustment);
+  if (manuais.length) {
+    add('ajustes_manuais', 'Ajustes manuais no borderô', false,
+      `${manuais.length} parcela(s) com valor ajustado pelo gestor/diferença: ${names(manuais)}. Confira o motivo antes de enviar.`,
+      false);
+  }
+  const blockers = items.filter((i) => !i.ok && i.blocking);
+  const warnings = items.filter((i) => !i.ok && !i.blocking);
+  return {
+    items, blockers, warnings,
+    ready: blockers.length === 0 && rows.length > 0,
+    fingerprint: borderoFingerprint(f, rows, semValor),
+  };
+}
+function borderoSealFor(f, checklist) {
+  const checks = Array.isArray(db.borderoChecks) ? db.borderoChecks : [];
+  const signature = borderoFilterSignature(f);
+  const seal = [...checks].reverse()
+    .find((c) => c.fingerprint === checklist.fingerprint) || null;
+  const stale = !seal ? ([...checks].reverse()
+    .find((c) => c.filterSignature === signature) || null) : null;
+  return { seal, staleSeal: stale };
+}
+
 /** Borderô da empresa no período: parcelas previstas e recebidas
  *  (e pagas) com vencimento no mês, subtotal por vendedor. */
 route('GET', '/api/bordero', (req, res, body, params, query) => {
@@ -3422,15 +3748,33 @@ route('GET', '/api/bordero', (req, res, body, params, query) => {
   for (const r of rows) {
     const g = bySeller.get(r.sellerId) || {
       sellerId: r.sellerId, sellerName: r.sellerName, rows: [],
-      cardTotal: 0, amount: 0, sellerAmount: 0,
-      previstas: 0, recebidas: 0, pagas: 0, sales: 0,
+      cardTotal: 0, amount: 0, grossAmount: 0, taxAmount: 0, netAmount: 0,
+      sellerAmount: 0,
+      previstas: 0, previstasTax: 0, previstasNet: 0,
+      recebidas: 0, recebidasTax: 0, recebidasNet: 0,
+      pagas: 0, pagasTax: 0, pagasNet: 0, sales: 0,
     };
     g.rows.push(r);
     g.amount = round2(g.amount + (Number(r.amount) || 0));
+    g.grossAmount = g.amount;
+    g.taxAmount = round2(g.taxAmount + (Number(r.taxAmount) || 0));
+    g.netAmount = round2(g.netAmount + (Number(r.netAmount) || 0));
     g.sellerAmount = round2(g.sellerAmount + (Number(r.sellerAmount) || 0));
-    if (r.installmentStatus === 'prevista') g.previstas = round2(g.previstas + r.amount);
-    if (r.installmentStatus === 'recebida') g.recebidas = round2(g.recebidas + r.amount);
-    if (r.installmentStatus === 'paga') g.pagas = round2(g.pagas + r.amount);
+    if (r.installmentStatus === 'prevista') {
+      g.previstas = round2(g.previstas + r.amount);
+      g.previstasTax = round2(g.previstasTax + (Number(r.taxAmount) || 0));
+      g.previstasNet = round2(g.previstasNet + (Number(r.netAmount) || 0));
+    }
+    if (r.installmentStatus === 'recebida') {
+      g.recebidas = round2(g.recebidas + r.amount);
+      g.recebidasTax = round2(g.recebidasTax + (Number(r.taxAmount) || 0));
+      g.recebidasNet = round2(g.recebidasNet + (Number(r.netAmount) || 0));
+    }
+    if (r.installmentStatus === 'paga') {
+      g.pagas = round2(g.pagas + r.amount);
+      g.pagasTax = round2(g.pagasTax + (Number(r.taxAmount) || 0));
+      g.pagasNet = round2(g.pagasNet + (Number(r.netAmount) || 0));
+    }
     bySeller.set(r.sellerId, g);
   }
   for (const g of bySeller.values()) {
@@ -3440,7 +3784,10 @@ route('GET', '/api/bordero', (req, res, body, params, query) => {
   const adm = f.administradoraId
     ? db.administradoras.find((a) => a.id === f.administradoraId) : null;
   const byInst = (st) => rows.filter((r) => r.installmentStatus === st);
+  const checklist = borderoChecklist(f, rows, semValor);
+  const { seal, staleSeal } = borderoSealFor(f, checklist);
   return {
+    checklist, seal, staleSeal,
     filter: f,
     administradoraName: adm ? adm.name : 'Todas as administradoras',
     groups: [...bySeller.values()],
@@ -3457,15 +3804,82 @@ route('GET', '/api/bordero', (req, res, body, params, query) => {
       sales: new Set(rows.map((r) => r.saleId)).size,
       cardTotal: distinctCardTotal(rows),
       amount: sumRows(rows, 'amount'),
+      grossAmount: sumRows(rows, 'grossAmount'),
+      taxAmount: sumRows(rows, 'taxAmount'),
+      netAmount: sumRows(rows, 'netAmount'),
       sellerAmount: sumRows(rows, 'sellerAmount'),
       previstas: sumRows(byInst('prevista'), 'amount'),
+      previstasTax: sumRows(byInst('prevista'), 'taxAmount'),
+      previstasNet: sumRows(byInst('prevista'), 'netAmount'),
       previstasCount: byInst('prevista').length,
       recebidas: sumRows(byInst('recebida'), 'amount'),
+      recebidasTax: sumRows(byInst('recebida'), 'taxAmount'),
+      recebidasNet: sumRows(byInst('recebida'), 'netAmount'),
       recebidasCount: byInst('recebida').length,
       pagas: sumRows(byInst('paga'), 'amount'),
+      pagasTax: sumRows(byInst('paga'), 'taxAmount'),
+      pagasNet: sumRows(byInst('paga'), 'netAmount'),
       pagasCount: byInst('paga').length,
     },
   };
+});
+
+
+/** Selar a conferência do borderô: só gestor, com data. Bloqueio
+ *  sem motivo de liberação editável = 409 e nada é selado. */
+route('POST', '/api/bordero/checklist/confirm', (req, res, body) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const query = new URLSearchParams({
+    period: str(body.period), week: str(body.week), month: str(body.month),
+    sellerId: str(body.sellerId), teamId: str(body.teamId),
+    administradoraId: str(body.administradoraId), code: str(body.code),
+    status: str(body.status),
+  });
+  const f = borderoFilter(query);
+  const rows = borderoRows(f).filter((r) => r.amount !== null && r.amount !== undefined);
+  const semValor = borderoSemValor(f);
+  const checklist = borderoChecklist(f, rows, semValor);
+  const overrideReason = capStr(body.overrideReason, 2000,
+    'Motivo da liberação do borderô');
+  if (checklist.blockers.length && !overrideReason) {
+    throw new HttpError(409,
+      'Borderô bloqueado pelo checklist: '
+      + checklist.blockers.map((b) => b.label).join('; ')
+      + '. Corrija ou informe o motivo da liberação para selar assim mesmo.');
+  }
+  if (!rows.length && !overrideReason) {
+    throw new HttpError(409,
+      'Borderô sem parcelas: nada para conferir/enviar neste filtro.');
+  }
+  if (!Array.isArray(db.borderoChecks)) db.borderoChecks = [];
+  const seal = {
+    id: uid(),
+    filter: f,
+    filterSignature: borderoFilterSignature(f),
+    fingerprint: checklist.fingerprint,
+    checkedBy: user.id,
+    checkedByName: user.name,
+    checkedAt: nowIso(),
+    overrideReason: overrideReason || '',
+    blockers: checklist.blockers.map((b) => b.key),
+    warnings: checklist.warnings.map((b) => b.key),
+    totals: {
+      count: rows.length,
+      sales: new Set(rows.map((r) => r.saleId)).size,
+      cardTotal: distinctCardTotal(rows),
+      grossAmount: sumRows(rows, 'grossAmount'),
+      taxAmount: sumRows(rows, 'taxAmount'),
+      netAmount: sumRows(rows, 'netAmount'),
+      semValorCount: semValor.length,
+    },
+  };
+  db.borderoChecks.push(seal);
+  if (db.borderoChecks.length > 200) {
+    db.borderoChecks = db.borderoChecks.slice(-200);
+  }
+  saveDb();
+  return { seal, checklist };
 });
 
 /** Apuração da premiação/salário: SEMPRE pelo mês calendário
@@ -3553,6 +3967,41 @@ function sellerMonthlyRemuneration(sellerId, awardMonth) {
   };
 }
 
+/** Caixa de comissão do mês de fechamento: líquido efetivamente
+ *  recebido (recebida/paga com data de recebimento no mês) e
+ *  líquido previsto (parcelas previstas com vencimento no mês),
+ *  já sem o imposto do CNPJ. Serve p/ conferir se o caixa cobre
+ *  a folha do dia 1º — NÃO altera premiação/salário do vendedor. */
+function commissionCashForMonth(month) {
+  const received = [];
+  const previstas = [];
+  for (const c of db.commissions || []) {
+    if (c.status === 'cancelada') continue;
+    withSellerShare(c);
+    for (const inst of c.installments || []) {
+      if (inst.status === 'cancelada'
+        || inst.amount === null || inst.amount === undefined) continue;
+      const row = {
+        amount: inst.amount,
+        taxAmount: inst.taxAmount !== undefined && inst.taxAmount !== null
+          ? inst.taxAmount : taxForAmount(inst.amount, c.taxPercent),
+        netAmount: inst.netAmount !== undefined && inst.netAmount !== null
+          ? inst.netAmount : netForAmount(inst.amount, c.taxPercent),
+      };
+      if ((inst.status === 'recebida' || inst.status === 'paga')
+        && str(inst.receivedAt).slice(0, 7) === month) received.push(row);
+      if (inst.status === 'prevista'
+        && str(inst.dueDate || inst.dueMonth).slice(0, 7) === month) previstas.push(row);
+    }
+  }
+  const totalsOf = (rows) => ({
+    count: rows.length,
+    grossAmount: sumRows(rows, 'amount'),
+    taxAmount: sumRows(rows, 'taxAmount'),
+    netAmount: sumRows(rows, 'netAmount'),
+  });
+  return { month, received: totalsOf(received), previstas: totalsOf(previstas) };
+}
 /** Folha mensal do dia 1º: fecha o mês anterior (ou o mês escolhido),
  *  lista cada colaborador e soma o caixa necessário. Só do gestor.
  *  A baixa guarda fotografia dos valores pagos. */
@@ -3590,15 +4039,37 @@ function monthlyPayroll(month) {
   const totalPago = round2(rows.filter((r) => r.status === 'paga')
     .reduce((t, r) => t + r.total, 0));
   const totalAPagar = round2(totalGeral - totalPago);
+  const cash = commissionCashForMonth(month);
+  const netReceived = cash.received.netAmount;
   return {
     month, awardMonth: month, awardPeriodType: 'mes', dueDate,
     rows,
+    /* Líquido recebido no mês (sem imposto do CNPJ) x caixa da
+       folha: saldo/falta são referência de caixa do gestor; o
+       valor a pagar ao colaborador não muda por causa do imposto. */
+    commissionCash: {
+      ...cash,
+      caixaNecessario: totalAPagar,
+      totalFolha: totalGeral,
+      saldoAposFolha: round2(netReceived - totalGeral),
+      saldoCaixaRestante: round2(netReceived - totalAPagar),
+      faltaParaFolha: round2(Math.max(0, totalGeral - netReceived)),
+      faltaCaixaNecessario: round2(Math.max(0, totalAPagar - netReceived)),
+    },
     totals: {
       count: rows.length,
       paidCount: rows.filter((r) => r.status === 'paga').length,
       unpaidCount: rows.filter((r) => r.status !== 'paga').length,
       totalGeral, totalPago, totalAPagar,
       caixaNecessario: totalAPagar,
+      commissionGrossReceived: cash.received.grossAmount,
+      commissionTaxReceived: cash.received.taxAmount,
+      commissionNetReceived: netReceived,
+      commissionGrossPrevisto: cash.previstas.grossAmount,
+      commissionTaxPrevisto: cash.previstas.taxAmount,
+      commissionNetPrevisto: cash.previstas.netAmount,
+      saldoAposFolha: round2(netReceived - totalGeral),
+      faltaParaFolha: round2(Math.max(0, totalGeral - netReceived)),
     },
   };
 }
@@ -3709,9 +4180,18 @@ route('GET', '/api/bordero/folha', (req, res, body, params, query) => {
     totals: {
       aPagarCount: aPagar.length,
       aPagar: sumRows(aPagar, 'sellerAmount'),
+      aPagarGross: sumRows(aPagar, 'grossAmount'),
+      aPagarTax: sumRows(aPagar, 'taxAmount'),
+      aPagarNet: sumRows(aPagar, 'netAmount'),
       aPagarCardTotal: distinctCardTotal(aPagar),
       pagas: sumRows(pagas, 'sellerAmount'),
+      pagasGross: sumRows(pagas, 'grossAmount'),
+      pagasTax: sumRows(pagas, 'taxAmount'),
+      pagasNet: sumRows(pagas, 'netAmount'),
       aReceber: sumRows(aReceber, 'sellerAmount'),
+      aReceberGross: sumRows(aReceber, 'grossAmount'),
+      aReceberTax: sumRows(aReceber, 'taxAmount'),
+      aReceberNet: sumRows(aReceber, 'netAmount'),
       remuneration: round2(remuneration),
       award: round2(awards.reduce((t, row) => t + (Number(row.awardAmount) || 0), 0)),
       linearBonus: linearBonus.amount,
@@ -3775,6 +4255,10 @@ route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
   const entry = {
     at: nowIso(), by: user.id, reason,
     fromAmount: commission.amount, toAmount: newAmount,
+    fromTaxAmount: commission.taxAmount,
+    toTaxAmount: taxForAmount(newAmount, commission.taxPercent),
+    fromNetAmount: commission.netAmount,
+    toNetAmount: netForAmount(newAmount, commission.taxPercent),
     fromSellerAmount: commission.sellerAmount, toSellerAmount: newSellerAmount,
     status: commission.status,
   };
@@ -3788,7 +4272,10 @@ route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
     const diff = {
       ...commission,
       id: uid(),
-      amount: diffAmount, sellerAmount: diffSeller,
+      amount: diffAmount, grossAmount: diffAmount,
+      taxAmount: taxForAmount(diffAmount, commission.taxPercent),
+      netAmount: netForAmount(diffAmount, commission.taxPercent),
+      sellerAmount: diffSeller,
       status: 'a_receber',
       month: todaySP().slice(0, 7),
       createdAt: nowIso(), updatedAt: nowIso(),
@@ -3800,7 +4287,11 @@ route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
       manualSellerAmount: true, manualSellerAmountValue: diffSeller,
       adjustments: [entry],
       installments: [{
-        n: 1, percent: null, amount: diffAmount, sellerAmount: diffSeller,
+        n: 1, percent: null, amount: diffAmount, grossAmount: diffAmount,
+        taxPercent: commission.taxPercent,
+        taxAmount: taxForAmount(diffAmount, commission.taxPercent),
+        netAmount: netForAmount(diffAmount, commission.taxPercent),
+        sellerAmount: diffSeller,
         dueDate: todaySP(), dueMonth: todaySP().slice(0, 7), status: 'prevista',
         receivedAt: null, receivedBy: null, paidAt: null, paidBy: null,
         anticipated: false, originalDueDate: null, originalDueMonth: null, anticipationReason: '',
@@ -3827,6 +4318,9 @@ route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
     commission.sellerAmount = newSellerAmount;
     commission.installments = [{
       n: 1, percent: commission.percent ?? null, amount: newAmount,
+      grossAmount: newAmount, taxPercent: commission.taxPercent,
+      taxAmount: taxForAmount(newAmount, commission.taxPercent),
+      netAmount: netForAmount(newAmount, commission.taxPercent),
       sellerAmount: newSellerAmount,
       dueDate: commissionDueDate(commission.saleDate || commission.month, 0, commission.periodicity),
       dueMonth: commissionDueDate(commission.saleDate || commission.month, 0, commission.periodicity).slice(0, 7),

@@ -3050,3 +3050,18 @@ body:not(.tv-open) .toast{padding:11px 17px;border-radius:12px}
   body:not(.tv-open) .race-avatar{width:36px;height:36px}
   body:not(.tv-open) .race-amount{grid-column:3}
 }
+
+/* Checklist de conferência do borderô (só gestor): bloqueio trava
+   PDF/CSV até corrigir ou liberar com motivo; selo com data. */
+.bordero-checklist{border:1.5px solid rgba(201,150,46,.65);border-radius:var(--r-md);padding:14px;margin:14px 0;background:var(--card)}
+.checklist-items{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+.checklist-items li{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--line);border-radius:var(--r-md);padding:9px 11px;min-width:0}
+.checklist-items li>span{font-size:16px;line-height:1.25}
+.checklist-items li strong{display:block;font-size:13.5px}
+.checklist-items li small{display:block;color:var(--muted);overflow-wrap:anywhere}
+.checklist-items li.block{border-color:rgba(200,60,60,.65)}
+.checklist-items li.warn{border-color:rgba(201,150,46,.8)}
+@media (max-width:760px){
+  .checklist-items{grid-template-columns:1fr}
+  .bordero-checklist .btn{min-height:44px}
+}

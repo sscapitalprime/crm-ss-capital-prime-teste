@@ -3727,6 +3727,24 @@ const scheduleInputValue = (list) => (list || []).map(percentInputValue).join(";
 const scheduleSum = (list) => Math.round((list || [])
   .reduce((t, v) => t + (Number(v) || 0), 0) * 10000) / 10000;
 const commissionById = (id) => (D().commissions || []).find((c) => c.id === id) || null;
+/* Imposto do CNPJ: administradora paga a comissão MENOS o imposto
+   (padrão 6%, editável por administradora; 0 = sem desconto).
+   amount continua sendo a BRUTA; líquida é o que entra em caixa.
+   Não altera premiação/salário do vendedor. */
+const DEFAULT_TAX_PERCENT = 6;
+const taxPercentOf = (cfgOrCommission) => {
+  const n = cfgOrCommission ? Number(cfgOrCommission.taxPercent) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : DEFAULT_TAX_PERCENT;
+};
+const taxOfAmount = (amount, taxPercent) => amount == null ? null
+  : Math.round(amount * taxPercentOf({ taxPercent }) ) / 100;
+const grossOf = (x) => x == null ? null
+  : (x.grossAmount != null ? x.grossAmount : x.amount);
+const taxOf = (x) => x == null || grossOf(x) == null ? null
+  : (x.taxAmount != null ? x.taxAmount : taxOfAmount(grossOf(x), x.taxPercent));
+const netOf = (x) => x == null || grossOf(x) == null ? null
+  : (x.netAmount != null ? x.netAmount
+    : Math.round((grossOf(x) - taxOf(x)) * 100) / 100);
 function commissionTeamId(c) {
   if (c.teamId) return c.teamId;
   const seller = sellerById(c.sellerId);
@@ -3738,7 +3756,7 @@ function commissionConfigHtml() {
   if (!adms.length) return "";
   return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora e código <span class="badge badge-ok">Grade única · todos os segmentos</span></h2>
   <p class="muted" style="margin:-4px 2px 14px">${isGestor()
-    ? "<strong>Sua comissão, do seu jeito:</strong> uma grade só por administradora, válida para <strong>imóvel, autos, pesados e demais segmentos</strong> — sem grade separada por segmento. Cada código 1–7 é um cronograma de parcelas de recebimento <strong>totalmente editável</strong>: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>) e o <strong>total do código recalcula na hora</strong>. Nada travado: a <strong>Promove</strong> já vem com a grade do representante (<strong>4,50% sobre a carta total contratada</strong>, código 1 pingando por mais parcelas e código 7 antecipando quase tudo, pagamento <strong>semanal</strong>), mas é só o ponto de partida — outro representante cadastra a comissão dele, <strong>3%, 5%</strong> ou o que for. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor também é editável: na Promove, batendo <strong>R$ 350.000,00 ou mais vendido no mês</strong> o vendedor ganha <strong>0,6% sobre o total vendido no mês</strong>, independente de quanto passar da meta (<strong>R$ 350.000,00 × 0,6% = R$ 2.100,00</strong>; vendendo R$ 500.000,00, ganha R$ 3.000,00) — esse total já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). O percentual de premiação é editável. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
+    ? "<strong>Sua comissão, do seu jeito:</strong> uma grade só por administradora, válida para <strong>imóvel, autos, pesados e demais segmentos</strong> — sem grade separada por segmento. Cada código 1–7 é um cronograma de parcelas de recebimento <strong>totalmente editável</strong>: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>) e o <strong>total do código recalcula na hora</strong>. Nada travado: a <strong>Promove</strong> já vem com a grade do representante (<strong>4,50% sobre a carta total contratada</strong>, código 1 pingando por mais parcelas e código 7 antecipando quase tudo, pagamento <strong>semanal</strong>), mas é só o ponto de partida — outro representante cadastra a comissão dele, <strong>3%, 5%</strong> ou o que for. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor também é editável: na Promove, batendo <strong>R$ 350.000,00 ou mais vendido no mês</strong> o vendedor ganha <strong>0,6% sobre o total vendido no mês</strong>, independente de quanto passar da meta (<strong>R$ 350.000,00 × 0,6% = R$ 2.100,00</strong>; vendendo R$ 500.000,00, ganha R$ 3.000,00) — esse total já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). O percentual de premiação é editável. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam. A administradora paga a comissão <strong>menos o imposto do CNPJ (padrão 6%, editável por administradora; 0 desliga)</strong>: borderô, comissões e simulação mostram <strong>bruta, desconto de imposto e líquida a receber</strong>, sem alterar a premiação do vendedor."
     : "Grade única cadastrada pelo gestor, válida para todos os segmentos. Em branco = ainda sem grade para aquele código."}</p>
   <div class="grid grid-2">${adms.map((adm) => {
     const cfg = settings[adm.id] || { base: "total", rates: {}, schedules: {} };
@@ -3760,6 +3778,10 @@ function commissionConfigHtml() {
           <option value="mensal" ${cfg.periodicity !== "semanal" ? "selected" : ""}>Mensal</option>
         </select></div>
       <div class="form-grid" style="margin-top:10px">
+        <div class="field"><label for="com-tax-${esc(adm.id)}">Imposto do CNPJ descontado da comissão (%)</label>
+          <input id="com-tax-${esc(adm.id)}" data-tax-percent inputmode="decimal" placeholder="6"
+            value="${esc(percentInputValue(taxPercentOf(cfg)))}">
+          <p class="hint" style="margin:6px 0 0">A administradora paga a comissão <strong>menos esse imposto</strong> (padrão <strong>6%</strong>). Borderô e simulação mostram bruta, desconto e <strong>líquida a receber</strong>. Apagar repõe 6%; <strong>0</strong> desliga o desconto. Não altera a premiação do vendedor.</p></div>
         <div class="field"><label for="com-award-min-${esc(adm.id)}">Meta mínima mensal p/ premiação (vendido no mês)</label>
           <input id="com-award-min-${esc(adm.id)}" data-award-min inputmode="decimal" placeholder="—"
             value="${esc(cfg.award && cfg.award.minSold != null ? maskMoneyValue(String(Math.round(cfg.award.minSold * 100))) : "")}"></div>
@@ -3801,8 +3823,8 @@ function commissionInstallmentsHtml(c) {
     ${list.map((inst) => {
       const [label, cls] = INSTALLMENT_STATUS[inst.status] || [inst.status, "badge-gray"];
       return `<div class="installment-row">
-        <div class="who"><strong>${inst.n}ª parcela · ${fmtPercent(inst.percent)} · ${fmtMoney(inst.amount)}</strong>
-          <small>Prevista para ${esc(dueDateLabel(inst, c.periodicity))}${inst.anticipated ? ` · antecipada de ${esc(inst.originalDueDate ? weekLabel(inst.originalDueDate) : monthLabel(inst.originalDueMonth))}${inst.anticipationReason ? ": " + esc(inst.anticipationReason) : ""}` : ""}${inst.receivedAt ? " · recebida em " + fmtDate(inst.receivedAt) : ""}${inst.paidAt ? " · paga em " + fmtDate(inst.paidAt) : ""}</small></div>
+        <div class="who"><strong>${inst.n}ª parcela · ${fmtPercent(inst.percent)} · bruta ${fmtMoney(grossOf(inst))} · líquida ${fmtMoney(netOf(inst))}</strong>
+          <small>Imposto do CNPJ ${fmtPercent(taxPercentOf(inst.taxPercent != null ? inst : c))}: −${fmtMoney(taxOf(inst))} · Prevista para ${esc(dueDateLabel(inst, c.periodicity))}${inst.anticipated ? ` · antecipada de ${esc(inst.originalDueDate ? weekLabel(inst.originalDueDate) : monthLabel(inst.originalDueMonth))}${inst.anticipationReason ? ": " + esc(inst.anticipationReason) : ""}` : ""}${inst.receivedAt ? " · recebida em " + fmtDate(inst.receivedAt) : ""}${inst.paidAt ? " · paga em " + fmtDate(inst.paidAt) : ""}</small></div>
         <span class="badge ${cls}">${esc(label)}</span>
         ${isGestor() && c.status !== "cancelada" ? `<span class="installment-actions">
           ${inst.status === "prevista" ? `<button class="btn btn-royal btn-sm" data-action="commission-receive" data-id="${esc(c.id)}" data-installment="${inst.n}">Marcar recebida</button>` : ""}
@@ -3822,7 +3844,8 @@ function commissionCardHtml(c) {
   return `<article class="record">
     <div class="record-head"><div class="who"><strong>${esc((lead && lead.name) || c.clientName || "Cliente")}</strong>
       <small>Vendedor: ${esc(sellerName(c.sellerId))}${team ? " · " + esc(team.name) : ""} · Venda de ${fmtDate(c.saleDate)}</small></div>
-      <span class="money-big" title="Comissão total">${c.amount == null ? "Sem valor" : fmtMoney(c.amount)}</span></div>
+      <span class="money-big" title="Comissão líquida a receber (bruta menos imposto do CNPJ)">${c.amount == null ? "Sem valor" : fmtMoney(netOf(c))}</span></div>
+    ${c.amount == null ? "" : `<p class="small muted" style="margin:2px 0 0">Líquida a receber · bruta ${fmtMoney(grossOf(c))} − imposto do CNPJ ${fmtPercent(taxPercentOf(c))} (${fmtMoney(taxOf(c))})</p>`}
     <div class="record-meta">
       <span class="badge ${statusCls}">${esc(statusLabel)}</span>
       <span class="badge badge-dark">${esc(c.administradoraName || (admById(c.administradoraId) || {}).name || "Administradora")} · Grupo ${esc(c.group || "—")} · Cota ${esc(c.quota || "—")}${c.code ? " · " + esc(saleCodeLabel(c.code)) : ""} · ${esc(SEGMENTS[c.segment] || c.segment || "")}</span>
@@ -3834,6 +3857,9 @@ function commissionCardHtml(c) {
       <div><dt>Carta líquida</dt><dd>${c.cardNet == null ? "—" : fmtMoney(c.cardNet)}</dd></div>
       <div><dt>Base de cálculo</dt><dd>${esc(COMMISSION_BASE_LABEL[c.baseType] || "Carta total")}${c.baseValue == null ? "" : " · " + fmtMoney(c.baseValue)}</dd></div>
       <div><dt>Percentual total</dt><dd>${c.percent == null ? "—" : fmtPercent(c.percent)}</dd></div>
+      <div><dt>Comissão bruta</dt><dd>${c.amount == null ? "—" : fmtMoney(grossOf(c))}</dd></div>
+      <div><dt>Imposto do CNPJ</dt><dd>${c.amount == null ? "—" : fmtPercent(taxPercentOf(c)) + " · −" + fmtMoney(taxOf(c))}</dd></div>
+      <div><dt>Líquida a receber</dt><dd>${c.amount == null ? "—" : fmtMoney(netOf(c))}</dd></div>
       ${isGestor() ? `<div><dt>Valor do vendedor</dt><dd>${commissionSellerAmount(c) == null ? "—" : fmtMoney(commissionSellerAmount(c))} <small class="muted">(repasse ${fmtPercent(c.sellerPercent != null ? c.sellerPercent : sellerShareOf(c.sellerId))})</small></dd></div>` : ""}
       ${c.receivedAt ? `<div><dt>Primeiro recebimento</dt><dd>${fmtDate(c.receivedAt)}</dd></div>` : ""}
       ${c.paidAt ? `<div><dt>Paga ao vendedor em</dt><dd>${fmtDate(c.paidAt)}</dd></div>` : ""}
@@ -3856,10 +3882,12 @@ function commissionMarkModal(commission, kind, installmentN) {
   const inst = installmentN
     ? (commission.installments || []).find((i) => i.n === Number(installmentN)) : null;
   const amount = inst ? inst.amount : commission.amount;
+  const netAmount = inst ? netOf(inst) : netOf(commission);
+  const taxAmount = inst ? taxOf(inst) : taxOf(commission);
   const root = openModal(isPay ? "Marcar parcela como paga" : "Marcar parcela como recebida",
     isPay
       ? `Pagar ${inst ? `a ${inst.n}ª parcela de ` : ""}${amount == null ? "a comissão" : fmtMoney(amount)} para ${sellerName(commission.sellerId)}.`
-      : `${inst ? `${inst.n}ª parcela de ` : "Comissão de "}${sellerName(commission.sellerId)}${amount == null ? "" : " de " + fmtMoney(amount)} recebida da administradora.`,
+      : `${inst ? `${inst.n}ª parcela de ` : "Comissão de "}${sellerName(commission.sellerId)}${amount == null ? "" : ` bruta de ${fmtMoney(amount)}, menos imposto do CNPJ de ${fmtMoney(taxAmount)}, líquida de ${fmtMoney(netAmount)}`} recebida da administradora.`,
     `<form id="commission-mark-form" novalidate><div class="form-grid">
       ${field(isPay ? "Data do pagamento" : "Data do recebimento", dateIn("com-mark-date", todaySP()),
         { id: "com-mark-date", required: true, full: true, help: "Pode ser uma data passada, se o dinheiro entrou antes." })}
@@ -3878,7 +3906,7 @@ function commissionAnticipateModal(commission, installmentN) {
   const inst = (commission.installments || []).find((i) => i.n === Number(installmentN));
   if (!inst) return;
   const root = openModal("Antecipar parcela de comissão",
-    `${inst.n}ª parcela de ${fmtMoney(inst.amount)} (${fmtPercent(inst.percent)}), prevista para ${dueDateLabel(inst, commission.periodicity)}. Antecipar muda a data/semana prevista no borderô — ex.: parcela embutida no cliente.`,
+    `${inst.n}ª parcela bruta de ${fmtMoney(grossOf(inst))}, líquida de ${fmtMoney(netOf(inst))} após imposto do CNPJ de ${fmtMoney(taxOf(inst))} (${fmtPercent(inst.percent)}), prevista para ${dueDateLabel(inst, commission.periodicity)}. Antecipar muda a data/semana prevista no borderô — ex.: parcela embutida no cliente.`,
     `<form id="commission-anticipate-form" novalidate><div class="form-grid">
       ${field("Antecipar para a data", `<input id="ant-date" name="ant-date" type="date" value="${esc(todaySP())}">`,
         { id: "ant-date", required: true, help: "Data em que a parcela passa a ser prevista no borderô (a semana dela)." })}
@@ -3929,13 +3957,33 @@ function commissionSimulationCalc(input) {
     target.setUTCDate(Math.min(day, last));
     return target.toISOString().slice(0, 10);
   };
-  const installments = amount === null ? [] : schedule.map((p, idx) => ({
-    n: idx + 1, percent: p, amount: round2(baseValue * p / 100), dueDate: dueDate(idx)
-  }));
+  const taxPercent = input.taxPercent != null && Number.isFinite(Number(input.taxPercent))
+    && Number(input.taxPercent) >= 0 && Number(input.taxPercent) <= 100
+    ? Number(input.taxPercent) : 6;
+  const taxAmount = amount === null ? null : round2(amount * taxPercent / 100);
+  const netAmount = amount === null ? null : round2(amount - taxAmount);
+  const installments = amount === null ? [] : schedule.map((p, idx) => {
+    const gross = round2(baseValue * p / 100);
+    const tax = round2(gross * taxPercent / 100);
+    return {
+      n: idx + 1, percent: p, amount: gross, grossAmount: gross,
+      taxPercent, taxAmount: tax, netAmount: round2(gross - tax),
+      dueDate: dueDate(idx)
+    };
+  });
   if (installments.length) {
     const diff = round2(amount - installments.reduce((t, i) => t + i.amount, 0));
     const last = installments[installments.length - 1];
     last.amount = round2(last.amount + diff);
+    last.grossAmount = last.amount;
+    for (const inst of installments) {
+      inst.taxAmount = round2(inst.amount * taxPercent / 100);
+      inst.netAmount = round2(inst.amount - inst.taxAmount);
+    }
+    const taxDiff = round2(taxAmount
+      - installments.reduce((t, i) => t + i.taxAmount, 0));
+    last.taxAmount = round2(last.taxAmount + taxDiff);
+    last.netAmount = round2(last.amount - last.taxAmount);
   }
   const award = input.award || {};
   const soldMonth = round2(input.soldMonth);
@@ -3959,7 +4007,8 @@ function commissionSimulationCalc(input) {
   const linearAmount = hitGoal && linearPercent !== null
     ? round2(soldLinear * linearPercent / 100) : 0;
   return {
-    percent, amount, baseValue, installments,
+    percent, amount, grossAmount: amount, taxPercent, taxAmount, netAmount,
+    baseValue, installments,
     soldMonth, minSold, hitGoal,
     missingToGoal: minSold === null ? null : round2(Math.max(0, minSold - soldMonth)),
     awardPercent, awardTotalAmount, salaryComponent, bonusAmount, remuneration,
@@ -3992,6 +4041,7 @@ function simResultHtml() {
   const seller = sellerById(S.simSeller);
   const calc = commissionSimulationCalc({
     schedule: (cfg.schedules || {})[S.simCode] || [],
+    taxPercent: taxPercentOf(cfg),
     baseValue: S.simCard, periodicity: cfg.periodicity, date: S.simDate,
     award: awardCfg, soldMonth: S.simSoldMonth, soldLinear: S.simSoldLinear
   });
@@ -4000,15 +4050,21 @@ function simResultHtml() {
   const borderoWeek = calc.installments
     .filter((i) => i.dueDate >= weekStart && i.dueDate <= weekEnd);
   const borderoWeekTotal = Math.round(borderoWeek.reduce((t, i) => t + i.amount, 0) * 100) / 100;
+  const borderoWeekTax = Math.round(borderoWeek.reduce((t, i) => t + (i.taxAmount || 0), 0) * 100) / 100;
+  const borderoWeekNet = Math.round(borderoWeek.reduce((t, i) => t + (i.netAmount || 0), 0) * 100) / 100;
   const folhaDue = shiftMonth(String(S.simDate || todaySP()).slice(0, 7), 1) + "-01";
   const noGrade = calc.amount === null;
   return `
   <div class="bordero-totals" aria-live="polite">
-    <div><span>Comissão total · ${esc(saleCodeLabel(S.simCode))}</span>
-      <strong>${noGrade ? "Sem grade" : fmtMoney(calc.amount)}</strong></div>
+    <div><span>Comissão bruta · ${esc(saleCodeLabel(S.simCode))}</span>
+      <strong>${noGrade ? "Sem grade" : fmtMoney(calc.grossAmount)}</strong></div>
+    <div><span>Imposto do CNPJ · ${fmtPercent(calc.taxPercent)}</span>
+      <strong>${noGrade ? "—" : "−" + fmtMoney(calc.taxAmount)}</strong></div>
+    <div><span>Líquida a receber</span>
+      <strong>${noGrade ? "—" : fmtMoney(calc.netAmount)}</strong></div>
     <div><span>Percentual da grade</span>
       <strong>${calc.percent === null ? "—" : fmtPercent(calc.percent)}</strong></div>
-    <div><span>Borderô da semana</span><strong>${fmtMoney(borderoWeekTotal)}</strong></div>
+    <div><span>Borderô da semana · líquida</span><strong>${fmtMoney(borderoWeekNet)}</strong></div>
     <div><span>Folha do dia 1º · ${esc(seller ? seller.name : "vendedor")}</span>
       <strong>${calc.folhaTotal === null ? "—" : fmtMoney(calc.folhaTotal)}</strong></div>
   </div>
@@ -4016,12 +4072,12 @@ function simResultHtml() {
   <p class="small muted" style="margin:0 0 6px"><strong>Parcelas de recebimento</strong> (${cfg.periodicity === "semanal" ? "semanais" : "mensais"}) · base ${esc(COMMISSION_BASE_LABEL[cfg.base] || "Carta total")} de ${fmtMoney(calc.baseValue)}${cfg.base === "liquida" ? " — nesta simulação o valor informado entra como base; informe a carta líquida para precisão" : ""} · ${esc(SEGMENTS[S.simSegment] || "")} · repasse de referência ${fmtPercent(sellerShareOf(S.simSeller))}</p>
   <div class="commission-installments">${calc.installments.map((inst) => `
     <div class="installment-row"><div class="who">
-      <strong>${inst.n}ª parcela · ${fmtPercent(inst.percent)} · ${fmtMoney(inst.amount)}</strong>
-      <small>Prevista para ${esc(cfg.periodicity === "semanal" ? weekLabel(inst.dueDate) : monthLabel(inst.dueDate.slice(0, 7)))} (${fmtDate(inst.dueDate)})</small></div>
+      <strong>${inst.n}ª parcela · ${fmtPercent(inst.percent)} · bruta ${fmtMoney(inst.grossAmount)} · líquida ${fmtMoney(inst.netAmount)}</strong>
+      <small>Imposto do CNPJ ${fmtPercent(inst.taxPercent)}: −${fmtMoney(inst.taxAmount)} · Prevista para ${esc(cfg.periodicity === "semanal" ? weekLabel(inst.dueDate) : monthLabel(inst.dueDate.slice(0, 7)))} (${fmtDate(inst.dueDate)})</small></div>
       <span class="badge badge-warn">Prevista · simulação</span></div>`).join("")}
   </div>
   <p class="small muted" style="margin:8px 0 0"><strong>Borderô da semana</strong> (${esc(weekLabel(S.simDate))}): ${borderoWeek.length
-    ? `${plural(borderoWeek.length, "parcela prevista", "parcelas previstas")} somando <strong>${fmtMoney(borderoWeekTotal)}</strong> para pagar o representante nesta semana.`
+    ? `${plural(borderoWeek.length, "parcela prevista", "parcelas previstas")}: bruta <strong>${fmtMoney(borderoWeekTotal)}</strong> − imposto do CNPJ <strong>${fmtMoney(borderoWeekTax)}</strong> = líquida <strong>${fmtMoney(borderoWeekNet)}</strong> para pagar o representante nesta semana.`
     : "nenhuma parcela prevista nesta semana."}</p>`}
   <div class="alert-amber" role="status" style="margin:12px 0 0"><div>
     <strong>Meta mensal da Promove: ${calc.minSold === null ? "sem meta cadastrada"
@@ -4107,9 +4163,10 @@ function viewComissoes() {
     .flatMap((c) => (c.installments || []).map((inst) => ({ c, inst })))
     .filter(({ inst }) => inst.status !== "cancelada"
       && dateInPeriod(inst.dueDate || (inst.dueMonth ? inst.dueMonth + "-01" : ""), S.comPeriod, S.comWeek));
-  const instSum = (status) => periodInstallments
+  const instSum = (status, key = "amount") => periodInstallments
     .filter(({ inst }) => inst.status === status)
-    .reduce((total, { inst }) => total + (Number(inst.amount) || 0), 0);
+    .reduce((total, { inst }) => total + (Number(
+      key === "netAmount" ? netOf(inst) : key === "taxAmount" ? taxOf(inst) : inst.amount) || 0), 0);
   const instCount = (status) => periodInstallments
     .filter(({ inst }) => inst.status === status).length;
   const aReceber = inScope.filter((c) => c.status === "a_receber");
@@ -4128,6 +4185,8 @@ function viewComissoes() {
       if (c.status === "cancelada") continue;
       const row = map.get(c.sellerId) || { sellerId: c.sellerId, total: 0, count: 0, semValor: 0 };
       row.total += Number(c.amount) || 0;
+      row.netTotal = (row.netTotal || 0) + (Number(netOf(c)) || 0);
+      row.taxTotal = (row.taxTotal || 0) + (Number(taxOf(c)) || 0);
       row.count += 1;
       if (c.amount == null) row.semValor += 1;
       map.set(c.sellerId, row);
@@ -4138,24 +4197,24 @@ function viewComissoes() {
   const hasFilters = S.comSeller || S.comTeam || S.comAdm || S.comCode || S.comStatus || S.comPeriod !== "semana";
   return `
   <h2 class="section-title" style="margin-top:2px">Comissões da equipe <span class="badge badge-royal">${esc(scopeLabel)}</span></h2>
-  <p class="muted" style="margin:0 2px 16px">A comissão nasce quando o <strong>administrativo aprova a venda</strong>, pela grade única da administradora e do código (vale para todos os segmentos), com as parcelas de recebimento previstas conforme a periodicidade. Na Promove, paga <strong>semanalmente</strong> e são <strong>4,50% sobre a carta total contratada</strong>. Venda devolvida cancela a comissão com o motivo. Venda de teste não gera comissão.</p>
+  <p class="muted" style="margin:0 2px 16px">A comissão nasce quando o <strong>administrativo aprova a venda</strong>, pela grade única da administradora e do código (vale para todos os segmentos), com as parcelas de recebimento previstas conforme a periodicidade. Na Promove, paga <strong>semanalmente</strong> e são <strong>4,50% sobre a carta total contratada</strong>. A administradora paga <strong>menos o imposto do CNPJ (padrão 6%, editável)</strong>: os cartões abaixo destacam a <strong>líquida a receber</strong>, com a bruta e o desconto ao lado. Venda devolvida cancela a comissão com o motivo. Venda de teste não gera comissão.</p>
   ${admSemPercentual.length ? `<div class="alert-amber" role="alert">${icon("alerta")}
     <div><strong>Falta cadastrar a grade de ${esc(admSemPercentual.map((a) => a.name).join(", "))}</strong>
     <p>Sem grade, a comissão nasce sem valor. Cadastre a grade única por código logo abaixo.</p>
     ${isGestor() ? `<button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="commission-goto-rates">Cadastrar grade</button>` : ""}</div></div>` : ""}
   <div class="grid grid-4 indicators-grid" aria-label="Resumo de comissões de ${esc(scopeLabel)}">
-    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("relogio")} A receber no período</div>
-      <div class="kpi-value indicator-money">${fmtMoney(instSum("prevista"))}</div>
-      <div class="kpi-sub">${plural(instCount("prevista"), "parcela prevista", "parcelas previstas")}${semValor ? ` · ${plural(semValor, "comissão sem valor", "comissões sem valor")} (grade a cadastrar)` : ""}</div></div>
-    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("check")} Recebidas no período</div>
-      <div class="kpi-value indicator-money">${fmtMoney(instSum("recebida") + instSum("paga"))}</div>
-      <div class="kpi-sub">${plural(instCount("recebida") + instCount("paga"), "parcela recebida", "parcelas recebidas")} da administradora</div></div>
+    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("relogio")} Líquida a receber no período</div>
+      <div class="kpi-value indicator-money">${fmtMoney(instSum("prevista", "netAmount"))}</div>
+      <div class="kpi-sub">bruta ${fmtMoney(instSum("prevista"))} − imposto ${fmtMoney(instSum("prevista", "taxAmount"))} · ${plural(instCount("prevista"), "parcela prevista", "parcelas previstas")}${semValor ? ` · ${plural(semValor, "comissão sem valor", "comissões sem valor")} (grade a cadastrar)` : ""}</div></div>
+    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("check")} Líquidas recebidas no período</div>
+      <div class="kpi-value indicator-money">${fmtMoney(instSum("recebida", "netAmount") + instSum("paga", "netAmount"))}</div>
+      <div class="kpi-sub">bruta ${fmtMoney(instSum("recebida") + instSum("paga"))} − imposto ${fmtMoney(instSum("recebida", "taxAmount") + instSum("paga", "taxAmount"))} · ${plural(instCount("recebida") + instCount("paga"), "parcela recebida", "parcelas recebidas")} da administradora</div></div>
     <div class="kpi indicator-kpi"><div class="kpi-label">${icon("vendas")} A pagar aos vendedores</div>
       <div class="kpi-value indicator-money">${fmtMoney(instSum("recebida"))}</div>
-      <div class="kpi-sub">${plural(instCount("recebida"), "parcela aguardando pagamento", "parcelas aguardando pagamento")}</div></div>
+      <div class="kpi-sub">referência bruta recebida · líquida em caixa ${fmtMoney(instSum("recebida", "netAmount"))} · ${plural(instCount("recebida"), "parcela aguardando pagamento", "parcelas aguardando pagamento")}</div></div>
     <div class="kpi indicator-kpi"><div class="kpi-label">${icon("meta")} Pagas no período</div>
       <div class="kpi-value indicator-money">${fmtMoney(instSum("paga"))}</div>
-      <div class="kpi-sub">${plural(instCount("paga"), "parcela paga", "parcelas pagas")} ao vendedor</div></div>
+      <div class="kpi-sub">bruta · líquida recebida ${fmtMoney(instSum("paga", "netAmount"))} · ${plural(instCount("paga"), "parcela paga", "parcelas pagas")} ao vendedor</div></div>
   </div>
   ${commissionSimulationHtml()}
   ${commissionConfigHtml()}
@@ -4194,7 +4253,7 @@ function viewComissoes() {
         <div class="rank-who"><strong>${esc(sellerName(r.sellerId))}</strong>
           <small>${team ? esc(team.name) + " · " : "Sem equipe · "}${plural(r.count, "comissão", "comissões")}${r.semValor ? ` · ${plural(r.semValor, "sem valor", "sem valor")}` : ""}</small>
           ${r.total > 0 ? `<div class="rank-bar gold" role="img" aria-label="${esc(sellerName(r.sellerId))}: ${fmtMoney(r.total)} de comissão"><div style="width:${(r.total / rankingMax) * 100}%"></div></div>` : ""}</div>
-        <div class="rank-val"><strong>${fmtMoney(r.total)}</strong></div>
+        <div class="rank-val"><strong>${fmtMoney(r.netTotal || 0)}</strong><small class="muted"> líquida · bruta ${fmtMoney(r.total)}</small></div>
       </div>`;
     }).join("")}
   </section>` : ""}
@@ -4307,32 +4366,52 @@ const grupoCota = (r) => `Grupo ${r.group || "—"} · Cota ${r.quota || "—"}`
 const clienteCell = (r) => `${esc(r.clientName)}${r.isAdjustment
   ? `<br><small>Ajuste de diferença${r.adjustmentReason ? ": " + esc(r.adjustmentReason) : ""}</small>` : ""}`;
 
+function borderoSealGuard() {
+  const data = S.borderoData;
+  if (!data || !data.rows.length) {
+    toast("Nenhuma comissão com valor neste filtro para o borderô.", true);
+    return false;
+  }
+  if (!data.seal) {
+    toast("Borderô bloqueado: confira o checklist e sele a conferência antes de gerar/enviar, para não mandar borderô errado e atrasar o pagamento.", true);
+    return false;
+  }
+  return true;
+}
 function printBordero() {
   const data = S.borderoData;
-  if (!data || !data.rows.length) { toast("Nenhuma comissão com valor neste filtro para o borderô.", true); return; }
+  if (!borderoSealGuard()) return;
   const rowsHtml = data.groups.map((g) => `
     ${g.rows.map((r) => `<tr>
       <td>${esc(r.sellerName)}</td><td>${clienteCell(r)}</td>
       <td>${esc(grupoCota(r))}</td><td>${r.code ? "Código " + r.code : "—"}</td>
       <td>${r.installment}ª de ${r.installmentCount}${r.anticipated ? " · antecipada" : ""}<br><small>${esc(rowDueLabel(r))} · ${esc((INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0])}</small></td>
       <td class="num">${cartaCell(r)}</td><td class="num">${fmtPercent(r.percent)}</td>
-      <td class="num"><strong>${fmtMoney(r.amount)}</strong></td></tr>`).join("")}
+      <td class="num">${fmtMoney(grossOf(r))}</td>
+      <td class="num">−${fmtMoney(taxOf(r))}<br><small>${fmtPercent(taxPercentOf(r))}</small></td>
+      <td class="num"><strong>${fmtMoney(netOf(r))}</strong></td></tr>`).join("")}
     <tr class="print-subtotal"><td colspan="5">Subtotal · ${esc(g.sellerName)}</td>
       <td class="num">${fmtMoney(g.cardTotal)}</td><td></td>
-      <td class="num">${fmtMoney(g.amount)}</td></tr>`).join("");
+      <td class="num">${fmtMoney(g.grossAmount != null ? g.grossAmount : g.amount)}</td>
+      <td class="num">−${fmtMoney(g.taxAmount || 0)}</td>
+      <td class="num">${fmtMoney(g.netAmount || 0)}</td></tr>`).join("");
   const body = `<table class="print-bordero-table"><thead><tr>
       <th>Vendedor</th><th>Cliente</th><th>Grupo / Cota</th><th>Código</th><th>Parcela de comissão</th>
-      <th class="num">Carta vendida</th><th class="num">Percentual</th><th class="num">Comissão</th>
+      <th class="num">Carta vendida</th><th class="num">Percentual</th><th class="num">Comissão bruta</th>
+      <th class="num">Imposto do CNPJ</th><th class="num">Líquida a receber</th>
     </tr></thead><tbody>${rowsHtml}
     <tr class="print-total"><td colspan="5">TOTAL GERAL · ${plural(data.totals.count, "parcela", "parcelas")} · ${plural(data.totals.sales, "venda", "vendas")}</td>
       <td class="num">${fmtMoney(data.totals.cardTotal)}</td><td></td>
-      <td class="num">${fmtMoney(data.totals.amount)}</td></tr></tbody></table>
-    <p class="print-note">Previstas: ${fmtMoney(data.totals.previstas)} · Recebidas: ${fmtMoney(data.totals.recebidas)} · Pagas: ${fmtMoney(data.totals.pagas)}.</p>`;
+      <td class="num">${fmtMoney(data.totals.grossAmount != null ? data.totals.grossAmount : data.totals.amount)}</td>
+      <td class="num">−${fmtMoney(data.totals.taxAmount || 0)}</td>
+      <td class="num">${fmtMoney(data.totals.netAmount || 0)}</td></tr></tbody></table>
+    <p class="print-note">Previstas líquidas: ${fmtMoney(data.totals.previstasNet || 0)} (bruta ${fmtMoney(data.totals.previstas)}) · Recebidas líquidas: ${fmtMoney(data.totals.recebidasNet || 0)} (bruta ${fmtMoney(data.totals.recebidas)}) · Pagas líquidas: ${fmtMoney(data.totals.pagasNet || 0)} (bruta ${fmtMoney(data.totals.pagas)}). Imposto do CNPJ descontado pela administradora, padrão 6% editável.</p>`;
   doPrintSheet(printSheetShell("Borderô de Comissões",
     "Comissões a pagar ao representante · Emitido em " + fmtDateTime(new Date().toISOString()),
     [["Representante", `${S.user.name} / SS Capital Prime`],
      ["Administradora", data.administradoraName],
-     ["Período", borderoPeriodLabel(S.borPeriod, S.borWeek)]],
+     ["Período", borderoPeriodLabel(S.borPeriod, S.borWeek)],
+     ["Conferido pelo gestor", `${data.seal.checkedByName} em ${fmtDateTime(data.seal.checkedAt)}${data.seal.overrideReason ? " · liberação com motivo: " + data.seal.overrideReason : ""}`]],
     body,
     data.semValorCount
       ? `${plural(data.semValorCount, "comissão sem grade ficou", "comissões sem grade ficaram")} fora deste borderô até a grade ser cadastrada.`
@@ -4400,16 +4479,20 @@ function downloadCsv(filename, lines) {
 }
 function downloadBorderoCsv() {
   const data = S.borderoData;
-  if (!data || !data.rows.length) { toast("Nenhuma comissão com valor neste filtro para a planilha.", true); return; }
+  if (!borderoSealGuard()) return;
   const lines = [
     ["Borderô de Comissões — SS Capital Prime"],
     ["Representante", `${S.user.name} / SS Capital Prime`],
     ["Administradora", data.administradoraName],
     ["Período", borderoPeriodLabel(S.borPeriod, S.borWeek)],
+    ["Conferido pelo gestor", `${data.seal.checkedByName} em ${fmtDateTime(data.seal.checkedAt)}`],
+    ...(data.seal.overrideReason
+      ? [["Liberação com motivo registrado", data.seal.overrideReason]] : []),
     [],
     ["Vendedor", "Cliente", "Grupo", "Cota", "Código", "Segmento", "Parcela de comissão",
      "Previsão", "Antecipada", "Carta vendida",
-     "Base de cálculo", "Valor da base", "Percentual da parcela", "Percentual total", "Comissão",
+     "Base de cálculo", "Valor da base", "Percentual da parcela", "Percentual total", "Comissão bruta",
+     "Imposto do CNPJ (%)", "Desconto de imposto", "Líquida a receber",
      "Repasse do vendedor", "Valor do vendedor", "Situação", "Data da venda"]
   ];
   for (const g of data.groups) {
@@ -4421,20 +4504,27 @@ function downloadBorderoCsv() {
         csvMoney(r.cardTotal),
         COMMISSION_BASE_LABEL[r.baseType] || "Carta total", csvMoney(r.baseValue),
         r.percent == null ? "" : csvMoney(r.percent) + "%",
-        r.totalPercent == null ? "" : csvMoney(r.totalPercent) + "%", csvMoney(r.amount),
+        r.totalPercent == null ? "" : csvMoney(r.totalPercent) + "%", csvMoney(grossOf(r)),
+        csvMoney(taxPercentOf(r)) + "%", csvMoney(taxOf(r)), csvMoney(netOf(r)),
         fmtPercent(r.sellerPercent), csvMoney(r.sellerAmount),
         (INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0], fmtDate(r.saleDate)]);
     }
     lines.push([`Subtotal · ${g.sellerName}`, "", "", "", "", "", "", "", "",
-      csvMoney(g.cardTotal), "", "", "", "", csvMoney(g.amount), "",
+      csvMoney(g.cardTotal), "", "", "", "",
+      csvMoney(g.grossAmount != null ? g.grossAmount : g.amount), "",
+      csvMoney(g.taxAmount || 0), csvMoney(g.netAmount || 0), "",
       csvMoney(g.sellerAmount), "", ""]);
   }
   lines.push(["TOTAL GERAL", "", "", "", "", "", "", "", "", csvMoney(data.totals.cardTotal),
-    "", "", "", "", csvMoney(data.totals.amount), "", csvMoney(data.totals.sellerAmount), "", ""]);
-  lines.push(["Previstas", "", "", "", "", "", "", "", "", "", "", "", "", "",
-    csvMoney(data.totals.previstas), "", "", "", ""]);
-  lines.push(["Recebidas", "", "", "", "", "", "", "", "", "", "", "", "", "",
-    csvMoney(data.totals.recebidas), "", "", "", ""]);
+    "", "", "", "", csvMoney(data.totals.grossAmount != null ? data.totals.grossAmount : data.totals.amount),
+    "", csvMoney(data.totals.taxAmount || 0), csvMoney(data.totals.netAmount || 0),
+    "", csvMoney(data.totals.sellerAmount), "", ""]);
+  lines.push(["Previstas (bruta / imposto / líquida)", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+    csvMoney(data.totals.previstas), "", csvMoney(data.totals.previstasTax || 0),
+    csvMoney(data.totals.previstasNet || 0), "", "", "", ""]);
+  lines.push(["Recebidas (bruta / imposto / líquida)", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+    csvMoney(data.totals.recebidas), "", csvMoney(data.totals.recebidasTax || 0),
+    csvMoney(data.totals.recebidasNet || 0), "", "", "", ""]);
   if (data.semValorCount) lines.push([],
     [`Aviso: ${data.semValorCount} comissão(ões) sem grade ficaram fora do borderô.`]);
   downloadCsv(`bordero-ss-capital-prime-${S.borPeriod === "semana" ? "semana-" + weekStartMonday(S.borWeek) : S.borPeriod === "todos" ? "todos-os-periodos" : S.month}.csv`, lines);
@@ -4470,8 +4560,9 @@ function adjustCommissionModal(commission) {
     `${(lead && lead.name) || commission.clientName || "Cliente"} · Vendedor: ${sellerName(commission.sellerId)}` +
     (paid ? ". Esta comissão já foi paga: ela fica congelada e o ajuste vira um lançamento de diferença a receber." : "."),
     `<form id="commission-adjust-form" novalidate><div class="form-grid">
-      ${field("Novo valor da comissão (total)", moneyIn("adj-amount", commission.amount),
-        { id: "adj-amount", required: true, money: true })}
+      ${field("Novo valor da comissão bruta (total)", moneyIn("adj-amount", commission.amount),
+        { id: "adj-amount", required: true, money: true,
+          help: `Imposto do CNPJ de ${fmtPercent(taxPercentOf(commission))} é descontado por cima: hoje bruta ${fmtMoney(grossOf(commission))} − imposto ${fmtMoney(taxOf(commission))} = líquida ${fmtMoney(netOf(commission))}.` })}
       ${field("Novo valor do vendedor", moneyIn("adj-seller-amount", commissionSellerAmount(commission)),
         { id: "adj-seller-amount", money: true, help: "Apague para recalcular pelo repasse do vendedor." })}
       ${field("Motivo do ajuste", `<textarea id="adj-reason" name="adj-reason" rows="3" placeholder="Ex.: administradora pagou código diferente do previsto"></textarea>`,
@@ -4583,12 +4674,21 @@ function monthlyPayrollHtml() {
       <div class="alert-amber" role="status" style="margin-bottom:12px"><div>
         <strong>Caixa necessário para o dia 1º: ${fmtMoney(payroll.totals.caixaNecessario)}</strong>
         <p>Fechamento de ${esc(monthLabel(payroll.month))} · total geral ${fmtMoney(payroll.totals.totalGeral)} ·
-          já pago ${fmtMoney(payroll.totals.totalPago)} · ${plural(payroll.totals.unpaidCount, "colaborador a pagar", "colaboradores a pagar")}.</p>
+          já pago ${fmtMoney(payroll.totals.totalPago)} · ${plural(payroll.totals.unpaidCount, "colaborador a pagar", "colaboradores a pagar")}.
+          Comissão líquida recebida no mês (bruta ${fmtMoney(payroll.totals.commissionGrossReceived || 0)} − imposto do CNPJ ${fmtMoney(payroll.totals.commissionTaxReceived || 0)}):
+          <strong>${fmtMoney(payroll.totals.commissionNetReceived || 0)}</strong> ·
+          ${(payroll.totals.faltaParaFolha || 0) > 0
+            ? `faltam <strong>${fmtMoney(payroll.totals.faltaParaFolha)}</strong> de líquido recebido para cobrir a folha toda`
+            : `saldo após a folha: <strong>${fmtMoney(payroll.totals.saldoAposFolha || 0)}</strong>`}.
+          O imposto não altera salário/premiação do colaborador; é referência de caixa, tendo caixa no dia 1º.</p>
       </div></div>
       <div class="bordero-totals">
         <div><span>Total geral da folha</span><strong>${fmtMoney(payroll.totals.totalGeral)}</strong></div>
         <div><span>Caixa necessário (a pagar)</span><strong>${fmtMoney(payroll.totals.caixaNecessario)}</strong></div>
         <div><span>Já pago</span><strong>${fmtMoney(payroll.totals.totalPago)}</strong></div>
+        <div><span>Comissão líquida recebida no mês</span><strong>${fmtMoney(payroll.totals.commissionNetReceived || 0)}</strong></div>
+        <div><span>Comissão líquida prevista no mês</span><strong>${fmtMoney(payroll.totals.commissionNetPrevisto || 0)}</strong></div>
+        <div><span>${(payroll.totals.faltaParaFolha || 0) > 0 ? "Falta de líquido p/ folha" : "Saldo após a folha"}</span><strong>${fmtMoney((payroll.totals.faltaParaFolha || 0) > 0 ? payroll.totals.faltaParaFolha : (payroll.totals.saldoAposFolha || 0))}</strong></div>
         <div><span>Colaboradores</span><strong>${fmtNum(payroll.totals.paidCount)} pagos · ${fmtNum(payroll.totals.unpaidCount)} a pagar</strong></div>
       </div>
       ${payroll.rows.length ? `<div class="folha-rows">${payroll.rows.map((r) => `
@@ -4631,6 +4731,47 @@ function repasseHtml() {
   </section>`;
 }
 
+/* Checklist de conferência do borderô: não mandar borderô errado
+   para a Promove e atrasar pagamento do representante e dos
+   funcionários. Bloqueio trava PDF/CSV até corrigir ou liberar
+   com motivo editável; selo do gestor com data caduca se o
+   borderô mudar depois de conferido. Só gestor. */
+function borderoChecklistHtml(data) {
+  if (!data || !data.checklist) return "";
+  const checklist = data.checklist;
+  const seal = data.seal;
+  const stale = data.staleSeal;
+  const iconFor = (item) => item.ok ? "✓" : item.blocking ? "⛔" : "⚠";
+  return `<div class="bordero-checklist" aria-label="Checklist de conferência do borderô">
+    <div class="record-head"><div class="who">
+      <strong>Checklist de conferência antes de gerar/enviar</strong>
+      <small>Vendas aprovadas, código, carta, percentual, bruta, imposto do CNPJ (padrão 6%), líquida, semana, duplicidades e comissão sem valor. Borderô errado atrasa o pagamento do representante e dos funcionários.</small></div>
+      ${seal ? `<span class="badge badge-ok">✓ Conferido pelo gestor · ${esc(seal.checkedByName)} · ${esc(fmtDateTime(seal.checkedAt))}</span>`
+        : checklist.blockers.length
+          ? `<span class="badge badge-bad">⛔ Bloqueado · ${plural(checklist.blockers.length, "item bloqueante", "itens bloqueantes")}</span>`
+          : `<span class="badge badge-warn">Aguardando selo do gestor</span>`}
+    </div>
+    ${stale && !seal ? `<p class="small muted" style="margin:8px 0 0">⚠ O selo anterior (${esc(stale.checkedByName)} em ${esc(fmtDateTime(stale.checkedAt))}) caducou porque o borderô mudou. Confira e sele de novo.</p>` : ""}
+    <ul class="checklist-items">
+      ${checklist.items.map((item) => `<li class="${item.ok ? "ok" : item.blocking ? "block" : "warn"}">
+        <span aria-hidden="true">${iconFor(item)}</span>
+        <div><strong>${esc(item.label)}</strong><small>${esc(item.detail)}</small></div>
+      </li>`).join("")}
+    </ul>
+    ${seal && seal.overrideReason ? `<p class="small muted" style="margin:8px 0 0"><strong>Liberado com motivo registrado:</strong> ${esc(seal.overrideReason)}</p>` : ""}
+    ${!seal && checklist.blockers.length ? `<div class="field" style="margin-top:10px">
+      <label for="bordero-override">Motivo da liberação (editável, fica registrado no selo)</label>
+      <textarea id="bordero-override" rows="2" placeholder="Só libere se tiver certeza: ex.: comissão sem valor é de outra semana e não entra neste envio">${esc(S.borderoOverride || "")}</textarea>
+      <p class="hint">Sem motivo, o selo não sai e PDF/CSV continuam bloqueados. Corrigir o item é o caminho preferido.</p></div>` : ""}
+    <div class="record-actions">
+      <button class="btn btn-gold btn-sm" data-action="bordero-check-confirm" ${!data.rows.length && !checklist.blockers.length ? "disabled" : ""}>
+        ${seal ? "Conferir e selar de novo" : checklist.blockers.length ? "Liberar com motivo e selar" : "Conferir e selar borderô"}</button>
+      <span class="small muted">${seal
+        ? "Selo válido para esta fotografia do borderô. Se algo mudar, ele caduca sozinho."
+        : "PDF e planilha só liberam depois do selo do gestor com data."}</span>
+    </div>
+  </div>`;
+}
 function viewBordero() {
   const d = D();
   ensureBorderoData();
@@ -4651,7 +4792,7 @@ function viewBordero() {
   ${commissionSimulationHtml()}
   <section class="card bordero-card" aria-label="Borderô da empresa">
     <h3>Borderô da empresa</h3>
-    <p class="hint">Promove paga semanalmente: borderô por semana (segunda a domingo), com opção de mês ou todos os períodos. Totais são do período selecionado.</p>
+    <p class="hint">Promove paga semanalmente: borderô por semana (segunda a domingo), com opção de mês ou todos os períodos. Totais são do período selecionado, com <strong>comissão bruta, desconto do imposto do CNPJ (padrão 6%, editável) e líquida a receber</strong> — é a líquida que a empresa paga ao representante.</p>
     <div class="toolbar commission-filters" aria-label="Filtros do borderô">
       <select class="select-pill" id="bor-period-scope" aria-label="Filtrar borderô por período">
         <option value="semana" ${S.borPeriod === "semana" ? "selected" : ""}>Semana</option>
@@ -4674,22 +4815,25 @@ function viewBordero() {
       </select>
     </div>
     ${semValorAviso}
-    ${loading ? `<p class="muted">Carregando o borderô…</p>` : data && data.rows.length ? `
+    ${loading ? `<p class="muted">Carregando o borderô…</p>` : borderoChecklistHtml(data)}
+    ${loading ? "" : data && data.rows.length ? `
       <div class="bordero-totals">
         <div><span>Cartas vendidas</span><strong>${fmtMoney(data.totals.cardTotal)}</strong></div>
-        <div><span>Comissão do período</span><strong>${fmtMoney(data.totals.amount)}</strong></div>
-        <div><span>Previstas</span><strong>${fmtMoney(data.totals.previstas)}</strong></div>
-        <div><span>Recebidas</span><strong>${fmtMoney(data.totals.recebidas)}</strong></div>
-        <div><span>Parte dos vendedores</span><strong>${fmtMoney(data.totals.sellerAmount)}</strong></div>
+        <div><span>Comissão bruta do período</span><strong>${fmtMoney(data.totals.grossAmount != null ? data.totals.grossAmount : data.totals.amount)}</strong></div>
+        <div><span>Imposto do CNPJ</span><strong>−${fmtMoney(data.totals.taxAmount || 0)}</strong></div>
+        <div><span>Líquida a receber</span><strong>${fmtMoney(data.totals.netAmount || 0)}</strong></div>
+        <div><span>Previstas líquidas</span><strong>${fmtMoney(data.totals.previstasNet || 0)}</strong></div>
+        <div><span>Recebidas líquidas</span><strong>${fmtMoney(data.totals.recebidasNet || 0)}</strong></div>
+        <div><span>Parte dos vendedores (referência)</span><strong>${fmtMoney(data.totals.sellerAmount)}</strong></div>
         <div><span>Parcelas · vendas</span><strong>${fmtNum(data.totals.count)} · ${fmtNum(data.totals.sales)}</strong></div>
       </div>
       <div class="bordero-groups">${data.groups.map((g) => `
         <div class="bordero-group"><strong>${esc(g.sellerName)}</strong>
-          <span>${plural(g.rows.length, "parcela", "parcelas")} · ${plural(g.sales, "venda", "vendas")} · cartas ${fmtMoney(g.cardTotal)} · previstas ${fmtMoney(g.previstas)} · recebidas ${fmtMoney(g.recebidas)} · comissão <strong>${fmtMoney(g.amount)}</strong></span></div>`).join("")}
+          <span>${plural(g.rows.length, "parcela", "parcelas")} · ${plural(g.sales, "venda", "vendas")} · cartas ${fmtMoney(g.cardTotal)} · previstas líquidas ${fmtMoney(g.previstasNet || 0)} · recebidas líquidas ${fmtMoney(g.recebidasNet || 0)} · bruta ${fmtMoney(g.grossAmount != null ? g.grossAmount : g.amount)} − imposto ${fmtMoney(g.taxAmount || 0)} = líquida <strong>${fmtMoney(g.netAmount || 0)}</strong></span></div>`).join("")}
       </div>` : `<p class="muted">Nenhuma comissão com valor neste filtro. Aprove uma venda e cadastre os percentuais para o borderô nascer.</p>`}
     <div class="record-actions">
-      <button class="btn btn-gold btn-sm" data-action="bordero-print" ${!data || !data.rows.length ? "disabled" : ""}>Imprimir / PDF do borderô</button>
-      <button class="btn btn-ghost btn-sm" data-action="bordero-csv" ${!data || !data.rows.length ? "disabled" : ""}>Baixar planilha CSV</button>
+      <button class="btn btn-gold btn-sm" data-action="bordero-print" ${!data || !data.rows.length || !data.seal ? "disabled" : ""}>Imprimir / PDF do borderô</button>
+      <button class="btn btn-ghost btn-sm" data-action="bordero-csv" ${!data || !data.rows.length || !data.seal ? "disabled" : ""}>Baixar planilha CSV</button>
     </div>
   </section>
   ${monthlyPayrollHtml()}
@@ -4724,14 +4868,15 @@ function viewBordero() {
           : `Sem gratificação linear: só entra batendo a meta mensal principal da Promove. Vendido nas lineares no mês da meta: ${fmtMoney(folha.linearBonus.sold)}.`}</p></div></div>` : ""}
       <div class="bordero-totals">
         <div><span>A pagar ao vendedor (salário mínimo + premiação + gratificação linear)</span><strong>${fmtMoney(folha.totals.remuneration || 0)}</strong></div>
-        <div><span>Parcelas de comissão recebidas (referência)</span><strong>${fmtMoney(folha.totals.aPagar)}</strong></div>
+        <div><span>Parcelas recebidas (referência do vendedor)</span><strong>${fmtMoney(folha.totals.aPagar)}</strong></div>
+        <div><span>Líquida recebida em caixa</span><strong>${fmtMoney(folha.totals.aPagarNet || 0)}</strong></div>
         <div><span>Já pago no período</span><strong>${fmtMoney(folha.totals.pagas)}</strong></div>
-        <div><span>Ainda a receber da administradora</span><strong>${fmtMoney(folha.totals.aReceber)}</strong></div>
+        <div><span>Ainda a receber · líquida prevista</span><strong>${fmtMoney(folha.totals.aReceberNet || 0)}</strong></div>
         <div><span>Repasse</span><strong>${fmtPercent(folha.seller.sharePercent)}</strong></div>
       </div>
       ${folha.aPagar.length ? `<div class="folha-rows">${folha.aPagar.map((r) => `
         <div class="folha-row"><div class="who"><strong>${esc(r.clientName)}${r.isAdjustment ? " · ajuste de diferença" : ""}</strong>
-          <small>${esc(grupoCota(r))}${r.code ? " · Código " + r.code : ""} · ${r.installment}ª de ${r.installmentCount} · prevista ${esc(rowDueLabel(r))} · carta ${fmtMoney(r.cardTotal)} · ${fmtPercent(r.percent)}</small></div>
+          <small>${esc(grupoCota(r))}${r.code ? " · Código " + r.code : ""} · ${r.installment}ª de ${r.installmentCount} · prevista ${esc(rowDueLabel(r))} · carta ${fmtMoney(r.cardTotal)} · ${fmtPercent(r.percent)} · bruta ${fmtMoney(grossOf(r))} − imposto ${fmtMoney(taxOf(r))} = líquida ${fmtMoney(netOf(r))}</small></div>
           <strong>${fmtMoney(r.sellerAmount)}</strong>
           <button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(r.commissionId)}">Ajustar valor</button></div>`).join("")}
       </div>` : `<p class="muted">Nada a pagar para ${esc(folha.seller.name)} neste período${folha.pagas.length ? " — o recibo abaixo reimprime as comissões já pagas" : ""}.</p>`}
@@ -5385,11 +5530,13 @@ function bindScreen() {
           const awardWageEl = $("[data-award-wage]", card);
           const awardPercentEl = $("[data-award-percent]", card);
           const awardLinearEl = $("[data-award-linear]", card);
+          const taxEl = $("[data-tax-percent]", card);
           el.disabled = true;
           try {
             const r = await put("/api/commission-settings", {
               administradoraId: id, base: baseSel ? baseSel.value : "total",
               periodicity: periodicitySel ? periodicitySel.value : "mensal",
+              taxPercent: taxEl && taxEl.value ? parsePercent(taxEl.value) : null,
               award: {
                 minSold: awardMinEl && awardMinEl.value ? parseMoney(awardMinEl.value) : null,
                 minimumWage: awardWageEl && awardWageEl.value ? parseMoney(awardWageEl.value) : null,
@@ -5421,6 +5568,31 @@ function bindScreen() {
         case "commission-anticipate": {
           const commission = commissionById(id);
           if (commission) commissionAnticipateModal(commission, el.dataset.installment);
+          break;
+        }
+        case "bordero-check-confirm": {
+          const overrideEl = document.getElementById("bordero-override");
+          const overrideReason = overrideEl ? overrideEl.value.trim() : "";
+          S.borderoOverride = overrideReason;
+          el.disabled = true;
+          try {
+            const r = await post("/api/bordero/checklist/confirm", {
+              period: S.borPeriod, week: S.borWeek, month: S.month,
+              sellerId: S.borSeller, teamId: S.borTeam,
+              administradoraId: S.borAdm, code: S.borCode,
+              status: S.borStatus, overrideReason
+            });
+            if (S.borderoData) {
+              S.borderoData.seal = r.seal;
+              S.borderoData.checklist = r.checklist;
+              S.borderoData.staleSeal = null;
+            }
+            S.borderoOverride = "";
+            renderApp();
+            toast(`Borderô conferido e selado por ${r.seal.checkedByName}. PDF e planilha liberados.`);
+          } catch (err) {
+            toast(err.message, true);
+          } finally { el.disabled = false; }
           break;
         }
         case "bordero-print": printBordero(); break;

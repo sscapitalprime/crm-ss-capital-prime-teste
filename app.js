@@ -41,20 +41,19 @@ const TABS = [
   ["painel", "Painel"], ["gamificacao", "Gamificação"], ["graficos", "Gráficos"], ["leads", "Leads"],
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
   ["administrativo", "Administrativo"], ["comissoes", "Comissões"], ["bordero", "Borderô"],
-  ["diaadia", "Dia a dia"], ["equipe", "Equipe"]
+  ["equipe", "Equipe"]
 ];
 const TAB_SUB = {
   painel: "O resultado do mês em um só lugar: meta, Corrida da Meta, indicadores de produção, funil e retornos.",
   gamificacao: "Ranking de vendedores e equipes pelo valor aprovado, mais agendamentos, visitas e conversão.",
   graficos: "Indicadores de produção, leads por semana, produção por mês e resultado por vendedor, equipe e segmento.",
-  leads: "Todos os clientes e interessados, da captação ao fechamento.",
+  leads: "Todos os clientes e interessados, da captação ao fechamento — com o histórico de atividades de cada um.",
   retornos: "Central de lembretes de retorno: quem precisa de contato e quando.",
   levantamento: "Levantamento de necessidade: o que o cliente quer, quanto pode e quem decide.",
   vendas: "Fechamento ganho e vendas registradas, aguardando conferência do administrativo ou já aprovadas.",
   administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
   comissoes: "Comissão de cada venda aprovada, pelo código e pela administradora: a receber, recebida e paga ao vendedor.",
   bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
-  diaadia: "Registro das atividades da equipe: ligações, WhatsApp, reuniões e visitas.",
   equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio."
 };
 
@@ -181,7 +180,7 @@ const ICON_PATHS = {
   administrativo: "M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3zM9 12l2 2 4-4",
   comissoes: "M19 5L5 19M7 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   bordero: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h6M9 17h6",
-  diaadia: "M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4",
+  atividades: "M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4",
   equipe: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",
   busca: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
   alerta: "M12 3L2 20h20L12 3zM12 10v4M12 17.5v.5",
@@ -1516,6 +1515,7 @@ function renderApp() {
   const d = D(), u = S.user;
   const pendingPre = (d.dashboard && d.dashboard.preCheckPending) || [];
   if (S.tab === "bordero" && !isGestor()) S.tab = "painel";
+  if (!TABS.some(([id]) => id === S.tab)) S.tab = "painel"; /* aba antiga (ex.: Dia a dia) cai no Painel */
   const visibleTabs = TABS.filter(([id]) => id !== "bordero" || isGestor());
   const tabLabel = (visibleTabs.find((t) => t[0] === S.tab) || TABS[0])[1];
   /* Menu lateral no notebook (recolhível, preferência do aparelho);
@@ -1589,7 +1589,6 @@ function renderScreen() {
     case "administrativo": return viewAdministrativo();
     case "comissoes": return viewComissoes();
     case "bordero": return isGestor() ? viewBordero() : viewPainel();
-    case "diaadia": return viewDiaADia();
     case "equipe": return viewEquipe();
     default: return viewPainel();
   }
@@ -1756,7 +1755,7 @@ function indicatorsHtml() {
   </section>`;
 }
 /* Rankings de atividade: premia esforço além de venda. Agendamento =
-   reunião registrada no Dia a dia; conversão por vendedor no mês. */
+   reunião registrada nas atividades do lead; conversão por vendedor no mês. */
 function activityRankCard(title, hint, rows, valueOf, detailOf, emptyText) {
   const shown = (rows || []).slice(0, 5);
   const max = Math.max(1, ...shown.map((r) => valueOf(r).num || 0));
@@ -1773,7 +1772,7 @@ function activityRankCard(title, hint, rows, valueOf, detailOf, emptyText) {
           ${v.num > 0 ? `<div class="rank-bar gold" role="img" aria-label="${esc(r.name)}: ${esc(v.label)}"><div style="width:${(v.num / max) * 100}%"></div></div>` : ""}</div>
         <div class="rank-val"><strong>${esc(v.label)}</strong></div>
       </div>`;
-    }).join("") : emptyState(title, emptyText, "diaadia", canWrite() ? ctaAction("new-activity", "+ Registrar atividade") : ctaTab("diaadia", "Ver o Dia a dia"))}
+    }).join("") : emptyState(title, emptyText, "atividades", ctaTab("leads", canWrite() ? "Registrar no lead" : "Ver os leads"))}
   </section>`;
 }
 function activityRankingsHtml() {
@@ -1781,14 +1780,14 @@ function activityRankingsHtml() {
   return `<h2 class="section-title">Rankings de atividade</h2>
   <p class="muted" style="margin:-4px 2px 14px">Esforço também premia: agendamentos, visitas e conversão de cada vendedor em ${esc(monthLabel(S.month))}, além do ranking de vendas.</p>
   <div class="grid grid-3 activity-ranks">
-    ${activityRankCard("Agendamentos", "Reuniões registradas no Dia a dia no mês.", ar.appointments,
+    ${activityRankCard("Agendamentos", "Reuniões registradas nas atividades dos leads no mês.", ar.appointments,
       (r) => ({ num: r.appointments, label: plural(r.appointments, "reunião", "reuniões") }),
       (r) => `${plural(r.visits, "visita", "visitas")} · ${plural(r.activities, "atividade", "atividades")} no mês`,
-      "Registre reuniões no Dia a dia e o ranking de agendamentos ganha vida.")}
-    ${activityRankCard("Visitas", "Visitas registradas no Dia a dia no mês.", ar.visits,
+      "Registre reuniões nas atividades do lead e o ranking de agendamentos ganha vida.")}
+    ${activityRankCard("Visitas", "Visitas registradas nas atividades dos leads no mês.", ar.visits,
       (r) => ({ num: r.visits, label: plural(r.visits, "visita", "visitas") }),
       (r) => `${plural(r.appointments, "reunião", "reuniões")} · ${plural(r.activities, "atividade", "atividades")} no mês`,
-      "Registre visitas no Dia a dia e o ranking de visitas ganha vida.")}
+      "Registre visitas nas atividades do lead e o ranking de visitas ganha vida.")}
     ${activityRankCard("Conversão", "Vendas reais aprovadas ÷ leads captados do vendedor no mês.", ar.conversion,
       (r) => ({ num: r.conversionPct || 0, label: r.conversionPct == null ? "—" : fmtPct(r.conversionPct) }),
       (r) => `${plural(r.sales, "venda", "vendas")} · ${plural(r.leads, "lead", "leads")} no mês`,
@@ -1888,7 +1887,7 @@ function viewPainel() {
     </section>
     <section class="card"><h3>Movimento recente</h3><p class="hint">Últimas movimentações registradas no CRM.</p>
       ${(db.recent || []).length ? db.recent.map((r) => `<div class="recent-item">
-          <span class="recent-dot">${icon(r.type === "sale" ? "vendas" : r.type === "activity" ? "diaadia" : r.type === "survey" ? "levantamento" : "leads")}</span>
+          <span class="recent-dot">${icon(r.type === "sale" ? "vendas" : r.type === "activity" ? "atividades" : r.type === "survey" ? "levantamento" : "leads")}</span>
           <div><div>${esc(r.label)}</div><small class="muted">${fmtDateTime(r.at)}</small></div></div>`).join("")
         : emptyState("Nada por aqui ainda", canWrite() ? "Registre o primeiro lead, uma atividade ou um fechamento e o movimento aparece aqui." : "Quando leads, vendas e atividades forem registrados, o movimento aparece aqui.", "relogio", canWrite() ? ctaAction("new-lead", "+ Novo lead") : ctaTab("leads", "Ver os leads"))}
     </section>
@@ -2593,6 +2592,7 @@ function viewLeads() {
 }
 function leadCardHtml(l, prePending) {
   const adm = l.administradoraId ? admById(l.administradoraId) : null;
+  const activityCount = (D().activities || []).filter((a) => a.leadId === l.id).length;
   const msg = `Olá, ${String(l.name || "").split(" ")[0]}! Aqui é da SS Capital Prime. Podemos conversar sobre o seu consórcio?`;
   return `<article class="record">
     <div class="record-head">${avatarHtml({ name: l.name }, "md")}
@@ -2612,6 +2612,7 @@ function leadCardHtml(l, prePending) {
         ? `<span class="badge badge-bad">Documentos ${fmtNum(4 - missingRequiredDocs(l.id).length)}/4</span>`
         : `<span class="badge badge-ok">✓ Documentos 4/4</span>`}
       ${l.nextContact ? `<span class="badge badge-gray">Retorno: ${fmtDate(l.nextContact)}</span>` : ""}
+      <span class="badge badge-gray">${icon("atividades")} ${plural(activityCount, "atividade", "atividades")}</span>
     </div>
     ${l.notes ? `<p class="small muted" style="margin:11px 0 0">${esc(l.notes)}</p>` : ""}
     <div class="record-actions">
@@ -2621,6 +2622,7 @@ function leadCardHtml(l, prePending) {
         : `<span class="badge badge-royal">Etapa: ${esc(STAGES[l.stage] || l.stage)}</span>`}
       <span class="spacer"></span>
       ${l.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, msg))}" target="_blank" rel="noopener">WhatsApp</a>` : ""}
+      <button class="btn btn-royal btn-sm" data-action="lead-activities" data-id="${esc(l.id)}">Atividades</button>
       <button class="btn btn-royal btn-sm" data-action="docs-lead" data-id="${esc(l.id)}">Documentos</button>
       <button class="btn btn-royal btn-sm" data-action="ficha-lead" data-id="${esc(l.id)}">Ficha cadastral</button>
       ${canWrite() ? `<button class="btn btn-ghost btn-sm" data-action="survey-for-lead" data-id="${esc(l.id)}">Levantamento</button>
@@ -2719,6 +2721,7 @@ function followUpCardHtml(l) {
     </div>
     <div class="record-actions">
       ${l.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, msg))}" target="_blank" rel="noopener">Retomar no WhatsApp</a>` : ""}
+      <button class="btn btn-royal btn-sm" data-action="lead-activities" data-id="${esc(l.id)}">Atividades</button>
       ${canWrite() ? `<button class="btn btn-royal btn-sm" data-action="followup-done" data-id="${esc(l.id)}">✓ Retorno feito</button>
       <span class="small muted">Adiar:</span>
       ${[1, 3, 7, 30].map((days) => `<button class="btn btn-ghost btn-sm" data-action="followup-postpone" data-id="${esc(l.id)}" data-days="${days}">+${days} ${days === 1 ? "dia" : "dias"}</button>`).join("")}` : ""}
@@ -2784,7 +2787,9 @@ function surveyCardHtml(s) {
 }
 function surveyFormModal(survey, presetLeadId) {
   const s = survey || {};
-  const leadOpts = `<option value="">Sem lead vinculado</option>` + (D().leads || []).map((l) =>
+  /* Aberto pelo lead (ou editando atividade vinculada): sem opção de
+     desvincular — o histórico fica dentro do lead. */
+  const leadOpts = (leadId ? "" : `<option value="">Sem lead vinculado</option>`) + (D().leads || []).map((l) =>
     `<option value="${esc(l.id)}" ${l.id === (s.leadId || presetLeadId) ? "selected" : ""}>${esc(l.name)}</option>`).join("");
   const root = openModal(survey ? "Editar levantamento" : "Levantamento de necessidade",
     "Pergunte com calma e registre tudo: é isso que vira proposta certeira.",
@@ -4245,11 +4250,30 @@ function viewBordero() {
 }
 
 /* ============================================================
-   DIA A DIA — atividades
+   ATIVIDADES DO LEAD — histórico dentro do cartão do lead
+   (a aba Dia a dia saiu em 2026-12-12; os dados continuam os
+   mesmos e alimentam os rankings de agendamentos/visitas)
    ============================================================ */
 const ACTIVITY_ICONS = { ligacao: "telefone", whatsapp: "whatsapp", reuniao: "reuniao", visita: "visita" };
-function viewDiaADia() {
-  const acts = (D().activities || []).slice().sort((a, b) => String(b.date || b.createdAt).localeCompare(String(a.date || a.createdAt)));
+function leadActivities(leadId) {
+  return (D().activities || []).filter((a) => a.leadId === leadId)
+    .slice().sort((a, b) => String(b.date || b.createdAt).localeCompare(String(a.date || a.createdAt)));
+}
+function activityCardHtml(a) {
+  return `<article class="record"><div class="record-head">
+    <span class="recent-dot">${icon(ACTIVITY_ICONS[a.type] || "telefone")}</span>
+    <div class="who"><strong>${esc(ACTIVITY_TYPES[a.type] || a.type)}</strong>
+    <small>${fmtDate(a.date)} · ${esc(sellerName(a.sellerId))}</small></div></div>
+    ${a.description ? `<p class="small" style="margin:11px 0 0">${esc(a.description)}</p>` : ""}
+    <div class="record-actions"><span class="spacer"></span>
+      ${isGestor() || (S.user.sellerId && a.sellerId === S.user.sellerId) ? `<button class="btn btn-ghost btn-sm" data-activity-edit="${esc(a.id)}">Editar</button>` : ""}
+      ${isGestor() ? `<button class="btn btn-danger btn-sm" data-activity-delete="${esc(a.id)}">Excluir</button>` : ""}
+    </div></article>`;
+}
+function leadActivitiesModal(leadId) {
+  const lead = leadById(leadId);
+  if (!lead) return;
+  const acts = leadActivities(leadId);
   const today = todaySP();
   const yesterday = new Date(Date.parse(today + "T12:00:00Z") - 86400000).toISOString().slice(0, 10);
   const dayLabel = (iso) => iso === today ? "Hoje · " + fmtDate(iso)
@@ -4263,44 +4287,49 @@ function viewDiaADia() {
   }
   const byType = {};
   acts.forEach((a) => { byType[a.type] = (byType[a.type] || 0) + 1; });
-  const todayCount = acts.filter((a) => String(a.date || "").slice(0, 10) === today).length;
-  const card = (a) => {
-    const lead = a.leadId ? leadById(a.leadId) : null;
-    return `<article class="record"><div class="record-head">
-      <span class="recent-dot">${icon(ACTIVITY_ICONS[a.type] || "telefone")}</span>
-      <div class="who"><strong>${esc(ACTIVITY_TYPES[a.type] || a.type)}${lead ? " · " + esc(lead.name) : ""}</strong>
-      <small>${fmtDate(a.date)} · ${esc(sellerName(a.sellerId))}</small></div></div>
-      ${a.description ? `<p class="small" style="margin:11px 0 0">${esc(a.description)}</p>` : ""}
-      <div class="record-actions"><span class="spacer"></span>
-        ${isGestor() || (S.user.sellerId && a.sellerId === S.user.sellerId) ? `<button class="btn btn-ghost btn-sm" data-action="edit-activity" data-id="${esc(a.id)}">Editar</button>` : ""}
-        ${isGestor() ? `<button class="btn btn-danger btn-sm" data-action="delete-activity" data-id="${esc(a.id)}">Excluir</button>` : ""}
-      </div></article>`;
-  };
-  return `
-  <h2 class="section-title" style="margin-top:2px">Atividades registradas <span class="badge badge-royal">${fmtNum(acts.length)}</span></h2>
-  <div class="toolbar"><p class="muted" style="margin:0;flex:1 1 300px">Cada ligação, conversa e reunião registrada mostra o esforço por trás do resultado.</p>
-    ${canWrite() ? `<button class="btn btn-gold" data-action="new-activity">Registrar atividade</button>` : ""}</div>
-  ${acts.length ? `<div class="toolbar" aria-label="Resumo das atividades">
-      <span class="badge badge-royal">${fmtNum(todayCount)} hoje</span>
-      ${Object.entries(ACTIVITY_TYPES).filter(([type]) => byType[type]).map(([type, label]) =>
-        `<span class="badge badge-gray">${icon(ACTIVITY_ICONS[type])} ${esc(label)}: ${fmtNum(byType[type])}</span>`).join("")}
-    </div>
-    ${groups.map((g) => `<h3 class="section-title" style="font-size:16px;margin-top:18px">${esc(dayLabel(g.day))} <span class="badge badge-gray">${plural(g.items.length, "atividade", "atividades")}</span></h3>
-      <div class="grid grid-2">${g.items.map(card).join("")}</div>`).join("")}`
-    : emptyState("Nenhuma atividade registrada ainda", canWrite() ? "Registre ligações, WhatsApp, reuniões e visitas para acompanhar o ritmo da equipe." : "Ainda não há atividades registradas. O administrativo acompanha por aqui, em leitura; quem registra são os vendedores e o gestor.", "diaadia",
-        canWrite() ? ctaAction("new-activity", "+ Registrar atividade") : "")}`;
+  const root = openModal("Atividades de " + lead.name,
+    "Histórico de ligações, WhatsApp, reuniões e visitas deste cliente. Reuniões e visitas alimentam os rankings de agendamentos e visitas da Gamificação.",
+    `<div class="toolbar"><p class="muted" style="margin:0;flex:1 1 260px">${plural(acts.length, "atividade registrada", "atividades registradas")} neste lead.</p>
+      ${canWrite() ? `<button class="btn btn-gold" data-activity-new>Registrar atividade</button>` : ""}</div>
+    ${acts.length ? `<div class="toolbar" aria-label="Resumo das atividades">
+        ${Object.entries(ACTIVITY_TYPES).filter(([type]) => byType[type]).map(([type, label]) =>
+          `<span class="badge badge-gray">${icon(ACTIVITY_ICONS[type])} ${esc(label)}: ${fmtNum(byType[type])}</span>`).join("")}
+      </div>
+      ${groups.map((g) => `<h3 class="section-title" style="font-size:16px;margin-top:18px">${esc(dayLabel(g.day))} <span class="badge badge-gray">${plural(g.items.length, "atividade", "atividades")}</span></h3>
+        <div class="grid grid-2">${g.items.map(activityCardHtml).join("")}</div>`).join("")}`
+      : emptyState("Nenhuma atividade neste lead ainda",
+          canWrite() ? "Registre a primeira ligação, conversa no WhatsApp, reunião ou visita com este cliente."
+            : "Ainda não há atividades registradas neste lead. O administrativo acompanha o histórico por aqui, em leitura; quem registra são os vendedores e o gestor.",
+          "atividades", canWrite() ? `<button class="btn btn-gold btn-sm" data-activity-new>+ Registrar atividade</button>` : "")}
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-activities-close>Fechar</button></div>`,
+    { wide: true });
+  /* Modal fica fora do #app: os botões são ligados aqui dentro. */
+  $$("[data-activity-new]", root).forEach((btn) =>
+    btn.addEventListener("click", () => activityFormModal(null, leadId)));
+  $$("[data-activity-edit]", root).forEach((btn) =>
+    btn.addEventListener("click", () =>
+      activityFormModal((D().activities || []).find((a) => a.id === btn.dataset.activityEdit))));
+  $$("[data-activity-delete]", root).forEach((btn) =>
+    btn.addEventListener("click", () =>
+      confirmModal("Excluir atividade", "Excluir este registro de atividade do histórico do lead?",
+        "Excluir", async () => { await del("/api/activities/" + btn.dataset.activityDelete); toast("Atividade excluída."); },
+        { destructive: true })));
+  $("[data-activities-close]", root).addEventListener("click", requestCloseModal);
 }
-function activityFormModal(activity) {
+function activityFormModal(activity, presetLeadId) {
   const a = activity || {};
+  const leadId = a.leadId || presetLeadId || "";
+  const lead = leadId ? leadById(leadId) : null;
   const leadOpts = `<option value="">Sem lead vinculado</option>` + (D().leads || []).map((l) =>
-    `<option value="${esc(l.id)}" ${l.id === a.leadId ? "selected" : ""}>${esc(l.name)}</option>`).join("");
-  const root = openModal(activity ? "Editar atividade" : "Registrar atividade", "",
+    `<option value="${esc(l.id)}" ${l.id === leadId ? "selected" : ""}>${esc(l.name)}</option>`).join("");
+  const root = openModal(activity ? "Editar atividade" : "Registrar atividade",
+    lead ? "Atividade de " + lead.name + ": ligação, WhatsApp, reunião ou visita." : "",
     `<form id="activity-form" novalidate><div class="form-grid">
       ${field("Tipo", selectIn("af-type", optionsHtml(ACTIVITY_TYPES, a.type || "ligacao")), { id: "af-type" })}
       ${field("Data", dateIn("af-date", a.date || todaySP()), { id: "af-date" })}
-      ${field("Vendedor", selectIn("af-seller", sellerOptions(a.sellerId || S.user.sellerId || "", "Selecione o vendedor")), { id: "af-seller" })}
+      ${field("Vendedor", selectIn("af-seller", sellerOptions(a.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor")), { id: "af-seller" })}
       ${field("Lead vinculado", selectIn("af-lead", leadOpts), { id: "af-lead" })}
-      ${field("Descrição", `<textarea id="af-desc" placeholder="O que foi conversado, próximo passo…">${esc(a.description || "")}</textarea>`, { id: "af-desc", full: true })}
+      ${field("Descrição", `<textarea id="af-desc" placeholder="O que foi conversado, próximo passo…">${esc(a.description || "")}</textarea>`, { id: "af-desc", full: true, required: true })}
     </div><div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
     <button type="submit" class="btn btn-gold">${activity ? "Salvar alterações" : "Registrar"}</button></div></form>`);
@@ -4704,7 +4733,7 @@ function bindScreen() {
           await refresh(true);
           toast("Retorno adiado por " + plural(Number(el.dataset.days), "dia", "dias") + ".");
           break;
-        case "new-activity": activityFormModal(null); break;
+        case "lead-activities": leadActivitiesModal(id); break;
         case "edit-activity": activityFormModal((D().activities || []).find((a) => a.id === id)); break;
         case "delete-activity":
           confirmModal("Excluir atividade", "Excluir este registro de atividade?",

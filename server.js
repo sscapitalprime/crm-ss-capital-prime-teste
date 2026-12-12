@@ -1214,7 +1214,7 @@ function buildState(user, month) {
     });
   })();
   /* Rankings de atividade do mês por vendedor: agendamentos = reuniões
-     registradas no Dia a dia; visitas = visitas; conversão = vendas reais
+     registradas nas atividades dos leads; visitas = visitas; conversão = vendas reais
      aprovadas ÷ leads captados do vendedor no mês. Sem CPF, sem dado
      pessoal — só nome, equipe e contagens. */
   const activityRankings = (() => {

@@ -120,7 +120,7 @@ a{color:var(--royal)}
 .month-picker .month-label{min-width:168px;text-align:center;font-weight:700;font-size:15.5px;font-variant-numeric:tabular-nums}
 
 /* ---------- Abas ---------- */
-.tabs{display:grid;grid-template-columns:repeat(11,1fr);gap:10px;margin:6px 0 20px}
+.tabs{display:grid;grid-template-columns:repeat(10,1fr);gap:10px;margin:6px 0 20px}
 .tab{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 3px 11px;border:0;border-radius:16px;min-width:0;overflow-wrap:normal;word-break:normal;line-height:1.15;
   background:linear-gradient(165deg,#1d55dd,var(--royal2));color:#fff;font-weight:700;font-size:clamp(11.5px,1.12vw,13.5px);
   box-shadow:0 5px 14px rgba(20,71,200,.28);transition:transform .1s,filter .15s;text-align:center}
@@ -1362,7 +1362,7 @@ body.dark .admin-hero,body.dark .ficha-hero{border:1px solid rgba(212,175,55,.55
 body.dark .ficha-copy{background:transparent;color:var(--muted);border-color:var(--line)}
 body.dark .ficha-copy:hover{color:var(--gold2);border-color:var(--gold)}
 
-/* ---------- 9. Ritmo das telas (Dia a dia/Equipe/Retornos/
+/* ---------- 9. Ritmo das telas (Equipe/Retornos/
    Levantamento/Leads/Vendas/Admin) ---------- */
 .grid{gap:18px}
 .section-title{margin:30px 2px 14px;line-height:1.3}
@@ -2664,7 +2664,7 @@ body.tv-open{overflow:hidden}
 }
 
 /* ---------- Borderô (só gestor): empresa, folha e repasse ---------- */
-.tabs.tabs-gestor{grid-template-columns:repeat(12,1fr)}
+.tabs.tabs-gestor{grid-template-columns:repeat(11,1fr)}
 .bordero-card{margin-top:16px}
 .bordero-card h3{margin:0 0 6px}
 .bordero-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
@@ -2922,13 +2922,16 @@ body:not(.tv-open) .toast{padding:11px 17px;border-radius:12px}
   body:not(.tv-open) .app-wrap.sidebar-collapsed{grid-template-columns:80px minmax(0,1fr)}
   body:not(.tv-open) .sidebar{top:10px;max-height:calc(100dvh - 20px);
     padding:13px 11px 11px;border-radius:20px}
-  body:not(.tv-open) .sidebar-brand{gap:5px;padding-bottom:11px;margin-bottom:10px}
-  body:not(.tv-open) .sidebar-ss{width:92px}
-  body:not(.tv-open) .sidebar-brand-words strong{font-size:13.5px}
+  /* Topo da lateral NÃO compacta junto (foto do Flavio 2026-12-12):
+     SS e palavras maiores, nome inteiro sem corte nos 232px. */
+  body:not(.tv-open) .sidebar-brand{gap:7px;padding-bottom:13px;margin-bottom:12px}
+  body:not(.tv-open) .sidebar-ss{width:128px}
+  body:not(.tv-open) .sidebar-brand-words strong{font-size:16px;letter-spacing:.14em}
+  body:not(.tv-open) .sidebar-brand-words span{font-size:11.5px;letter-spacing:.12em}
   body:not(.tv-open) .sidebar .tabs{gap:5px}
   body:not(.tv-open) .sidebar .tab{gap:10px;padding:9px 11px;border-radius:11px;font-size:14px}
   body:not(.tv-open) .sidebar .tab svg{width:20px;height:20px}
-  body:not(.tv-open) .sidebar-collapsed .sidebar-ss{width:48px}
+  body:not(.tv-open) .sidebar-collapsed .sidebar-ss{width:56px}
   body:not(.tv-open) .sidebar-collapsed .sidebar .tab{padding:10px 5px}
   body:not(.tv-open) .sidebar-foot{padding-top:11px}
   body:not(.tv-open) .app-main .banner-inner{padding-inline:20px}
@@ -2939,7 +2942,9 @@ body:not(.tv-open) .toast{padding:11px 17px;border-radius:12px}
 }
 @media (min-width:761px) and (max-width:1100px){
   body:not(.tv-open) .app-wrap{grid-template-columns:200px minmax(0,1fr);gap:12px}
-  body:not(.tv-open) .sidebar-ss{width:82px}
+  body:not(.tv-open) .sidebar-ss{width:108px}
+  body:not(.tv-open) .sidebar-brand-words strong{font-size:14.5px;letter-spacing:.10em}
+  body:not(.tv-open) .sidebar-brand-words span{font-size:10px;letter-spacing:.08em}
   body:not(.tv-open) .sidebar .tab{padding:9px 9px;font-size:13px}
 }
 

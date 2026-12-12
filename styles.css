@@ -2706,3 +2706,310 @@ body.tv-open{overflow:hidden}
   .print-sign span{display:block;border-top:1.5px solid #12233f;padding-top:6px}
   .print-sign small{color:#5b6b82;font-size:12px}
 }
+
+/* ============================================================
+   COMPACTAÇÃO GERAL (pedido do Flavio, 2026-12-12)
+   Quadros/cartões menores em tudo e mais informação por tela,
+   no notebook e no celular, sem apertar o toque (alvos >= 44px
+   no celular), sem cortar valores/nomes e sem mudar o visual
+   premium preto/dourado. EXCEÇÕES intactas: Modo TV inteiro
+   (tudo aqui é body:not(.tv-open), e a TV marca o body com
+   .tv-open) e o cartaz Top 3/Gamificação (.poster/.podium não
+   são tocados). Camada final: vence as anteriores por ordem e
+   especificidade, sem apagar o histórico das camadas.
+   ============================================================ */
+body:not(.tv-open){line-height:1.45}
+body:not(.tv-open) .wrap{padding:10px 14px 22px}
+body:not(.tv-open) .app-wrap{gap:14px}
+
+/* Banner e sessão: mesma marca, menos altura */
+body:not(.tv-open) .banner{border-radius:20px}
+body:not(.tv-open) .banner-topbar{padding:11px 24px 0}
+body:not(.tv-open) .banner-inner{min-height:0;padding:6px 28px 20px;gap:16px}
+body:not(.tv-open) .logo-lockup{gap:18px}
+body:not(.tv-open) .session{margin-top:10px;padding:10px 14px;gap:11px;border-radius:14px}
+body:not(.tv-open) .session-main strong{font-size:15.5px}
+body:not(.tv-open) .avatar.session-avatar{width:46px;height:46px;font-size:17px}
+body:not(.tv-open) .avatar.md{width:40px;height:40px;font-size:15px}
+body:not(.tv-open) .avatar.lg{width:52px;height:52px;font-size:20px}
+
+/* Título da tela, mês e alertas */
+body:not(.tv-open) .screen-head{margin:16px 2px 10px;gap:10px}
+body:not(.tv-open) .screen-title{font-size:clamp(21px,2.6vw,27px)}
+body:not(.tv-open) .screen-sub{margin-top:-4px;font-size:14px}
+body:not(.tv-open) .month-picker button{width:38px;height:38px;font-size:17px}
+body:not(.tv-open) .month-picker .month-label{min-width:148px;font-size:14.5px}
+body:not(.tv-open) .alert-amber{padding:11px 14px;margin-bottom:12px;border-radius:14px}
+body:not(.tv-open) .alert-amber svg{width:22px;height:22px}
+body:not(.tv-open) .alert-amber strong{font-size:15px}
+body:not(.tv-open) .alert-amber p{font-size:13.5px}
+body:not(.tv-open) .test-sale-bar{padding:9px 13px;margin-bottom:12px}
+body:not(.tv-open) .test-sale-warning{padding:10px 13px;margin-bottom:12px}
+
+/* Botões e selos (notebook; celular mantém alvo de toque abaixo) */
+body:not(.tv-open) .btn{min-height:42px;padding:8px 15px;font-size:14.5px;border-radius:11px}
+body:not(.tv-open) .btn-sm{min-height:37px;padding:6px 11px;font-size:13px}
+body:not(.tv-open) .badge{min-height:23px;padding:2px 10px;font-size:12px}
+body:not(.tv-open) .stage-select{min-height:37px;padding-top:6px;padding-bottom:6px}
+
+/* Cartões, KPIs e grades */
+body:not(.tv-open) .card{padding:15px 16px;border-radius:14px}
+body:not(.tv-open) .card h3{font-size:16.5px;margin-bottom:4px}
+body:not(.tv-open) .card .hint{font-size:13.5px;margin-bottom:10px}
+body:not(.tv-open) .grid{gap:12px}
+body:not(.tv-open) .kpi{padding:13px 14px;border-radius:14px}
+body:not(.tv-open) .kpi .kpi-label{font-size:12px;gap:6px}
+body:not(.tv-open) .kpi .kpi-label svg{width:16px;height:16px}
+body:not(.tv-open) .kpi .kpi-value{font-size:clamp(17px,2.1vw,26px);margin:4px 0 2px}
+body:not(.tv-open) .kpi .kpi-sub{font-size:13px}
+body:not(.tv-open) .indicator-money{font-size:clamp(17px,1.7vw,24px)}
+body:not(.tv-open) .progress{height:10px;margin-top:8px}
+body:not(.tv-open) .section-title{font-size:17.5px;margin:20px 2px 9px}
+body:not(.tv-open) .toolbar{gap:8px;margin-bottom:12px}
+body:not(.tv-open) .search input{min-height:42px;padding:9px 13px 9px 38px}
+body:not(.tv-open) .select-pill{min-height:42px;padding-top:9px;padding-bottom:9px}
+body:not(.tv-open) .empty,body:not(.tv-open) .empty-state{padding:24px 18px}
+body:not(.tv-open) .empty svg,body:not(.tv-open) .empty-state svg{
+  width:52px;height:52px;padding:12px;margin-bottom:8px}
+body:not(.tv-open) .empty strong,body:not(.tv-open) .empty-state strong{font-size:16px}
+body:not(.tv-open) .empty-card{padding:24px 18px;border-radius:14px}
+body:not(.tv-open) .card.empty{padding:13px 15px!important}
+
+/* Listas e cartões de registro */
+body:not(.tv-open) .record{padding:13px 15px;border-radius:14px;
+  contain-intrinsic-size:auto 150px}
+body:not(.tv-open) .record-head{gap:9px}
+body:not(.tv-open) .record-head .who strong{font-size:16px}
+body:not(.tv-open) .record-head .who small{font-size:13px}
+body:not(.tv-open) .record-meta{gap:6px;margin-top:8px}
+body:not(.tv-open) .record-actions{gap:7px;margin-top:10px}
+body:not(.tv-open) .record-actions:has(.btn){padding-top:10px}
+body:not(.tv-open) .money-big{font-size:clamp(16px,2vw,22px)}
+body:not(.tv-open) .kv{gap:8px 14px;margin-top:9px}
+body:not(.tv-open) .kv dd{font-size:14px}
+body:not(.tv-open) .funnel-row{padding:6px 0;gap:9px}
+body:not(.tv-open) .funnel-bar{height:12px}
+body:not(.tv-open) .recent-item{gap:9px;padding:8px 2px}
+body:not(.tv-open) .recent-dot{width:29px;height:29px}
+body:not(.tv-open) .recent-dot svg{width:15px;height:15px}
+body:not(.tv-open) .rank-row{grid-template-columns:42px 40px minmax(0,1fr) auto;
+  gap:10px;padding:9px 8px;border-radius:11px}
+body:not(.tv-open) .rank-pos{width:38px;height:38px;font-size:15px}
+body:not(.tv-open) .rank-avatar{width:40px;height:40px;font-size:14px}
+body:not(.tv-open) .rank-bar{margin-top:5px;height:6px}
+body:not(.tv-open) .activity-rank .rank-row{grid-template-columns:36px 36px minmax(0,1fr) auto;gap:8px}
+body:not(.tv-open) .activity-rank .rank-pos{width:34px;height:34px}
+body:not(.tv-open) .activity-rank .rank-avatar{width:36px;height:36px}
+
+/* Gráficos */
+body:not(.tv-open) .chart-row{gap:9px;padding:5px 0}
+body:not(.tv-open) .chart-row .chart-name{font-size:13.5px}
+body:not(.tv-open) .chart-track{height:17px;border-radius:7px}
+body:not(.tv-open) .evo{height:138px;padding-top:10px;gap:8px}
+body:not(.tv-open) .evo-bar{width:min(42px,80%)}
+
+/* Dashboard cinematográfico e Corrida fora da TV: menores,
+   valor continua sem corte (fitMoneyStyle com teto menor) */
+body:not(.tv-open) .cine,body:not(.tv-open) .race{
+  border-radius:24px;margin-bottom:13px;padding:18px 26px 0}
+body:not(.tv-open) .cine-crown{width:104px}
+body:not(.tv-open) .cine-title-wrap{padding-top:34px}
+body:not(.tv-open) .cine-title-plaque h2{padding:14px 30px 17px;
+  font-size:clamp(27px,3.8vw,44px)}
+body:not(.tv-open) .cine-main{margin-top:18px}
+body:not(.tv-open) .cine-label{font-size:12px}
+body:not(.tv-open) .cine-goal-line{margin-top:8px;font-size:14.5px}
+body:not(.tv-open) .cine-progress{height:12px;margin-top:11px}
+body:not(.tv-open) .cine-missing{margin-top:10px;font-size:14.5px}
+body:not(.tv-open) .cine-chips{gap:7px;margin-top:13px}
+body:not(.tv-open) .cine-chips span{padding:5px 12px;font-size:12.5px}
+body:not(.tv-open) .cine-actions{margin-top:14px}
+body:not(.tv-open) .cine-leader{margin-top:16px;padding:10px 17px;font-size:13.5px}
+body:not(.tv-open) .cine-leader-avatar{width:34px;height:34px;font-size:13px}
+body:not(.tv-open) .cine-foot{margin:17px -26px 0}
+body:not(.tv-open) .race-head{gap:20px}
+body:not(.tv-open) .race-head h3{font-size:clamp(30px,4.4vw,50px)}
+body:not(.tv-open) .race-head p{margin-top:8px;font-size:14px}
+body:not(.tv-open) .race-company{padding:14px 17px;border-radius:17px}
+body:not(.tv-open) .race-company>strong{margin-top:5px;font-size:clamp(21px,2.8vw,32px)}
+body:not(.tv-open) .race-company-track{height:11px;margin-top:10px}
+body:not(.tv-open) .race-company>small{margin-top:8px;font-size:12.5px}
+body:not(.tv-open) .race-grid{gap:17px;margin-top:19px}
+body:not(.tv-open) .race-col{padding:14px 15px 8px;border-radius:18px}
+body:not(.tv-open) .race-col>h4{font-size:clamp(15px,1.7vw,18px)}
+body:not(.tv-open) .race-col>h4 svg{width:20px;height:20px}
+body:not(.tv-open) .race-lane{padding:9px 5px 8px;border-radius:12px}
+body:not(.tv-open) .race-who{grid-template-columns:36px 38px minmax(0,1fr) auto;gap:9px}
+body:not(.tv-open) .race-pos{width:36px;height:36px;font-size:14px}
+body:not(.tv-open) .race-avatar{width:38px;height:38px;font-size:14px}
+body:not(.tv-open) .race-track{height:40px;margin-top:7px;border-radius:11px}
+body:not(.tv-open) .race-car-wrap{width:70px}
+body:not(.tv-open) .race-status{margin-top:5px;font-size:12.5px}
+body:not(.tv-open) .race-empty-big{margin:18px auto 4px}
+body:not(.tv-open) .race-foot{margin:17px -26px 0;padding:13px 30px 16px;
+  font-size:clamp(15px,2.2vw,23px)}
+
+/* Administrativo, ficha, documentos, comissões e borderô */
+body:not(.tv-open) .admin-hero{padding:15px 18px;gap:12px;margin-bottom:12px;border-radius:14px}
+body:not(.tv-open) .admin-hero svg{width:32px;height:32px}
+body:not(.tv-open) .admin-hero h3{font-size:17.5px;margin-bottom:4px}
+body:not(.tv-open) .admin-hero p{font-size:14px}
+body:not(.tv-open) .admin-stats{gap:12px;margin-bottom:12px}
+body:not(.tv-open) .admin-stat{padding:13px 15px;border-radius:14px}
+body:not(.tv-open) .admin-stat-num{font-size:clamp(21px,3vw,34px)}
+body:not(.tv-open) .admin-stat-label{font-size:13.5px;margin-top:3px}
+body:not(.tv-open) .checklist{gap:7px;margin:9px 0}
+body:not(.tv-open) .check-line{padding:9px 11px;border-radius:11px}
+body:not(.tv-open) .form-note{padding:9px 12px;margin-bottom:11px;font-size:13.5px}
+body:not(.tv-open) .review-detail{padding:11px 13px;border-radius:12px}
+body:not(.tv-open) .ficha-hero{padding:13px 15px;margin-bottom:11px;border-radius:14px}
+body:not(.tv-open) .ficha-hero .who strong{font-size:18.5px}
+body:not(.tv-open) .ficha-code-badge{font-size:16.5px;padding:7px 14px}
+body:not(.tv-open) .ficha-net-badge{font-size:14.5px;padding:7px 13px}
+body:not(.tv-open) .ficha-grid{gap:10px 13px}
+body:not(.tv-open) .ficha-control input,body:not(.tv-open) .ficha-control select,
+body:not(.tv-open) .ficha-control textarea{min-height:42px;padding:9px 11px;border-radius:11px}
+body:not(.tv-open) .ficha-value{min-height:42px;padding:9px 11px;border-radius:11px}
+body:not(.tv-open) .ficha-copy{min-height:42px}
+body:not(.tv-open) .ficha-doc{padding:9px 12px;border-radius:11px}
+body:not(.tv-open) .docs-summary{padding:10px 13px;margin-bottom:11px;border-radius:12px}
+body:not(.tv-open) .docs-grid{gap:9px}
+body:not(.tv-open) .doc-card{padding:12px 13px;border-radius:13px}
+body:not(.tv-open) .doc-actions{margin-top:10px}
+body:not(.tv-open) .commission-rates{gap:8px;margin-top:11px}
+body:not(.tv-open) .bordero-card{margin-top:12px}
+body:not(.tv-open) .bordero-totals{gap:9px;margin:11px 0}
+body:not(.tv-open) .bordero-totals>div{padding:9px 12px}
+body:not(.tv-open) .bordero-totals strong{font-size:17.5px}
+body:not(.tv-open) .folha-row,body:not(.tv-open) .bordero-group{padding-top:6px}
+body:not(.tv-open) .repasse-list{gap:8px;margin-top:9px}
+body:not(.tv-open) .repasse-row{padding-top:8px}
+
+/* Formulários e modais */
+body:not(.tv-open) .form-grid{gap:11px 13px}
+body:not(.tv-open) .field{gap:5px}
+body:not(.tv-open) .field label{font-size:13.5px}
+body:not(.tv-open) .field input,body:not(.tv-open) .field select,
+body:not(.tv-open) .field textarea{min-height:42px;padding:9px 11px;border-radius:11px}
+body:not(.tv-open) .field textarea{min-height:70px}
+body:not(.tv-open) .form-section{font-size:14.5px;margin-top:5px}
+body:not(.tv-open) .radio-cards{gap:7px}
+body:not(.tv-open) .radio-card span{min-height:42px;padding:9px 5px;border-radius:11px}
+body:not(.tv-open) .bid-estimate{padding:10px 13px;border-radius:12px}
+body:not(.tv-open) .missing-box,body:not(.tv-open) .error-box{padding:11px 14px;border-radius:12px}
+body:not(.tv-open) .modal{border-radius:18px}
+body:not(.tv-open) .modal-head{padding:16px 19px 11px}
+body:not(.tv-open) .modal-head h2{font-size:20px}
+body:not(.tv-open) .modal-head p{font-size:13.5px}
+body:not(.tv-open) .modal-close{width:40px;height:40px}
+body:not(.tv-open) .modal-body{padding:14px 19px 0}
+body:not(.tv-open) .modal-actions{margin:19px -19px 0;padding:11px 19px 14px}
+body:not(.tv-open) .modal-actions .btn{min-height:44px}
+
+/* Login, rodapé e toast */
+body:not(.tv-open) .auth-card{padding:22px 28px 25px;margin-top:15px;border-radius:18px}
+body:not(.tv-open) .auth-card h2{font-size:24px}
+body:not(.tv-open) .auth-card .hint{font-size:14.5px;margin-bottom:15px}
+body:not(.tv-open) .auth-card form{gap:12px}
+body:not(.tv-open) .auth-card .field input{min-height:46px}
+body:not(.tv-open) .auth-card #auth-submit{min-height:48px}
+body:not(.tv-open) .footer{margin-top:24px;padding:15px 10px 4px}
+body:not(.tv-open) .toast{padding:11px 17px;border-radius:12px}
+
+/* Menu lateral do notebook mais enxuto (celular não muda aqui) */
+@media (min-width:761px){
+  body:not(.tv-open) .app-wrap{grid-template-columns:232px minmax(0,1fr)}
+  body:not(.tv-open) .app-wrap.sidebar-collapsed{grid-template-columns:80px minmax(0,1fr)}
+  body:not(.tv-open) .sidebar{top:10px;max-height:calc(100dvh - 20px);
+    padding:13px 11px 11px;border-radius:20px}
+  body:not(.tv-open) .sidebar-brand{gap:5px;padding-bottom:11px;margin-bottom:10px}
+  body:not(.tv-open) .sidebar-ss{width:92px}
+  body:not(.tv-open) .sidebar-brand-words strong{font-size:13.5px}
+  body:not(.tv-open) .sidebar .tabs{gap:5px}
+  body:not(.tv-open) .sidebar .tab{gap:10px;padding:9px 11px;border-radius:11px;font-size:14px}
+  body:not(.tv-open) .sidebar .tab svg{width:20px;height:20px}
+  body:not(.tv-open) .sidebar-collapsed .sidebar-ss{width:48px}
+  body:not(.tv-open) .sidebar-collapsed .sidebar .tab{padding:10px 5px}
+  body:not(.tv-open) .sidebar-foot{padding-top:11px}
+  body:not(.tv-open) .app-main .banner-inner{padding-inline:20px}
+  body:not(.tv-open) .app-main .logo-ss-wrap{width:clamp(104px,10vw,140px)}
+  body:not(.tv-open) .app-main .logo-capital{font-size:clamp(23px,2.4vw,34px)}
+  body:not(.tv-open) .app-main .logo-prime{font-size:clamp(17px,1.9vw,25px)}
+  body:not(.tv-open) .app-main .slogan{font-size:clamp(21px,2.2vw,30px)}
+}
+@media (min-width:761px) and (max-width:1100px){
+  body:not(.tv-open) .app-wrap{grid-template-columns:200px minmax(0,1fr);gap:12px}
+  body:not(.tv-open) .sidebar-ss{width:82px}
+  body:not(.tv-open) .sidebar .tab{padding:9px 9px;font-size:13px}
+}
+
+/* Celular: compacto sem apertar o toque (alvos >= 44px) */
+@media (max-width:760px){
+  body:not(.tv-open){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+  body:not(.tv-open) .wrap{padding:8px 10px 18px}
+  body:not(.tv-open) .banner-topbar{padding:10px 15px 0}
+  body:not(.tv-open) .banner-inner{padding:10px 17px 18px;gap:11px}
+  body:not(.tv-open) .session{padding:11px 13px}
+  body:not(.tv-open) .avatar.session-avatar{width:44px;height:44px;font-size:16px}
+  body:not(.tv-open) .tabs{padding:8px 10px calc(8px + env(safe-area-inset-bottom));gap:6px}
+  body:not(.tv-open) .tab{min-width:66px;min-height:54px;padding:8px 6px 6px;
+    font-size:11.5px;border-radius:12px;gap:4px}
+  body:not(.tv-open) .tab svg{width:21px;height:21px}
+  body:not(.tv-open) .month-picker button{width:44px;height:44px}
+  body:not(.tv-open) .btn{min-height:44px}
+  body:not(.tv-open) .btn-sm{min-height:44px;padding:9px 12px}
+  body:not(.tv-open) .stage-select{min-height:44px}
+  body:not(.tv-open) .search input,body:not(.tv-open) .select-pill{min-height:46px}
+  body:not(.tv-open) .field input,body:not(.tv-open) .field select,
+  body:not(.tv-open) .field textarea{min-height:46px}
+  body:not(.tv-open) .ficha-control input,body:not(.tv-open) .ficha-control select,
+  body:not(.tv-open) .ficha-control textarea,body:not(.tv-open) .ficha-value,
+  body:not(.tv-open) .ficha-copy{min-height:46px}
+  body:not(.tv-open) .radio-card span{min-height:46px}
+  body:not(.tv-open) .card{padding:13px}
+  body:not(.tv-open) .record{padding:12px 13px}
+  body:not(.tv-open) .grid{gap:10px}
+  body:not(.tv-open) .kpi{padding:12px}
+  body:not(.tv-open) .section-title{font-size:17px;margin:18px 2px 8px}
+  body:not(.tv-open) .rank-row{grid-template-columns:36px 34px minmax(0,1fr);gap:8px;padding:8px 6px}
+  body:not(.tv-open) .rank-pos{width:34px;height:34px;font-size:14px}
+  body:not(.tv-open) .rank-avatar{width:34px;height:34px;font-size:12.5px}
+  body:not(.tv-open) .rank-val{grid-column:3}
+  body:not(.tv-open) .activity-rank .rank-row{grid-template-columns:34px 32px minmax(0,1fr)}
+  body:not(.tv-open) .activity-rank .rank-pos{width:32px;height:32px}
+  body:not(.tv-open) .activity-rank .rank-avatar{width:32px;height:32px}
+  body:not(.tv-open) .activity-rank .rank-val{grid-column:3}
+  body:not(.tv-open) .admin-stats{gap:8px}
+  body:not(.tv-open) .admin-stat{padding:11px 10px}
+  body:not(.tv-open) .admin-stat-num{font-size:23px}
+  body:not(.tv-open) .modal-backdrop{padding:8px 7px calc(96px + env(safe-area-inset-bottom))}
+  body:not(.tv-open) .modal{border-radius:16px;
+    max-height:calc(100vh - 104px);
+    max-height:calc(100dvh - 104px - env(safe-area-inset-bottom))}
+  body:not(.tv-open) .modal-head{padding:14px 14px 10px}
+  body:not(.tv-open) .modal-head h2{font-size:19px}
+  body:not(.tv-open) .modal-body{padding:12px 14px 0;scroll-padding-bottom:96px}
+  body:not(.tv-open) .modal-actions{margin:17px -14px 0;padding:10px 14px 12px}
+  body:not(.tv-open) .modal-actions .btn{min-height:48px}
+  body:not(.tv-open) #toast-root{bottom:96px}
+  body:not(.tv-open) .auth-card{padding:19px 17px 21px}
+  body:not(.tv-open) .cine,body:not(.tv-open) .race{padding:16px 13px 0;border-radius:20px}
+  body:not(.tv-open) .race-foot{margin-left:-13px;margin-right:-13px}
+  body:not(.tv-open) .cine-foot{margin-left:-13px;margin-right:-13px}
+  body:not(.tv-open) .empty,body:not(.tv-open) .empty-state{padding:20px 14px}
+  body:not(.tv-open) .empty-card{padding:20px 14px}
+}
+@media (max-width:480px){
+  body:not(.tv-open) .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body:not(.tv-open) .kpi .kpi-value{font-size:16.5px}
+  body:not(.tv-open) .kpi .kpi-label{font-size:11px}
+  body:not(.tv-open) .indicators-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body:not(.tv-open) .indicator-money{font-size:16.5px}
+  body:not(.tv-open) .admin-stat{padding:10px 8px}
+  body:not(.tv-open) .admin-stat-num{font-size:20px}
+  body:not(.tv-open) .banner-inner{padding:9px 14px 16px}
+  body:not(.tv-open) .race-who{grid-template-columns:34px 36px minmax(0,1fr);gap:8px}
+  body:not(.tv-open) .race-pos{width:34px;height:34px}
+  body:not(.tv-open) .race-avatar{width:36px;height:36px}
+  body:not(.tv-open) .race-amount{grid-column:3}
+}

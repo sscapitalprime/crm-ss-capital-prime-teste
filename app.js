@@ -1832,7 +1832,7 @@ function cineDashboardHtml(opts) {
     <div class="cine-main">
       <div class="cine-numbers">
         <div class="cine-label">${icon("meta")} Vendido aprovado no mês</div>
-        <div class="cine-value" ${fitMoneyStyle(db.approvedTotal, opts && opts.tv ? 132 : 72, 6, true)}>${fmtMoney(db.approvedTotal)}</div>
+        <div class="cine-value" ${fitMoneyStyle(db.approvedTotal, opts && opts.tv ? 132 : 56, 6, true)}>${fmtMoney(db.approvedTotal)}</div>
         <div class="cine-goal-line">Meta da empresa: <strong>${fmtMoney(db.goal)}</strong> · <strong>${fmtPct(db.goalPct)}</strong> alcançado${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</div>
         <div class="cine-progress" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da meta da empresa: ${fmtPct(db.goalPct)} de ${fmtMoney(db.goal)}"><span style="width:${pct(db.goalPct)}%"></span></div>
         <p class="cine-missing">${goalLine}</p>

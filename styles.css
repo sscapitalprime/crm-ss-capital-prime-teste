@@ -2585,3 +2585,61 @@ body.tv-open{overflow:hidden}
 @media (prefers-reduced-motion:reduce){
   .tv-live-dot{animation:none}
 }
+
+/* ============================================================
+   TOP 3 — medalha sem esconder o nome (foto do Flavio no Modo TV)
+   A medalha continua grande e sobre a borda do cartão, mas a
+   parte inferior dela termina antes do nome em todos os tamanhos:
+   sobe a medalha e reserva respiro real no topo do cartão.
+   Contas (fundo da medalha -> início do nome, já com margin-top:6px):
+   desktop 80->92 e 96->104; <=900px 70->82 e 80->92;
+   celular 90->102 e 104->114 (<=480px: 90->104 e 104->116);
+   TV 64->70 e 74->78; TV baixa/notebook 46->54 e 52->60.
+   Na TV, o respiro extra é compensado nos espaços ao redor para
+   o cartaz não estourar a altura da tela.
+   ============================================================ */
+.podium{margin-top:132px}
+.podium-card{padding-top:86px}
+.podium-card.first{padding-top:98px}
+.podium-medal{top:-88px}
+.podium-card.first .podium-medal{top:-100px}
+@media (max-width:900px){
+  .podium{margin-top:120px}
+  .podium-card{padding-top:76px}
+  .podium-card.first{padding-top:86px}
+  .podium-medal{top:-76px}
+  .podium-card.first .podium-medal{top:-88px}
+}
+@media (max-width:760px){
+  .podium{margin-top:100px}
+  .podium-card{padding-top:96px}
+  .podium-card.first{padding-top:108px}
+  .podium-medal{top:-74px}
+  .podium-card.first .podium-medal{top:-86px}
+}
+@media (max-width:480px){
+  .podium{margin-top:96px}
+  .podium-card{padding-top:98px}
+  .podium-card.first{padding-top:110px}
+}
+/* Modo TV: 1º só um pouco mais alto, medalha longe do nome e dos chips */
+.tv-mode .poster{padding:10px 40px 8px}
+.tv-mode .poster-chips{margin-top:10px}
+.tv-mode .podium{margin:78px auto 24px}
+.tv-mode .podium-card{padding:64px 24px 14px}
+.tv-mode .podium-card.first{--lift:-8px;padding:72px 26px 16px}
+.tv-mode .podium-medal{top:-58px}
+.tv-mode .podium-card.first .podium-medal{top:-66px}
+.tv-mode .podium-value-label{margin-top:12px}
+.tv-mode .podium-details{margin-top:12px}
+@media (max-height:850px){
+  .tv-mode .poster{padding:6px 28px 6px}
+  .tv-mode .poster-chips{margin-top:6px}
+  .tv-mode .podium{margin:62px auto 14px}
+  .tv-mode .podium-card{padding:48px 18px 10px}
+  .tv-mode .podium-card.first{--lift:-6px;padding:54px 20px 11px}
+  .tv-mode .podium-medal{top:-48px}
+  .tv-mode .podium-card.first .podium-medal{top:-54px}
+  .tv-mode .podium-value-label{margin-top:10px}
+  .tv-mode .podium-details{margin-top:7px}
+}

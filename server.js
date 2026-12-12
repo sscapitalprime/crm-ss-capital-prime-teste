@@ -160,6 +160,7 @@ function emptyDb() {
     administradoras: [{ id: uid(), name: 'Promove Consórcio' }],
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
+    celebrations: [], celebrationSeq: 0,
   };
 }
 
@@ -248,7 +249,7 @@ function loadDb() {
     db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
     if (!db || typeof db !== 'object' || Array.isArray(db)) throw new Error('formato inesperado');
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
-      'surveys', 'activities', 'administradoras', 'documents']) {
+      'surveys', 'activities', 'administradoras', 'documents', 'celebrations']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
   } catch (err) {
@@ -269,6 +270,7 @@ function loadDb() {
   const base = emptyDb();
   for (const key of Object.keys(base)) if (db[key] === undefined) db[key] = base[key];
   if (!db.settings || typeof db.settings.companyGoal !== 'number') db.settings = base.settings;
+  if (!Number.isInteger(db.celebrationSeq) || db.celebrationSeq < 0) db.celebrationSeq = 0;
 }
 
 /** Escrita atômica: grava em arquivo temporário e renomeia por cima. */
@@ -690,6 +692,111 @@ function totalsBySeller(sales) {
   return map;
 }
 
+/* ---------- Comemoração ao vivo (SSE) ----------
+ * Venda real aprovada (e venda de teste do gestor) gera um evento que
+ * todos os usuários com o CRM aberto recebem na hora via Server-Sent
+ * Events: conexão HTTP comum, zero dependências, leve no Render
+ * gratuito (heartbeat de 25 s segura o proxy) e reconexão automática
+ * do navegador com Last-Event-ID. O evento leva SÓ nome do vendedor,
+ * valor e equipe (+ tipo/detalhe do ranking) — nunca cliente/CPF.
+ * Cursor: /api/state entrega live.celebrationSeq; ao conectar, o
+ * cliente pede só eventos depois dele, então atualizar a página não
+ * repete festa antiga. A aba que registrou/aprovou é excluída do
+ * broadcast (ela já comemora localmente) — sem duplicar. */
+const BRL_FMT = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const fmtMoney = (v) => BRL_FMT.format(numOr(v, 0));
+const liveClients = new Set(); // {res, userId, tab, tokenHash}
+function celebrationSnapshot(month) {
+  const approved = approvedIn(month);
+  const bySeller = totalsBySeller(approved);
+  const byTeam = new Map();
+  for (const team of db.teams) {
+    let total = 0;
+    for (const seller of db.sellers.filter((x) => x.teamId === team.id)) {
+      total += (bySeller.get(seller.id) || {}).total || 0;
+    }
+    byTeam.set(team.id, total);
+  }
+  return {
+    bySeller, byTeam,
+    approvedTotal: approved.reduce((sum, x) => sum + numOr(x.value, 0), 0),
+  };
+}
+function celebrationKind(before, sale) {
+  const month = str(sale.date).slice(0, 7) || todaySP().slice(0, 7);
+  const after = celebrationSnapshot(month);
+  const seller = db.sellers.find((x) => x.id === sale.sellerId) || null;
+  const team = seller && seller.teamId
+    ? db.teams.find((x) => x.id === seller.teamId) || null : null;
+  const sellerName = seller ? seller.name : 'Vendedor';
+  const rankOf = (snap) => db.sellers
+    .map((x) => ({ id: x.id, total: (snap.bySeller.get(x.id) || {}).total || 0 }))
+    .sort((a, b) => b.total - a.total);
+  const bRank = rankOf(before); const aRank = rankOf(after);
+  const wasFirst = bRank[0] && bRank[0].id === sale.sellerId && bRank[0].total > 0;
+  const isFirst = aRank[0] && aRank[0].id === sale.sellerId && aRank[0].total > 0;
+  const aSellerTotal = (after.bySeller.get(sale.sellerId) || {}).total || 0;
+  const bSellerTotal = (before.bySeller.get(sale.sellerId) || {}).total || 0;
+  if (isFirst && !wasFirst) {
+    return { kind: 'first', detail: `${sellerName} assumiu o 1º lugar do ciclo com ${fmtMoney(aSellerTotal)} vendidos!` };
+  }
+  const goal = db.settings.companyGoal;
+  if (goal > 0 && before.approvedTotal < goal && after.approvedTotal >= goal) {
+    return { kind: 'goal', detail: `A meta da empresa de ${fmtMoney(goal)} foi batida: ${fmtMoney(after.approvedTotal)} vendidos no mês!` };
+  }
+  if (seller && seller.goal > 0 && bSellerTotal < seller.goal && aSellerTotal >= seller.goal) {
+    return { kind: 'goal', detail: `${sellerName} bateu a meta individual de ${fmtMoney(seller.goal)} (${pct(aSellerTotal, seller.goal).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)!` };
+  }
+  if (team) {
+    const teamRankOf = (snap) => db.teams
+      .map((x) => ({ id: x.id, total: snap.byTeam.get(x.id) || 0 }))
+      .sort((a, b) => b.total - a.total);
+    const bTeams = teamRankOf(before); const aTeams = teamRankOf(after);
+    const aTeamTotal = after.byTeam.get(team.id) || 0;
+    const bTeamTotal = before.byTeam.get(team.id) || 0;
+    if (aTeams[0] && aTeams[0].id === team.id && aTeams[0].total > 0
+        && !(bTeams[0] && bTeams[0].id === team.id && bTeams[0].total > 0)) {
+      return { kind: 'team', detail: `A equipe ${team.name} assumiu o 1º lugar entre as equipes com ${fmtMoney(aTeamTotal)}!` };
+    }
+    const members = db.sellers.filter((x) => x.teamId === team.id);
+    const teamGoal = team.goal > 0 ? team.goal
+      : members.reduce((sum, m) => sum + numOr(m.goal, 0), 0);
+    if (teamGoal > 0 && bTeamTotal < teamGoal && aTeamTotal >= teamGoal) {
+      return { kind: 'goal', detail: `A equipe ${team.name} bateu a meta de ${fmtMoney(teamGoal)} (${pct(aTeamTotal, teamGoal).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)!` };
+    }
+  }
+  return { kind: 'sale', detail: '' };
+}
+const publicCelebration = (e) => ({
+  id: e.id, kind: e.kind, detail: e.detail, sellerName: e.sellerName,
+  teamName: e.teamName, value: e.value, isTest: !!e.isTest, at: e.at,
+});
+function recordCelebration(sale, before, originTab) {
+  const seller = db.sellers.find((x) => x.id === sale.sellerId) || null;
+  const team = seller && seller.teamId
+    ? db.teams.find((x) => x.id === seller.teamId) || null : null;
+  const { kind, detail } = celebrationKind(before, sale);
+  db.celebrationSeq += 1;
+  const event = {
+    id: db.celebrationSeq, kind, detail,
+    sellerName: seller ? seller.name : 'Vendedor',
+    teamName: team ? team.name : '',
+    value: numOr(sale.value, 0), isTest: !!sale.isTest,
+    at: nowIso(), originTab: originTab || '',
+  };
+  db.celebrations.push(event);
+  if (db.celebrations.length > 50) db.celebrations = db.celebrations.slice(-50);
+  return event;
+}
+function broadcastCelebration(event) {
+  const frame = `id: ${event.id}\nevent: celebration\ndata: ${JSON.stringify(publicCelebration(event))}\n\n`;
+  for (const client of [...liveClients]) {
+    if (event.originTab && client.tab === event.originTab) continue; // já comemorou local
+    try { client.res.write(frame); } catch { liveClients.delete(client); }
+  }
+}
+const originTabOf = (req) => str(req.headers['x-crm-tab']).slice(0, 80);
+
 function buildState(user, month) {
   // Vendedor: só os próprios; sellerId null (sem dono) fica invisível para ele.
   const mine = (sellerId) => !isVendedor(user) || (!!user.sellerId && !!sellerId && sellerId === user.sellerId);
@@ -903,6 +1010,7 @@ function buildState(user, month) {
       indicators,
     },
     ranking, teamRanking, activityRankings, charts, followUps,
+    live: { celebrationSeq: db.celebrationSeq || 0 },
     reviewQueue: pending.map((s) => s.id),
   };
 }
@@ -1010,6 +1118,12 @@ route('POST', '/api/login', (req, res, body) => {
 });
 route('POST', '/api/logout', (req, res) => {
   const token = sessionToken(req);
+  if (token) {
+    const hash = tokenHash(token);
+    for (const client of [...liveClients]) {
+      if (client.tokenHash === hash) { try { client.res.end(); } catch { /* já fechou */ } liveClients.delete(client); }
+    }
+  }
   if (token) {
     db.sessions = db.sessions.filter((s) => s.tokenHash !== tokenHash(token));
     saveDb();
@@ -1479,6 +1593,7 @@ route('POST', '/api/sales/test', (req, res, body) => {
   if (!sellerId || !db.sellers.some((s) => s.id === sellerId)) {
     throw bad('Selecione o vendedor da venda de teste.');
   }
+  const before = celebrationSnapshot(todaySP().slice(0, 7));
   const value = numField(body.value, 'Valor da venda de teste');
   if (!value || value <= 0) throw bad('Informe o valor da venda de teste (maior que zero).');
   const sale = {
@@ -1497,8 +1612,10 @@ route('POST', '/api/sales/test', (req, res, body) => {
     createdAt: nowIso(), updatedAt: nowIso(),
   };
   db.sales.push(sale);
+  const celebration = recordCelebration(sale, before, originTabOf(req));
   saveDb();
-  return { status: 201, body: sale };
+  broadcastCelebration(celebration);
+  return { status: 201, body: { ...sale, celebration: publicCelebration(celebration) } };
 });
 route('DELETE', '/api/sales/:id', (req, res, body, params) => {
   const user = requireUser(req);
@@ -1645,6 +1762,8 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
       throw new HttpError(422, `Não dá para aprovar. Falta: ${missing.join(', ')}.`, missing);
     }
   }
+  const before = decision === 'aprovada'
+    ? celebrationSnapshot(str(sale.date).slice(0, 7) || todaySP().slice(0, 7)) : null;
   sale.status = decision;
   sale.review = { by: user.id, at: nowIso(), reason, checklist };
   /* A fonte da verdade é o áudio fixado: sem áudio, o alerta âmbar
@@ -1657,8 +1776,11 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
     lead.stage = decision === 'aprovada' ? 'fechado_ganho' : 'negociacao';
     lead.updatedAt = nowIso();
   }
+  const celebration = decision === 'aprovada'
+    ? recordCelebration(sale, before, originTabOf(req)) : null;
   saveDb();
-  return sale;
+  if (celebration) broadcastCelebration(celebration);
+  return celebration ? { ...sale, celebration: publicCelebration(celebration) } : sale;
 });
 
 // Levantamentos e atividades -------------------------------------------------
@@ -2158,6 +2280,53 @@ function readRawBody(req, maxBytes) {
   });
 }
 
+/* SSE da comemoração ao vivo: só com login; replay só do que passou do
+ * cursor (since/Last-Event-ID); sem cursor válido, nada de festa antiga. */
+function serveLiveEvents(req, res, searchParams) {
+  const user = currentUser(req);
+  if (!user) return sendJson(req, res, 401, { error: 'Sessão expirada. Faça login novamente.' });
+  const tab = str(searchParams.get('tab')).slice(0, 80);
+  const rawSince = req.headers['last-event-id'] !== undefined
+    ? req.headers['last-event-id'] : searchParams.get('since');
+  const since = Number(rawSince);
+  const cursor = Number.isInteger(since) && since >= 0 ? since : (db.celebrationSeq || 0);
+  res.writeHead(200, {
+    ...securityHeaders(req),
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.write('retry: 3000\n\n');
+  res.write(`event: hello\ndata: ${JSON.stringify({ seq: db.celebrationSeq || 0 })}\n\n`);
+  for (const event of db.celebrations || []) {
+    if (event.id > cursor && !(tab && event.originTab === tab)) {
+      res.write(`id: ${event.id}\nevent: celebration\ndata: ${JSON.stringify(publicCelebration(event))}\n\n`);
+    }
+  }
+  const client = { res, userId: user.id, tab, tokenHash: tokenHash(sessionToken(req) || '') };
+  liveClients.add(client);
+  /* Teto por usuário: aba esquecida não acumula conexão no gratuito. */
+  const mine = [...liveClients].filter((c) => c.userId === user.id);
+  while (mine.length > 12) {
+    const oldest = mine.shift();
+    try { oldest.res.end(); } catch { /* já fechou */ }
+    liveClients.delete(oldest);
+  }
+  const heartbeat = setInterval(() => {
+    if (!currentUser(req) || res.destroyed || res.writableEnded) {
+      clearInterval(heartbeat);
+      liveClients.delete(client);
+      try { res.end(); } catch { /* já fechou */ }
+      return;
+    }
+    try { res.write(': ping\n\n'); } catch { /* fecha no close */ }
+  }, 25000);
+  if (heartbeat.unref) heartbeat.unref();
+  req.on('close', () => { clearInterval(heartbeat); liveClients.delete(client); });
+  return undefined;
+}
+
 async function handle(req, res) {
   let pathname;
   let url;
@@ -2188,6 +2357,9 @@ async function handle(req, res) {
   const fileMatch = (req.method === 'GET' || req.method === 'HEAD')
     && pathname.match(/^\/api\/documents\/([^/]+)\/file$/);
   if (fileMatch) return serveDocumentFile(req, res, fileMatch[1]);
+  if (req.method === 'GET' && pathname === '/api/events') {
+    return serveLiveEvents(req, res, url.searchParams);
+  }
   const matched = routes.find((r) => r.method === req.method && r.regex.test(pathname));
   if (!matched) return sendJson(req, res, 404, { error: 'Rota não encontrada.' });
   const params = {};

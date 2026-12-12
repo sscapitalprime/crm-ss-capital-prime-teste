@@ -317,8 +317,13 @@ const SOUND_ON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" s
 const SOUND_OFF_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#f2cf5c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" fill="#f2cf5c" stroke="none"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>`;
 
 /* ---------- API ---------- */
+/* Identidade desta aba: o servidor exclui quem registrou/aprovou do
+   broadcast ao vivo (essa aba já comemora localmente, sem duplicar). */
+const CRM_TAB_ID = (window.crypto && crypto.randomUUID)
+  ? crypto.randomUUID() : "tab-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 async function api(path, opts) {
-  const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
+  const res = await fetch(path, Object.assign(
+    { headers: { "Content-Type": "application/json", "X-CRM-Tab": CRM_TAB_ID } }, opts || {}));
   let body = null;
   try { body = await res.json(); } catch (e) { /* resposta sem JSON */ }
   if (!res.ok) {
@@ -395,20 +400,30 @@ function preloadCelebrationSounds() {
    de teste / aprovar venda): toca mudo e pausa na hora, para o play de
    verdade — depois da resposta do servidor — não cair no bloqueio de
    autoplay do navegador. */
+let celebrationAudioUnlocked = false;
 function unlockCelebrationSound() {
-  if (!celebrationSoundOn()) return;
+  if (!celebrationSoundOn() || celebrationAudioUnlocked) return;
   for (const kind of ["sale", "goal"]) {
     try {
       const audio = celebrationAudioEl(kind);
       audio.muted = true;
       const p = audio.play();
-      if (p && p.then) p.then(() => { audio.pause(); audio.currentTime = 0; audio.muted = false; }).catch(() => { audio.muted = false; });
-      else { audio.pause(); audio.muted = false; }
+      if (p && p.then) p.then(() => {
+        audio.pause(); audio.currentTime = 0; audio.muted = false;
+        celebrationAudioUnlocked = true; /* aparelho liberou o som */
+      }).catch(() => { audio.muted = false; });
+      else { audio.pause(); audio.muted = false; celebrationAudioUnlocked = true; }
     } catch (e) { /* navegador sem áudio: segue só o visual */ }
   }
 }
-function playCelebrationSound(kind) {
+/* Qualquer gesto no CRM destrava o som para a comemoração ao vivo
+   chegar com aplausos; sem gesto, o navegador bloqueia autoplay e a
+   festa aparece só visual (cartão + fogos), como deve ser. */
+document.addEventListener("pointerdown", unlockCelebrationSound, { passive: true });
+document.addEventListener("keydown", unlockCelebrationSound);
+function playCelebrationSound(kind, remote) {
   if (!celebrationSoundOn()) return;
+  if (remote && !celebrationAudioUnlocked) return; /* autoplay bloqueado: só visual */
   try {
     const audio = celebrationAudioEl(kind === "sale" ? "sale" : "goal");
     audio.muted = false;
@@ -695,22 +710,26 @@ function celebrationCard(opts) {
       <p>${msg.type === "versiculo" ? `“${esc(msgText)}”` : esc(msgText)}</p>
       ${msg.ref ? `<cite>— ${esc(msg.ref)}</cite>` : ""}
     </blockquote>
-    <p class="celebration-text" id="celebration-text"><strong>${esc(opts.sellerName || "Vendedor")}</strong>, você fechou uma venda de
-      <strong class="celebration-value">${fmtMoney(opts.value)}</strong>${opts.clientName ? ` para <strong>${esc(opts.clientName)}</strong>` : ""}!</p>
+    <p class="celebration-text" id="celebration-text"><strong>${esc(opts.sellerName || "Vendedor")}</strong> fechou uma venda de
+      <strong class="celebration-value">${fmtMoney(opts.value)}</strong>${opts.teamName ? ` pela equipe <strong>${esc(opts.teamName)}</strong>` : ""}!</p>
     ${opts.detail ? `<p class="celebration-detail">${esc(opts.detail)}</p>` : ""}
     ${opts.isTest ? `<p class="celebration-test-note">Isto é só um teste da Gamificação. Exclua a venda de teste depois, na aba Vendas.</p>` : ""}
     <button class="btn btn-gold" data-celebration-close>Continuar vendendo</button>
   </div>`;
   document.body.appendChild(overlay);
   const stopCelebrationFx = celebrate(kind !== "sale");
-  playCelebrationSound(kind);
+  playCelebrationSound(kind, !!opts.remote);
   let remaining = kind === "sale" ? 9000 : 12000, started = Date.now(), timer = null, hovering = false;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     if (timer) clearTimeout(timer);
     document.removeEventListener("keydown", onCelebrationKey, true);
     stopCelebrationSound(); stopCelebrationFx(); overlay.remove();
     if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === "function")
       returnFocus.focus({ preventScroll: true });
+    if (typeof opts.onClose === "function") opts.onClose();
   };
   const arm = () => {
     if (timer || hovering || !overlay.isConnected) return;
@@ -771,6 +790,96 @@ function saleCelebrationKind(before, after, sellerId) {
       return { kind: "goal", detail: `A equipe ${aTeam.name} bateu a meta de ${fmtMoney(aTeam.goal)} (${fmtPct(aTeam.goalPct)})!` };
   }
   return { kind: "sale", detail: "" };
+}
+
+/* ---------- Comemoração ao vivo (todos online) ----------
+   SSE do servidor: venda aprovada/teste chega em todas as telas
+   abertas com fogos, cartão e som (som só se o aparelho já
+   desbloqueou áudio). Fila: uma festa por vez, sem duplicar
+   (id do evento) e sem repetir ao atualizar a página (cursor
+   live.celebrationSeq vindo do /api/state). Dashboard, ranking e
+   Corrida atualizam sozinhos, sem atropelar modal/formulário. */
+const seenCelebrations = new Set();
+const celebrationQueue = [];
+let celebrationOpen = false;
+function enqueueCelebration(opts) {
+  if (opts.eventId != null) {
+    if (seenCelebrations.has(opts.eventId)) return;
+    seenCelebrations.add(opts.eventId);
+    if (seenCelebrations.size > 100) seenCelebrations.delete(seenCelebrations.values().next().value);
+  }
+  celebrationQueue.push(opts);
+  pumpCelebrationQueue();
+}
+function pumpCelebrationQueue() {
+  if (celebrationOpen || !celebrationQueue.length) return;
+  const next = celebrationQueue.shift();
+  celebrationOpen = true;
+  celebrationCard({
+    ...next,
+    onClose: () => {
+      celebrationOpen = false;
+      pumpCelebrationQueue();
+      tryLiveRefresh();
+    },
+  });
+}
+let liveSource = null;
+let liveSeq = null;
+let liveRefreshPending = false;
+let liveRefreshTimer = null;
+function scheduleLiveRefresh() {
+  liveRefreshPending = true;
+  tryLiveRefresh();
+}
+function tryLiveRefresh() {
+  if (!liveRefreshPending || liveRefreshTimer) return;
+  const editing = document.activeElement
+    && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName || "")
+    && !document.querySelector(".celebration-overlay");
+  const modalOpen = !!document.querySelector("#modal-root .modal");
+  if (editing || modalOpen) {
+    /* Não atropela quem está digitando/conferindo: tenta de novo já já. */
+    liveRefreshTimer = setTimeout(() => { liveRefreshTimer = null; tryLiveRefresh(); }, 2000);
+    return;
+  }
+  liveRefreshPending = false;
+  const y = window.scrollY;
+  refresh(true)
+    .then(() => window.scrollTo(0, y))
+    .catch(() => { /* próxima festa/refresh manual recupera */ });
+}
+function connectLive() {
+  if (!S.user || typeof EventSource === "undefined") return;
+  disconnectLive();
+  const since = liveSeq == null ? "" : "&since=" + encodeURIComponent(liveSeq);
+  const source = new EventSource("/api/events?tab=" + encodeURIComponent(CRM_TAB_ID) + since);
+  liveSource = source;
+  source.addEventListener("hello", (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      if (liveSeq == null && Number.isInteger(data.seq)) liveSeq = data.seq;
+    } catch (e) { /* hello inválido: segue conectado */ }
+  });
+  source.addEventListener("celebration", (ev) => {
+    let data = null;
+    try { data = JSON.parse(ev.data); } catch (e) { return; }
+    if (!data || !S.user) return;
+    if (Number.isInteger(data.id)) liveSeq = Math.max(liveSeq || 0, data.id);
+    enqueueCelebration({
+      eventId: data.id, kind: data.kind, detail: data.detail,
+      isTest: !!data.isTest, sellerName: data.sellerName,
+      teamName: data.teamName, value: data.value, remote: true,
+    });
+    scheduleLiveRefresh(); /* dashboard/ranking/Corrida ao vivo */
+  });
+  source.onerror = () => {
+    /* EventSource reconecta sozinho (com Last-Event-ID); sem usuário, fecha. */
+    if (!S.user) disconnectLive();
+  };
+}
+function disconnectLive() {
+  if (liveSource) { try { liveSource.close(); } catch (e) { /* já fechou */ } liveSource = null; }
 }
 
 /* ---------- Ajudantes de dados ---------- */
@@ -1103,6 +1212,7 @@ async function boot() {
     S.user = b.user;
     await loadState();
     renderApp();
+    connectLive();
   } catch (e) {
     $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">${bannerHtml(null)}
       <div class="auth-card"><h2>Não foi possível carregar</h2>
@@ -1115,6 +1225,13 @@ async function boot() {
 async function loadState() {
   S.data = await api("/api/state?month=" + encodeURIComponent(S.month));
   if (S.data.user) S.user = S.data.user;
+  /* Cursor da comemoração ao vivo: só festa depois daqui (atualizar a
+     página não repete festa antiga). */
+  if (S.data.live && Number.isInteger(S.data.live.celebrationSeq)) {
+    liveSeq = liveSeq == null
+      ? S.data.live.celebrationSeq
+      : Math.max(liveSeq, S.data.live.celebrationSeq);
+  }
 }
 async function refresh(keepTab) {
   await loadState();
@@ -1206,6 +1323,7 @@ function renderAuth(isSetup) {
       S.user = r.user;
       await loadState();
       renderApp();
+      connectLive();
       toast(isSetup ? "Conta do gestor criada. Bem-vindo, " + S.user.name.split(" ")[0] + "!" : "Bem-vindo de volta, " + S.user.name.split(" ")[0] + "!");
     } catch (e) {
       $("#auth-error").innerHTML = `<div class="error-box" role="alert">${esc(e.message)}</div>`;
@@ -2406,11 +2524,14 @@ function testSaleModal() {
       closeModal();
       S.tab = "gamificacao";
       await refresh(true);
-      const cel = saleCelebrationKind(before, D(), sale.sellerId);
-      celebrationCard({
+      const cel = sale.celebration || saleCelebrationKind(before, D(), sale.sellerId);
+      const seller = sellerById(sale.sellerId);
+      enqueueCelebration({
+        eventId: sale.celebration ? sale.celebration.id : null,
         kind: cel.kind, detail: cel.detail, isTest: true,
         sellerName: sellerName(sale.sellerId), value: sale.value,
-        clientName: sale.clientName || data.clientName
+        teamName: (sale.celebration && sale.celebration.teamName)
+          || (seller && seller.teamId && teamById(seller.teamId) ? teamById(seller.teamId).name : "")
       });
     } catch (e) {
       errBox.innerHTML = formErrorHtml(e);
@@ -2641,15 +2762,19 @@ function reviewModal(sale) {
     if (decision === "aprovada") unlockCelebrationSound(); /* dentro do clique */
     const before = D();
     try {
-      await post("/api/sales/" + sale.id + "/review", { decision, reason, checklist: list });
+      const reviewed = await post("/api/sales/" + sale.id + "/review", { decision, reason, checklist: list });
       closeModal(); await refresh(true);
       if (decision === "aprovada") {
         toast("Venda aprovada! Já conta na Gamificação, no ranking e nas metas.");
-        const cel = saleCelebrationKind(before, D(), sale.sellerId);
-        celebrationCard({
+        const cel = (reviewed && reviewed.celebration)
+          || saleCelebrationKind(before, D(), sale.sellerId);
+        const seller = sellerById(sale.sellerId);
+        enqueueCelebration({
+          eventId: reviewed && reviewed.celebration ? reviewed.celebration.id : null,
           kind: cel.kind, detail: cel.detail, isTest: false,
           sellerName: sellerName(sale.sellerId), value: sale.value,
-          clientName: lead ? lead.name : ""
+          teamName: (reviewed && reviewed.celebration && reviewed.celebration.teamName)
+            || (seller && seller.teamId && teamById(seller.teamId) ? teamById(seller.teamId).name : "")
         });
       }
       else toast("Venda devolvida ao vendedor com o motivo.");
@@ -3357,6 +3482,7 @@ function bindScreen() {
         case "month-prev": S.month = shiftMonth(S.month, -1); await refresh(true); break;
         case "month-next": S.month = shiftMonth(S.month, 1); await refresh(true); break;
         case "logout":
+          disconnectLive();
           await post("/api/logout", {});
           S.user = null; S.data = null; S.tab = "painel";
           renderAuth(false); toast("Você saiu do CRM. Até logo!");

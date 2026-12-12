@@ -2038,14 +2038,15 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
     radial-gradient(640px 460px at 104% 104%,rgba(20,71,200,.55) 0%,transparent 66%),
     linear-gradient(180deg,#091d4d 0%,#04102e 52%,#01061a 100%)}
 .cine>*{position:relative;z-index:2}
-.cine-head{position:relative;z-index:3;display:grid;grid-template-columns:1fr auto 1fr;
+.cine-head{position:relative;z-index:3;display:grid;grid-template-columns:minmax(170px,1fr) auto minmax(170px,1fr);
   align-items:start;gap:18px;max-width:1180px;margin:0 auto}
 .cine-head .poster-brand::after{content:"";position:absolute;top:8px;right:-14px;width:1.5px;height:74px;
   background:linear-gradient(180deg,transparent,#f2cf5c,transparent)}
 .cine-title-wrap{position:relative;text-align:center;padding-top:44px;min-width:0}
 .cine-crown{position:absolute;top:-6px;left:50%;transform:translateX(-50%);z-index:4;width:140px;
   filter:drop-shadow(0 10px 18px rgba(212,175,55,.65)) drop-shadow(0 3px 4px rgba(0,0,0,.6))}
-.cine-plaque h2{font-size:clamp(34px,5.4vw,64px)}
+.cine-title-plaque{width:auto;height:auto;max-width:100%}
+.cine-title-plaque h2{padding:20px 38px 24px;font-size:clamp(32px,4.6vw,56px)}
 .cine-main{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:30px;
   align-items:center;max-width:1180px;margin:30px auto 0}
 .cine-numbers{min-width:0;text-align:left}
@@ -2303,7 +2304,7 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
   .cine .poster-script{display:none}
   .cine-crown{width:112px;top:-2px}
   .cine-title-wrap{padding-top:46px;width:100%}
-  .cine-plaque h2{padding:16px 18px 19px;font-size:clamp(27px,8.6vw,42px)}
+  .cine-title-plaque h2{padding:16px 16px 19px;font-size:clamp(25px,7.8vw,42px)}
   .cine-value{font-size:clamp(34px,10.6vw,52px)}
   .cine-top3{display:flex;flex-direction:column;gap:86px;max-width:440px;margin:0 auto}
   .cine-card{padding:72px 18px 22px}
@@ -2329,7 +2330,7 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
   .cine,.race{padding:20px 12px 0}
   .cine-crown{width:96px}
   .cine-title-wrap{padding-top:40px}
-  .cine-plaque h2{padding:14px 10px 17px;font-size:clamp(24px,8.4vw,34px)}
+  .cine-title-plaque h2{padding:14px 8px 17px;font-size:clamp(22px,7.2vw,30px)}
   .cine-value{font-size:clamp(30px,10.2vw,44px)}
   .cine-live-wrap{padding:16px 10px 6px}
   .race-col{padding:16px 12px 8px}

@@ -1463,7 +1463,7 @@ function viewPainel() {
       <div class="poster-brand"><strong>SS Capital Prime</strong><span>Consórcios</span></div>
       <div class="cine-title-wrap">
         ${crownSvg("cine-crown")}
-        <div class="poster-plaque cine-plaque"><h2><span class="poster-title-silver">Dashboard</span> <span class="poster-title-gold">do Ciclo</span></h2></div>
+        <div class="poster-plaque cine-title-plaque"><h2><span class="poster-title-silver">Dashboard</span> <span class="poster-title-gold">do Ciclo</span></h2></div>
         <div class="poster-ribbon"><span aria-hidden="true">★</span><span class="poster-sub">Resultado ao vivo</span><span aria-hidden="true">★</span></div>
         <div class="poster-kicker">${esc(monthLabel(S.month))} · só venda aprovada conta</div>
       </div>

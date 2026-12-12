@@ -120,7 +120,7 @@ a{color:var(--royal)}
 .month-picker .month-label{min-width:168px;text-align:center;font-weight:700;font-size:15.5px;font-variant-numeric:tabular-nums}
 
 /* ---------- Abas ---------- */
-.tabs{display:grid;grid-template-columns:repeat(10,1fr);gap:10px;margin:6px 0 20px}
+.tabs{display:grid;grid-template-columns:repeat(11,1fr);gap:10px;margin:6px 0 20px}
 .tab{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 3px 11px;border:0;border-radius:16px;min-width:0;overflow-wrap:normal;word-break:normal;line-height:1.15;
   background:linear-gradient(165deg,#1d55dd,var(--royal2));color:#fff;font-weight:700;font-size:clamp(11.5px,1.12vw,13.5px);
   box-shadow:0 5px 14px rgba(20,71,200,.28);transition:transform .1s,filter .15s;text-align:center}
@@ -1318,7 +1318,7 @@ body.dark .chart-track,body.dark .funnel-bar,body.dark .progress,body.dark .rank
 .tab span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .tab.active{box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 8px 20px rgba(212,175,55,.48),
   0 0 0 1px rgba(138,109,28,.35)}
-/* Notebook estreito (1101–1240px): 10 abas sem estourar */
+/* Notebook estreito (1101–1240px): 11 abas sem estourar */
 @media (min-width:1101px) and (max-width:1240px){
   .tabs{gap:8px}
   .tab{font-size:12px;padding:12px 2px 10px;gap:6px}
@@ -2642,4 +2642,23 @@ body.tv-open{overflow:hidden}
   .tv-mode .podium-card.first .podium-medal{top:-54px}
   .tv-mode .podium-value-label{margin-top:10px}
   .tv-mode .podium-details{margin-top:7px}
+}
+
+/* ============================================================
+   COMISSÕES — percentuais por administradora + código 1–7,
+   cartões do mês, filtros, ranking e lista por venda.
+   Reaproveita kpi/card/record/rank; aqui só o que é próprio.
+   ============================================================ */
+.commission-config{min-width:0}
+.commission-rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin-top:14px}
+.commission-rate{margin:0;min-width:0}
+.commission-rate label{font-size:12.5px}
+.commission-rate input{width:100%;min-width:0;text-align:center;font-weight:700;
+  font-variant-numeric:lining-nums tabular-nums}
+.commission-rate input::placeholder{color:var(--muted);font-weight:400}
+.commission-filters .select-pill{min-height:44px}
+.commission-ranking{margin-top:4px}
+@media (max-width:760px){
+  .commission-rates{grid-template-columns:repeat(auto-fit,minmax(82px,1fr))}
+  .commission-filters .select-pill{flex:1 1 150px}
 }

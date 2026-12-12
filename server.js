@@ -165,6 +165,11 @@ function emptyDb() {
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
     celebrations: [], celebrationSeq: 0,
+    /* Comissões: percentual por administradora + código 1–7 e base de
+     * cálculo (carta total ou líquida) são cadastrados pelo gestor —
+     * NENHUM percentual real vem inventado; sem cadastro, a comissão
+     * nasce "a receber" sem valor, aguardando o percentual. */
+    commissions: [], commissionSettings: {},
   };
 }
 
@@ -245,7 +250,10 @@ function loadDb() {
   }
   if (!fs.existsSync(DB_FILE)) {
     db = emptyDb();
-    if (process.env.CRM_SEED_DEMO === '1') seedDemo(db);
+    if (process.env.CRM_SEED_DEMO === '1') {
+      seedDemo(db);
+      backfillCommissions(); // venda aprovada da demonstração ganha comissão
+    }
     saveDb();
     return;
   }
@@ -253,7 +261,8 @@ function loadDb() {
     db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
     if (!db || typeof db !== 'object' || Array.isArray(db)) throw new Error('formato inesperado');
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
-      'surveys', 'activities', 'administradoras', 'documents', 'celebrations']) {
+      'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
+      'commissions']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
   } catch (err) {
@@ -284,6 +293,11 @@ function loadDb() {
     }
   }
   if (!Number.isInteger(db.celebrationSeq) || db.celebrationSeq < 0) db.celebrationSeq = 0;
+  db.commissionSettings = normalizeCommissionSettings(db.commissionSettings);
+  /* Venda real já aprovada antes do módulo de Comissões ganha a comissão
+   * dela (a receber, sem valor até o gestor cadastrar o percentual).
+   * Venda de teste nunca gera comissão. */
+  backfillCommissions();
 }
 
 /** Escrita atômica: grava em arquivo temporário e renomeia por cima. */
@@ -730,6 +744,144 @@ function assertNoDuplicateSale(sale) {
   }
 }
 
+// --------------------------------------------------------------- comissões
+/**
+ * Módulo de Comissões (desenho aprovado pelo Flavio em 2026-12-12,
+ * modelado da parte de comissões do Áurea sem copiar regra nenhuma):
+ * - Percentual editável pelo gestor por administradora + código 1–7
+ *   (cada código é uma comissão diferente). Começa em branco: nenhum
+ *   percentual real é inventado pelo sistema.
+ * - Base de cálculo por administradora: carta total ou carta líquida.
+ * - A comissão nasce quando o administrativo aprova a venda, com status
+ *   a receber → recebida → paga ao vendedor. Venda devolvida, ou venda
+ *   aprovada editada (volta para conferência), cancela a comissão com
+ *   motivo; ao aprovar de novo, nasce uma comissão nova.
+ * - Venda de teste NUNCA gera comissão.
+ * - Mudar percentual/base recalcula só as comissões "a receber";
+ *   recebida/paga é dinheiro que já se moveu e fica congelada.
+ */
+const COMMISSION_BASES = ['total', 'liquida'];
+const round2 = (v) => Math.round(numOr(v, 0) * 100) / 100;
+
+/** Configuração sã mesmo vinda de banco antigo/adulterado. */
+function normalizeCommissionSettings(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [admId, cfg] of Object.entries(raw)) {
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+    const rates = {};
+    const rawRates = cfg.rates && typeof cfg.rates === 'object' && !Array.isArray(cfg.rates)
+      ? cfg.rates : {};
+    for (let code = 1; code <= 7; code++) {
+      const n = num(rawRates[code]);
+      rates[code] = n !== null && n > 0 && n <= 100
+        ? Math.round(n * 10000) / 10000 : null;
+    }
+    out[admId] = {
+      base: COMMISSION_BASES.includes(cfg.base) ? cfg.base : 'total',
+      rates,
+    };
+  }
+  return out;
+}
+function commissionConfigFor(administradoraId) {
+  const cfg = administradoraId && db.commissionSettings
+    ? db.commissionSettings[administradoraId] : null;
+  if (cfg) return cfg;
+  return {
+    base: 'total',
+    rates: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null },
+  };
+}
+/** Percentual/base/valor da comissão de uma venda, pela configuração atual.
+ *  Sem código ou sem percentual cadastrado: percent/amount null (a tela
+ *  avisa para o gestor cadastrar), nunca um número inventado. */
+function commissionCalc(sale) {
+  const cfg = commissionConfigFor(sale.administradoraId);
+  const cardTotal = round2(sale.value);
+  const cardNet = sale.netCredit !== null && sale.netCredit !== undefined
+    ? round2(sale.netCredit) : autoNetCredit(sale);
+  const baseValue = cfg.base === 'liquida' ? cardNet : cardTotal;
+  const percent = sale.code ? cfg.rates[sale.code] : null;
+  const amount = percent !== null && percent !== undefined && baseValue !== null
+    ? round2(baseValue * percent / 100) : null;
+  return { baseType: cfg.base, baseValue, cardTotal, cardNet, percent, amount };
+}
+function commissionSnapshot(sale) {
+  const lead = db.leads.find((l) => l.id === sale.leadId);
+  const adm = db.administradoras.find((a) => a.id === sale.administradoraId);
+  const seller = db.sellers.find((s) => s.id === sale.sellerId);
+  return {
+    leadId: sale.leadId, sellerId: sale.sellerId,
+    teamId: seller ? seller.teamId : null,
+    administradoraId: sale.administradoraId,
+    administradoraName: adm ? adm.name : '',
+    clientName: lead ? lead.name : '',
+    code: sale.code || null, group: sale.group || '', quota: sale.quota || '',
+    segment: sale.segment, saleDate: sale.date || '',
+    month: str(sale.date).slice(0, 7),
+  };
+}
+/** Nasce na aprovação do administrativo. Idempotente por venda ativa. */
+function createCommissionForSale(sale, atIso) {
+  if (!sale || sale.isTest) return null;
+  if (!Array.isArray(db.commissions)) db.commissions = [];
+  const active = db.commissions.find((c) => c.saleId === sale.id && c.status !== 'cancelada');
+  if (active) return active;
+  const commission = {
+    id: uid(), saleId: sale.id, ...commissionSnapshot(sale),
+    ...commissionCalc(sale),
+    status: 'a_receber',
+    createdAt: atIso || nowIso(),
+    receivedAt: null, receivedBy: null,
+    paidAt: null, paidBy: null,
+    cancelledAt: null, cancelReason: '',
+    updatedAt: nowIso(),
+  };
+  db.commissions.push(commission);
+  return commission;
+}
+/** Venda devolvida ou aprovada editada: cancela com motivo, sem apagar o
+ *  histórico (se já estava recebida/paga, as datas ficam registradas). */
+function cancelCommissionForSale(sale, reason) {
+  if (!sale || sale.isTest || !Array.isArray(db.commissions)) return null;
+  const active = db.commissions.find((c) => c.saleId === sale.id && c.status !== 'cancelada');
+  if (!active) return null;
+  active.status = 'cancelada';
+  active.cancelledAt = nowIso();
+  active.cancelReason = capStr(reason, 2000, 'Motivo do cancelamento')
+    || 'Venda deixou de estar aprovada.';
+  active.updatedAt = nowIso();
+  return active;
+}
+/** Percentual/base mudou: recalcula só "a receber" de venda aprovada. */
+function recalcPendingCommissions() {
+  let changed = 0;
+  for (const commission of db.commissions || []) {
+    if (commission.status !== 'a_receber') continue;
+    const sale = db.sales.find((s) => s.id === commission.saleId);
+    if (!sale || sale.isTest || sale.status !== 'aprovada') continue;
+    const before = JSON.stringify([commission.percent, commission.amount,
+      commission.baseType, commission.baseValue, commission.code]);
+    Object.assign(commission, commissionSnapshot(sale), commissionCalc(sale));
+    commission.updatedAt = nowIso();
+    const after = JSON.stringify([commission.percent, commission.amount,
+      commission.baseType, commission.baseValue, commission.code]);
+    if (before !== after) changed += 1;
+  }
+  return changed;
+}
+/** Vendas aprovadas de antes do módulo ganham a comissão (sem valor até
+ *  o gestor cadastrar o percentual). Só quem não tem registro nenhum. */
+function backfillCommissions() {
+  if (!Array.isArray(db.commissions)) db.commissions = [];
+  for (const sale of db.sales || []) {
+    if (!sale || sale.isTest || sale.status !== 'aprovada') continue;
+    if (db.commissions.some((c) => c.saleId === sale.id)) continue;
+    createCommissionForSale(sale, (sale.review && sale.review.at) || sale.updatedAt);
+  }
+}
+
 // ------------------------------------------------------------ estado / KPIs
 const levelOf = (total) => (total >= 3000000 ? 'Diamante'
   : total >= 1500000 ? 'Ouro' : total >= 500000 ? 'Prata' : 'Bronze');
@@ -919,6 +1071,12 @@ function buildState(user, month) {
   const visibleLeadIds = new Set(leads.map((l) => l.id));
   const documents = (db.documents || [])
     .filter((d) => visibleLeadIds.has(d.leadId)).map(publicDocument);
+  /* Comissões: gestor/administrativo veem todas; vendedor, só as dele.
+   * A tabela de percentuais é da gestão — vendedor recebe null aqui
+   * (o percentual da comissão dele vai no próprio registro). */
+  const commissions = (db.commissions || []).filter((c) => mine(c.sellerId));
+  const commissionSettings = isGestor(user) || isAdministrativo(user)
+    ? normalizeCommissionSettings(db.commissionSettings) : null;
 
   // Dashboard e ranking são da empresa toda (competição transparente);
   // listas, funil, retornos e fila respeitam a visibilidade do usuário.
@@ -1113,6 +1271,7 @@ function buildState(user, month) {
     sellers: db.sellers,
     teams: db.teams,
     leads, sales, surveys, activities, documents,
+    commissions, commissionSettings,
     dashboard: {
       approvedTotal, approvedCount: approved.length, quotas: approved.length,
       testCount: approved.filter((s) => s.isTest).length,
@@ -1478,6 +1637,10 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
     nextSale.preCheckPending = !hasPreCheckAudio(nextLead.id);
     reopenedReview = true;
   }
+  if (reopenedReview) {
+    cancelCommissionForSale(nextSale,
+      'Ficha de venda aprovada foi alterada e voltou para conferência do administrativo.');
+  }
   if (nextSale && nextSale.status !== 'devolvida') {
     nextLead.group = nextSale.group;
     nextLead.quota = nextSale.quota;
@@ -1644,6 +1807,8 @@ async function handleDocumentUpload(req, res, leadId) {
           sale.preCheckPending = !hasPreCheckAudio(lead.id);
           sale.updatedAt = nowIso();
           reopenedReview = true;
+          cancelCommissionForSale(sale,
+            'Documento de venda aprovada foi substituído e ela voltou para conferência do administrativo.');
         }
       }
     }
@@ -1818,9 +1983,12 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
   if (sale.status === 'aprovada') {
     // Editou venda aprovada: volta para nova conferência do administrativo,
     // decisão e checklist zerados, pré-checagem pendente de novo.
+    // A comissão dela é cancelada com motivo; nasce outra na reaprovação.
     sale.status = 'aguardando';
     sale.review = null;
     sale.preCheckPending = !hasPreCheckAudio(sale.leadId);
+    cancelCommissionForSale(sale,
+      'Venda aprovada foi editada e voltou para conferência do administrativo.');
   }
   if (sale.status !== 'devolvida') {
     lead.stage = 'fechado_ganho';
@@ -1899,6 +2067,10 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
     lead.stage = decision === 'aprovada' ? 'fechado_ganho' : 'negociacao';
     lead.updatedAt = nowIso();
   }
+  /* Comissão: nasce na aprovação; na devolução, cancela com o motivo
+   * da devolução (histórico preservado, nada é apagado). */
+  if (decision === 'aprovada') createCommissionForSale(sale, sale.review.at);
+  else cancelCommissionForSale(sale, `Venda devolvida pelo administrativo: ${reason}`);
   const celebration = decision === 'aprovada'
     ? recordCelebration(sale, before, originTabOf(req)) : null;
   saveDb();
@@ -2159,6 +2331,7 @@ route('DELETE', '/api/administradoras/:id', (req, res, body, params) => {
     || db.sales.some((s) => s.administradoraId === admin.id);
   if (inUse) throw new HttpError(409, 'Administradora em uso em leads/vendas; não pode ser excluída.');
   db.administradoras = db.administradoras.filter((a) => a.id !== admin.id);
+  if (db.commissionSettings) delete db.commissionSettings[admin.id];
   saveDb();
   return { ok: true };
 });
@@ -2220,6 +2393,110 @@ route('PUT', '/api/settings', (req, res, body) => {
   }
   saveDb();
   return db.settings;
+});
+
+// Comissões -----------------------------------------------------------------
+/** Percentuais por administradora + código 1–7 e base de cálculo.
+ *  Só o gestor cadastra; em branco = sem percentual (comissão sem valor
+ *  até cadastrar). Salvar recalcula as comissões "a receber". */
+route('PUT', '/api/commission-settings', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor cadastra os percentuais de comissão.');
+  const administradoraId = str(body.administradoraId);
+  if (!administradoraId || !db.administradoras.some((a) => a.id === administradoraId)) {
+    throw bad('Selecione a administradora dos percentuais de comissão.');
+  }
+  const current = commissionConfigFor(administradoraId);
+  const base = body.base === undefined ? current.base
+    : enumOr(body.base, COMMISSION_BASES, null, 'Base de cálculo');
+  if (!base) throw bad('Base de cálculo inválida. Escolha carta total ou carta líquida.');
+  const rates = { ...current.rates };
+  const rawRates = body.rates && typeof body.rates === 'object' && !Array.isArray(body.rates)
+    ? body.rates : {};
+  for (let code = 1; code <= 7; code++) {
+    if (rawRates[code] === undefined) continue; // ausente preserva
+    const value = numField(rawRates[code], `Percentual do Código ${code}`, { max: 100 });
+    rates[code] = value === null || value === 0
+      ? null : Math.round(value * 10000) / 10000;
+  }
+  if (!db.commissionSettings || typeof db.commissionSettings !== 'object') {
+    db.commissionSettings = {};
+  }
+  db.commissionSettings[administradoraId] = { base, rates };
+  const recalculated = recalcPendingCommissions();
+  saveDb();
+  return {
+    commissionSettings: normalizeCommissionSettings(db.commissionSettings),
+    recalculated,
+  };
+});
+/** Data da marcação (recebida/paga): hoje por padrão, nunca futura. */
+function commissionDate(body) {
+  const date = body && body.date !== undefined && body.date !== null && body.date !== ''
+    ? capStr(body.date, 10, 'Data') : todaySP();
+  if (!isDateStr(date)) throw bad('Data inválida.');
+  if (date > todaySP()) throw bad('A data não pode ser futura.');
+  return date;
+}
+route('POST', '/api/commissions/:id/receive', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'],
+    'Só o gestor ou o administrativo marca comissão como recebida.');
+  const commission = findOr404(db.commissions || [], params.id, 'Comissão');
+  if (commission.status === 'cancelada') {
+    throw new HttpError(409, 'Esta comissão foi cancelada e não pode ser marcada como recebida.');
+  }
+  if (commission.status !== 'a_receber') {
+    throw new HttpError(409, 'Esta comissão já foi marcada como recebida.');
+  }
+  commission.status = 'recebida';
+  commission.receivedAt = commissionDate(body);
+  commission.receivedBy = user.id;
+  commission.updatedAt = nowIso();
+  saveDb();
+  return commission;
+});
+route('POST', '/api/commissions/:id/pay', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'],
+    'Só o gestor ou o administrativo marca comissão como paga ao vendedor.');
+  const commission = findOr404(db.commissions || [], params.id, 'Comissão');
+  if (commission.status === 'cancelada') {
+    throw new HttpError(409, 'Esta comissão foi cancelada e não pode ser paga.');
+  }
+  if (commission.status === 'paga') {
+    throw new HttpError(409, 'Esta comissão já foi paga ao vendedor.');
+  }
+  if (commission.status !== 'recebida') {
+    throw new HttpError(409,
+      'Marque primeiro como recebida da administradora; depois pague ao vendedor.');
+  }
+  commission.status = 'paga';
+  commission.paidAt = commissionDate(body);
+  commission.paidBy = user.id;
+  commission.updatedAt = nowIso();
+  saveDb();
+  return commission;
+});
+/** Desfazer marcação errada: só o gestor, um passo para trás por vez. */
+route('POST', '/api/commissions/:id/undo', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pode desfazer a marcação de uma comissão.');
+  const commission = findOr404(db.commissions || [], params.id, 'Comissão');
+  if (commission.status === 'paga') {
+    commission.status = 'recebida';
+    commission.paidAt = null;
+    commission.paidBy = null;
+  } else if (commission.status === 'recebida') {
+    commission.status = 'a_receber';
+    commission.receivedAt = null;
+    commission.receivedBy = null;
+  } else {
+    throw new HttpError(409, 'Esta comissão não tem marcação para desfazer.');
+  }
+  commission.updatedAt = nowIso();
+  saveDb();
+  return commission;
 });
 
 // ------------------------------------------------------------- HTTP / static

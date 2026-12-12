@@ -394,12 +394,17 @@ function toast(msg, isError) {
   arm();
 }
 /* Som real da comemoração: aplausos de pessoas comemorando + fogos de
-   artifício (gravações reais de fonte livre, misturadas — fontes no
-   README). Toca SÓ na comemoração: venda fechada (curto), meta batida,
-   1º lugar do vendedor ou da equipe (longo). Nada sintetizado e sem
-   tocar em nenhuma outra tela. */
+   artifício E o motor da Corrida da Meta (gravações reais de fonte
+   livre — fontes no README). Toca SÓ na comemoração: venda = arrancada
+   curta, meta batida/1º lugar = largada completa, ultrapassagem na
+   Corrida = carro passando rápido. Nada sintetizado, sem som a cada
+   troca de tela do Modo TV e sem tocar em nenhuma outra tela. */
 const CELEBRATION_SOUND_KEY = "ss-celebration-sound";
-const celebrationAudio = { sale: null, goal: null };
+const CELEBRATION_SOUND_FILES = {
+  sale: "celebration-sale.mp3", goal: "celebration-goal.mp3",
+  launch: "race-launch.mp3", start: "race-start.mp3", pass: "race-pass.mp3",
+};
+const celebrationAudio = { sale: null, goal: null, launch: null, start: null, pass: null };
 function celebrationSoundOn() {
   return prefGet(CELEBRATION_SOUND_KEY) !== "off"; /* ligado por padrão */
 }
@@ -407,7 +412,7 @@ function celebrationSoundUrl(kind) {
   /* URL já versionada pelo servidor (?v=<hash>) no <link> do index;
      nome simples como reserva, igual ao banner-predio.jpg. */
   const link = document.querySelector(`link[data-celebration-sound="${kind}"]`);
-  return (link && link.getAttribute("href")) || (kind === "goal" ? "celebration-goal.mp3" : "celebration-sale.mp3");
+  return (link && link.getAttribute("href")) || CELEBRATION_SOUND_FILES[kind] || CELEBRATION_SOUND_FILES.sale;
 }
 function celebrationAudioEl(kind) {
   if (!celebrationAudio[kind]) {
@@ -417,12 +422,12 @@ function celebrationAudioEl(kind) {
   }
   return celebrationAudio[kind];
 }
-/* Pré-carrega os dois áudios (depois do login) para tocar sem atraso. */
+/* Pré-carrega os áudios (depois do login) para tocar sem atraso. */
 let celebrationSoundsPreloaded = false;
 function preloadCelebrationSounds() {
   if (celebrationSoundsPreloaded || !celebrationSoundOn()) return;
   celebrationSoundsPreloaded = true;
-  try { celebrationAudioEl("sale").load(); celebrationAudioEl("goal").load(); } catch (e) { /* sem áudio: comemoração segue visual */ }
+  try { for (const kind of Object.keys(CELEBRATION_SOUND_FILES)) celebrationAudioEl(kind).load(); } catch (e) { /* sem áudio: comemoração segue visual */ }
 }
 /* Destrava o áudio DENTRO do clique que dispara a ação (registrar venda
    de teste / aprovar venda): toca mudo e pausa na hora, para o play de
@@ -431,7 +436,7 @@ function preloadCelebrationSounds() {
 let celebrationAudioUnlocked = false;
 function unlockCelebrationSound() {
   if (!celebrationSoundOn() || celebrationAudioUnlocked) return;
-  for (const kind of ["sale", "goal"]) {
+  for (const kind of Object.keys(CELEBRATION_SOUND_FILES)) {
     try {
       const audio = celebrationAudioEl(kind);
       audio.muted = true;
@@ -449,19 +454,32 @@ function unlockCelebrationSound() {
    festa aparece só visual (cartão + fogos), como deve ser. */
 document.addEventListener("pointerdown", unlockCelebrationSound, { passive: true });
 document.addEventListener("keydown", unlockCelebrationSound);
-function playCelebrationSound(kind, remote) {
+function playCelebrationSound(kind, remote, raceSound) {
   if (!celebrationSoundOn()) return;
   if (remote && !celebrationAudioUnlocked) return; /* autoplay bloqueado: só visual */
+  /* Motor da Corrida junto dos aplausos/fogos, com os aplausos um
+     pouco mais baixos para o conjunto não estourar o ouvido da sala. */
+  const race = ["launch", "start", "pass"].includes(raceSound)
+    ? raceSound : (kind === "sale" ? "launch" : "start");
   try {
     const audio = celebrationAudioEl(kind === "sale" ? "sale" : "goal");
     audio.muted = false;
+    audio.volume = 0.75;
     audio.currentTime = 0;
     const p = audio.play();
     if (p && p.catch) p.catch(() => { /* autoplay bloqueado: cartão e fogos visuais já apareceram */ });
   } catch (e) { /* idem */ }
+  try {
+    const car = celebrationAudioEl(race);
+    car.muted = false;
+    car.volume = 0.9;
+    car.currentTime = 0;
+    const p = car.play();
+    if (p && p.catch) p.catch(() => { /* idem: festa visual já apareceu */ });
+  } catch (e) { /* idem */ }
 }
 function stopCelebrationSound() {
-  for (const kind of ["sale", "goal"]) {
+  for (const kind of Object.keys(CELEBRATION_SOUND_FILES)) {
     const audio = celebrationAudio[kind];
     if (audio) { try { audio.pause(); audio.currentTime = 0; } catch (e) { /* idem */ } }
   }
@@ -746,7 +764,7 @@ function celebrationCard(opts) {
   </div>`;
   document.body.appendChild(overlay);
   const stopCelebrationFx = celebrate(kind !== "sale");
-  playCelebrationSound(kind, !!opts.remote);
+  playCelebrationSound(kind, !!opts.remote, opts.raceSound);
   let remaining = kind === "sale" ? 9000 : 12000, started = Date.now(), timer = null, hovering = false;
   let closed = false;
   const close = () => {
@@ -796,28 +814,49 @@ function saleCelebrationKind(before, after, sellerId) {
   const aRank = (after && after.ranking) || [];
   const bSeller = bRank.find((r) => r.sellerId === sellerId);
   const aSeller = aRank.find((r) => r.sellerId === sellerId);
+  /* Ultrapassagem na Corrida da Meta (posição = % da meta, valor
+     desempata — mesma ordem da pista): decide o som de carro passando
+     quando o servidor não mandou o raceSound pronto. */
+  const racePosOf = (rows, id, key) => {
+    const idx = raceOrder(rows).findIndex((r) => r[key] === id);
+    return idx < 0 ? null : idx + 1;
+  };
+  const raceBefore = racePosOf(bRank, sellerId, "sellerId");
+  const raceAfter = racePosOf(aRank, sellerId, "sellerId");
+  const bTeamRows = (before && before.teamRanking) || [];
+  const aTeamRows = (after && after.teamRanking) || [];
+  const sellerTeamId0 = aSeller ? aSeller.teamId : null;
+  const teamRaceBefore = sellerTeamId0 ? racePosOf(bTeamRows, sellerTeamId0, "teamId") : null;
+  const teamRaceAfter = sellerTeamId0 ? racePosOf(aTeamRows, sellerTeamId0, "teamId") : null;
+  const overtook = !!((raceBefore && raceAfter && raceAfter < raceBefore)
+    || (teamRaceBefore && teamRaceAfter && teamRaceAfter < teamRaceBefore));
+  const race = (kind) => ({
+    raceSound: kind !== "sale" ? "start" : (overtook ? "pass" : "launch"),
+    overtook, racePosition: raceAfter,
+  });
   const wasFirst = bRank[0] && bRank[0].sellerId === sellerId && bRank[0].total > 0;
   const isFirst = aRank[0] && aRank[0].sellerId === sellerId && aRank[0].total > 0;
-  if (isFirst && !wasFirst) return { kind: "first", detail: `${aSeller ? aSeller.name : "O vendedor"} assumiu o 1º lugar do ciclo com ${fmtMoney(aSeller ? aSeller.total : 0)} vendidos!` };
+  if (isFirst && !wasFirst) return { kind: "first", ...race("first"), detail: `${aSeller ? aSeller.name : "O vendedor"} assumiu o 1º lugar do ciclo com ${fmtMoney(aSeller ? aSeller.total : 0)} vendidos!` };
   const bDash = (before && before.dashboard) || {};
   const aDash = (after && after.dashboard) || {};
   if (aDash.goal > 0 && bDash.approvedTotal < aDash.goal && aDash.approvedTotal >= aDash.goal)
-    return { kind: "goal", detail: `A meta da empresa de ${fmtMoney(aDash.goal)} foi batida: ${fmtMoney(aDash.approvedTotal)} vendidos no mês!` };
+    return { kind: "goal", ...race("goal"), detail: `A meta da empresa de ${fmtMoney(aDash.goal)} foi batida: ${fmtMoney(aDash.approvedTotal)} vendidos no mês!` };
   if (aSeller && aSeller.goal > 0 && (!bSeller || bSeller.total < aSeller.goal) && aSeller.total >= aSeller.goal)
-    return { kind: "goal", detail: `${aSeller.name} bateu a meta individual de ${fmtMoney(aSeller.goal)} (${fmtPct(aSeller.goalPct)})!` };
+    return { kind: "goal", ...race("goal"), detail: `${aSeller.name} bateu a meta individual de ${fmtMoney(aSeller.goal)} (${fmtPct(aSeller.goalPct)})!` };
   const bTeams = (before && before.teamRanking) || [];
   const aTeams = (after && after.teamRanking) || [];
   const sellerTeamId = aSeller ? aSeller.teamId : null;
   if (sellerTeamId && aTeams[0] && aTeams[0].teamId === sellerTeamId && aTeams[0].total > 0
       && !(bTeams[0] && bTeams[0].teamId === sellerTeamId && bTeams[0].total > 0))
-    return { kind: "team", detail: `A equipe ${aTeams[0].name} assumiu o 1º lugar entre as equipes com ${fmtMoney(aTeams[0].total)}!` };
+    return { kind: "team", ...race("team"), detail: `A equipe ${aTeams[0].name} assumiu o 1º lugar entre as equipes com ${fmtMoney(aTeams[0].total)}!` };
   if (sellerTeamId) {
     const bTeam = bTeams.find((x) => x.teamId === sellerTeamId);
     const aTeam = aTeams.find((x) => x.teamId === sellerTeamId);
     if (aTeam && aTeam.goal > 0 && (!bTeam || bTeam.total < aTeam.goal) && aTeam.total >= aTeam.goal)
-      return { kind: "goal", detail: `A equipe ${aTeam.name} bateu a meta de ${fmtMoney(aTeam.goal)} (${fmtPct(aTeam.goalPct)})!` };
+      return { kind: "goal", ...race("goal"), detail: `A equipe ${aTeam.name} bateu a meta de ${fmtMoney(aTeam.goal)} (${fmtPct(aTeam.goalPct)})!` };
   }
-  return { kind: "sale", detail: "" };
+  return { kind: "sale", ...race("sale"), detail: overtook && raceAfter
+    ? `🏎️ Ultrapassagem na Corrida da Meta: ${aSeller ? aSeller.name : "O vendedor"} agora é o ${raceAfter}º da pista!` : "" };
 }
 
 /* ---------- Comemoração ao vivo (todos online) ----------
@@ -898,6 +937,7 @@ function connectLive() {
       eventId: data.id, kind: data.kind, detail: data.detail,
       isTest: !!data.isTest, sellerName: data.sellerName,
       teamName: data.teamName, value: data.value, remote: true,
+      raceSound: data.raceSound, overtook: !!data.overtook,
     });
     scheduleLiveRefresh(); /* dashboard/ranking/Corrida ao vivo */
   });
@@ -1282,7 +1322,7 @@ function bannerHtml(user) {
       <div class="banner-chips">
         <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "Modo claro" : "Modo escuro"} ${dark ? SUN_ICON : MOON_ICON}</button>
         ${user ? `<span class="banner-top-div" aria-hidden="true"></span>
-        <button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${soundOn}" title="Som de aplausos e fogos ao fechar venda, bater meta ou assumir o 1º lugar">${soundOn ? "Som ligado" : "Som desligado"} ${soundOn ? SOUND_ON_ICON : SOUND_OFF_ICON}</button>` : ""}
+        <button type="button" class="banner-chip" data-action="toggle-sound" aria-pressed="${soundOn}" title="Som de aplausos, fogos e motor da Corrida da Meta ao fechar venda, bater meta ou ultrapassar">${soundOn ? "Som ligado" : "Som desligado"} ${soundOn ? SOUND_ON_ICON : SOUND_OFF_ICON}</button>` : ""}
         <span class="banner-top-div" aria-hidden="true"></span>
         ${user ? `<div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: userPhoto(user) })}</div>`
         : `<span class="banner-chip banner-chip-static">Sem login ${PERSON_ICON}</span>`}
@@ -2788,6 +2828,7 @@ function testSaleModal() {
       enqueueCelebration({
         eventId: sale.celebration ? sale.celebration.id : null,
         kind: cel.kind, detail: cel.detail, isTest: true,
+        raceSound: (sale.celebration && sale.celebration.raceSound) || cel.raceSound,
         sellerName: sellerName(sale.sellerId), value: sale.value,
         teamName: (sale.celebration && sale.celebration.teamName)
           || (seller && seller.teamId && teamById(seller.teamId) ? teamById(seller.teamId).name : "")
@@ -3051,6 +3092,7 @@ function reviewModal(sale) {
         enqueueCelebration({
           eventId: reviewed && reviewed.celebration ? reviewed.celebration.id : null,
           kind: cel.kind, detail: cel.detail, isTest: false,
+          raceSound: (reviewed && reviewed.celebration && reviewed.celebration.raceSound) || cel.raceSound,
           sellerName: sellerName(sale.sellerId), value: sale.value,
           teamName: (reviewed && reviewed.celebration && reviewed.celebration.teamName)
             || (seller && seller.teamId && teamById(seller.teamId) ? teamById(seller.teamId).name : "")

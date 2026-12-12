@@ -810,19 +810,51 @@ function celebrationKind(before, sale) {
     .map((x) => ({ id: x.id, total: (snap.bySeller.get(x.id) || {}).total || 0 }))
     .sort((a, b) => b.total - a.total);
   const bRank = rankOf(before); const aRank = rankOf(after);
+  /* Corrida da Meta: posição = % da meta (valor desempata), igual à
+     pista no frontend. Ultrapassagem = vendedor ou equipe sobe de
+     posição com esta venda aprovada — decide o som de carro passando. */
+  const racePosOf = (rows, id) => {
+    const ordered = rows.slice().sort((a, b) =>
+      ((b.goal > 0 ? (b.total / b.goal) * 100 : -1)
+        - (a.goal > 0 ? (a.total / a.goal) * 100 : -1)) || (b.total - a.total));
+    const idx = ordered.findIndex((x) => x.id === id);
+    return idx < 0 ? null : idx + 1;
+  };
+  const sellerRaceRows = (snap) => db.sellers
+    .filter((x) => x.active || ((snap.bySeller.get(x.id) || {}).total || 0) > 0)
+    .map((x) => ({ id: x.id, total: (snap.bySeller.get(x.id) || {}).total || 0, goal: numOr(x.goal, 0) }));
+  const teamRaceRows = (snap) => db.teams.map((t) => {
+    const members = db.sellers.filter((x) => x.teamId === t.id);
+    return {
+      id: t.id, total: snap.byTeam.get(t.id) || 0,
+      goal: t.goal > 0 ? t.goal : members.reduce((sum, m) => sum + numOr(m.goal, 0), 0),
+    };
+  });
+  const raceBefore = racePosOf(sellerRaceRows(before), sale.sellerId);
+  const raceAfter = racePosOf(sellerRaceRows(after), sale.sellerId);
+  const teamRaceBefore = team ? racePosOf(teamRaceRows(before), team.id) : null;
+  const teamRaceAfter = team ? racePosOf(teamRaceRows(after), team.id) : null;
+  const overtook = !!((raceBefore && raceAfter && raceAfter < raceBefore)
+    || (teamRaceBefore && teamRaceAfter && teamRaceAfter < teamRaceBefore));
+  /* Som da Corrida: meta/1º lugar = largada completa; venda com
+     ultrapassagem = carro passando; venda comum = arrancada curta. */
+  const race = (kind) => ({
+    raceSound: kind !== 'sale' ? 'start' : (overtook ? 'pass' : 'launch'),
+    overtook, racePosition: raceAfter,
+  });
   const wasFirst = bRank[0] && bRank[0].id === sale.sellerId && bRank[0].total > 0;
   const isFirst = aRank[0] && aRank[0].id === sale.sellerId && aRank[0].total > 0;
   const aSellerTotal = (after.bySeller.get(sale.sellerId) || {}).total || 0;
   const bSellerTotal = (before.bySeller.get(sale.sellerId) || {}).total || 0;
   if (isFirst && !wasFirst) {
-    return { kind: 'first', detail: `${sellerName} assumiu o 1º lugar do ciclo com ${fmtMoney(aSellerTotal)} vendidos!` };
+    return { kind: 'first', ...race('first'), detail: `${sellerName} assumiu o 1º lugar do ciclo com ${fmtMoney(aSellerTotal)} vendidos!` };
   }
   const goal = db.settings.companyGoal;
   if (goal > 0 && before.approvedTotal < goal && after.approvedTotal >= goal) {
-    return { kind: 'goal', detail: `A meta da empresa de ${fmtMoney(goal)} foi batida: ${fmtMoney(after.approvedTotal)} vendidos no mês!` };
+    return { kind: 'goal', ...race('goal'), detail: `A meta da empresa de ${fmtMoney(goal)} foi batida: ${fmtMoney(after.approvedTotal)} vendidos no mês!` };
   }
   if (seller && seller.goal > 0 && bSellerTotal < seller.goal && aSellerTotal >= seller.goal) {
-    return { kind: 'goal', detail: `${sellerName} bateu a meta individual de ${fmtMoney(seller.goal)} (${pct(aSellerTotal, seller.goal).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)!` };
+    return { kind: 'goal', ...race('goal'), detail: `${sellerName} bateu a meta individual de ${fmtMoney(seller.goal)} (${pct(aSellerTotal, seller.goal).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)!` };
   }
   if (team) {
     const teamRankOf = (snap) => db.teams
@@ -833,29 +865,32 @@ function celebrationKind(before, sale) {
     const bTeamTotal = before.byTeam.get(team.id) || 0;
     if (aTeams[0] && aTeams[0].id === team.id && aTeams[0].total > 0
         && !(bTeams[0] && bTeams[0].id === team.id && bTeams[0].total > 0)) {
-      return { kind: 'team', detail: `A equipe ${team.name} assumiu o 1º lugar entre as equipes com ${fmtMoney(aTeamTotal)}!` };
+      return { kind: 'team', ...race('team'), detail: `A equipe ${team.name} assumiu o 1º lugar entre as equipes com ${fmtMoney(aTeamTotal)}!` };
     }
     const members = db.sellers.filter((x) => x.teamId === team.id);
     const teamGoal = team.goal > 0 ? team.goal
       : members.reduce((sum, m) => sum + numOr(m.goal, 0), 0);
     if (teamGoal > 0 && bTeamTotal < teamGoal && aTeamTotal >= teamGoal) {
-      return { kind: 'goal', detail: `A equipe ${team.name} bateu a meta de ${fmtMoney(teamGoal)} (${pct(aTeamTotal, teamGoal).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)!` };
+      return { kind: 'goal', ...race('goal'), detail: `A equipe ${team.name} bateu a meta de ${fmtMoney(teamGoal)} (${pct(aTeamTotal, teamGoal).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%)!` };
     }
   }
-  return { kind: 'sale', detail: '' };
+  return { kind: 'sale', ...race('sale'), detail: overtook && raceAfter
+    ? `🏎️ Ultrapassagem na Corrida da Meta: ${sellerName} agora é o ${raceAfter}º da pista!` : '' };
 }
 const publicCelebration = (e) => ({
   id: e.id, kind: e.kind, detail: e.detail, sellerName: e.sellerName,
   teamName: e.teamName, value: e.value, isTest: !!e.isTest, at: e.at,
+  raceSound: e.raceSound || (e.kind === 'sale' ? 'launch' : 'start'),
+  overtook: !!e.overtook, racePosition: e.racePosition || null,
 });
 function recordCelebration(sale, before, originTab) {
   const seller = db.sellers.find((x) => x.id === sale.sellerId) || null;
   const team = seller && seller.teamId
     ? db.teams.find((x) => x.id === seller.teamId) || null : null;
-  const { kind, detail } = celebrationKind(before, sale);
+  const { kind, detail, raceSound, overtook, racePosition } = celebrationKind(before, sale);
   db.celebrationSeq += 1;
   const event = {
-    id: db.celebrationSeq, kind, detail,
+    id: db.celebrationSeq, kind, detail, raceSound, overtook, racePosition,
     sellerName: seller ? seller.name : 'Vendedor',
     teamName: team ? team.name : '',
     value: numOr(sale.value, 0), isTest: !!sale.isTest,
@@ -2246,6 +2281,10 @@ const STATIC_FILES = {
   // MP3 já é comprimido: sem gzip, mas com ETag e versão por hash igual ao resto.
   '/celebration-sale.mp3': { file: 'celebration-sale.mp3', type: 'audio/mpeg', gzip: false },
   '/celebration-goal.mp3': { file: 'celebration-goal.mp3', type: 'audio/mpeg', gzip: false },
+  // Som real da Corrida da Meta (motor de corrida, CC0 — ver README).
+  '/race-launch.mp3': { file: 'race-launch.mp3', type: 'audio/mpeg', gzip: false },
+  '/race-start.mp3': { file: 'race-start.mp3', type: 'audio/mpeg', gzip: false },
+  '/race-pass.mp3': { file: 'race-pass.mp3', type: 'audio/mpeg', gzip: false },
 };
 const staticAssets = new Map();
 function loadStaticAssets() {
@@ -2270,7 +2309,7 @@ function loadStaticAssets() {
       // Referências do index ganham ?v=<hash do asset> (substitui versão
       // antiga se houver uma escrita no HTML).
       content = Buffer.from(content.toString('utf8').replace(
-        /((?:href|src)=")(app\.js|styles\.css|banner-predio\.jpg|logo-ss\.png|celebration-sale\.mp3|celebration-goal\.mp3)(?:\?v=[^"]*)?(")/g,
+        /((?:href|src)=")(app\.js|styles\.css|banner-predio\.jpg|logo-ss\.png|celebration-sale\.mp3|celebration-goal\.mp3|race-launch\.mp3|race-start\.mp3|race-pass\.mp3)(?:\?v=[^"]*)?(")/g,
         (match, pre, file, post) => (versions[file] ? `${pre}${file}?v=${versions[file]}${post}` : match),
       ), 'utf8');
     }

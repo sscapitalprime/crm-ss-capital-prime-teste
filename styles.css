@@ -2021,13 +2021,12 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
   .poster-foot .poster-phrase{font-size:20px}
 }
 
-/* ---------- DASHBOARD CINEMATOGRÁFICO + CORRIDA DA META ----------
-   Painel escuro azul-marinho premium (mesma identidade do cartaz
-   Top 3 v3): placa com coroa, números gigantes dourados, Top 3 em
-   cartões pretos com medalha/louros/pódio, ranking vivo com barras
-   e a Corrida da Meta (pista + carro F1 dourado por vendedor/equipe,
-   posição pelo % da meta). Só reais e cotas. Modo claro/escuro:
-   as seções são escuras nos dois, como o cartaz da Gamificação. */
+/* ---------- DASHBOARD CINEMATOGRÁFICO ENXUTO + CORRIDA DA META ----------
+   Painel escuro azul-marinho premium, sem duplicar a Gamificação:
+   placa com coroa, números gigantes dourados, chips, líder do ciclo
+   em linha discreta e a Corrida da Meta (só aqui; pista + carro F1
+   dourado por vendedor/equipe, posição pelo % da meta). O cartaz
+   Top 3 completo mora na Gamificação. Só reais e cotas. */
 .cine,.race{position:relative;overflow:hidden;border-radius:32px;color:#fff;
   margin-bottom:18px;padding:26px 34px 0;border:1px solid rgba(212,175,55,.45);
   box-shadow:0 30px 64px rgba(2,8,28,.5),inset 0 1px 0 rgba(255,246,213,.22);
@@ -2047,10 +2046,9 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
   filter:drop-shadow(0 10px 18px rgba(212,175,55,.65)) drop-shadow(0 3px 4px rgba(0,0,0,.6))}
 .cine-title-plaque{width:auto;height:auto;max-width:100%}
 .cine-title-plaque h2{padding:20px 38px 24px;font-size:clamp(32px,4.6vw,56px)}
-.cine-main{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:26px;
-  align-items:center;max-width:1180px;margin:30px auto 0}
-.cine-numbers{min-width:0;text-align:left;container-type:inline-size}
-.cine-label{display:flex;align-items:center;gap:8px;color:#f5e3ae;font-size:13px;font-weight:800;
+.cine-main{max-width:860px;margin:30px auto 0}
+.cine-numbers{min-width:0;text-align:center;container-type:inline-size}
+.cine-label{display:flex;align-items:center;justify-content:center;gap:8px;color:#f5e3ae;font-size:13px;font-weight:800;
   letter-spacing:.22em;text-transform:uppercase}
 .cine-label svg{width:20px;height:20px;color:#f2cf5c}
 .cine-value{margin-top:8px;font-family:"Arial Black",Arial,Helvetica,sans-serif;font-style:italic;
@@ -2069,108 +2067,22 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
   box-shadow:0 0 18px rgba(242,207,92,.65);transition:width .6s ease}
 .cine-missing{margin:14px 0 0;color:#c9d8f2;font-size:15.5px;line-height:1.6}
 .cine-missing strong{color:#ffe27a}
-.cine-chips{display:flex;flex-wrap:wrap;gap:9px;margin-top:18px}
+.cine-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-top:18px}
 .cine-chips span{padding:7px 15px;border-radius:999px;font-size:13px;font-weight:700;color:#f5e3ae;
   background:rgba(4,16,46,.55);border:1px solid rgba(212,175,55,.55);
   box-shadow:inset 0 1px 0 rgba(255,246,213,.25)}
-.cine-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.cine-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:20px}
 .cine-btn-ghost{background:rgba(255,255,255,.07);color:#fff;border:1px solid rgba(242,207,92,.6)}
 .cine-btn-ghost:hover{background:rgba(242,207,92,.2)}
-.cine-podium{min-width:0}
-.cine-podium>h3{margin:0 0 94px;text-align:center;font-family:"Arial Black",Arial,Helvetica,sans-serif;
-  font-style:italic;font-weight:900;font-size:clamp(21px,2.8vw,30px);letter-spacing:.04em;text-transform:uppercase;
-  background:linear-gradient(180deg,#fff6d5,#f2cf5c 60%,#c99a26);
-  -webkit-background-clip:text;background-clip:text;color:transparent;
-  filter:drop-shadow(0 3px 8px rgba(0,0,0,.6))}
-.cine-top3{display:grid;grid-template-columns:1fr 1.14fr 1fr;gap:16px;align-items:end}
-.cine-card{--lift:0px;--metal-hi:#fff6d5;--metal-light:#ffe27a;--metal:#d4af37;--metal-deep:#a87f1d;--metal-dark:#6e520e;
-  position:relative;z-index:1;min-width:0;text-align:center;border-radius:22px;container-type:inline-size;
-  padding:64px 14px 20px;border:3px solid var(--metal);transform:translateY(var(--lift));
-  background:
-    radial-gradient(rgba(255,255,255,.055) 1px,transparent 1.6px),
-    radial-gradient(360px 200px at 50% -50px,color-mix(in srgb,var(--metal-light) 26%,transparent) 0%,transparent 66%),
-    linear-gradient(180deg,#171a21 0%,#0a0c11 46%,#030407 100%);
-  background-size:7px 7px,100% 100%,100% 100%;
-  box-shadow:0 28px 50px rgba(0,0,0,.66),0 0 34px color-mix(in srgb,var(--metal) 44%,transparent),
-    inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 40px rgba(0,0,0,.65);
-  animation:podiumRise .75s cubic-bezier(.2,.8,.25,1) backwards}
-.cine-card:nth-child(1){animation-delay:.05s}
-.cine-card:nth-child(2){animation-delay:.22s}
-.cine-card:nth-child(3){animation-delay:.13s}
-.cine-card.first{--lift:-18px;padding-top:72px;border-color:#f2cf5c;
-  box-shadow:0 38px 66px rgba(0,0,0,.7),0 0 70px rgba(242,207,92,.5),
-    inset 0 1px 0 rgba(255,246,213,.5),inset 0 0 48px rgba(0,0,0,.62)}
-.cine-card.second{--metal-hi:#ffffff;--metal-light:#eef2f8;--metal:#c7cedb;--metal-deep:#8f9bb3;--metal-dark:#5b6b82}
-.cine-card.third{--metal-hi:#ffe8d2;--metal-light:#f0c49a;--metal:#cd8a52;--metal-deep:#9c5f2c;--metal-dark:#6b3f18}
-.cine-card.ghost{opacity:.85}
-.cine-medal{position:absolute;top:-52px;left:50%;transform:translateX(-50%);z-index:4;
-  width:122px;height:122px;display:flex;align-items:center;justify-content:center}
-.cine-card.first .cine-medal{width:140px;height:140px;top:-60px}
-.cine-medal .laurel{position:absolute;inset:0;width:100%;height:100%;
-  filter:drop-shadow(0 8px 14px rgba(0,0,0,.55))}
-.cine-plaque{position:relative;z-index:2;width:78px;height:78px;border-radius:50%;
-  display:flex;align-items:center;justify-content:center;color:#141414;
-  font-family:Arial,Helvetica,sans-serif;font-size:36px;font-weight:900;
-  background:radial-gradient(circle at 34% 26%,var(--metal-hi) 0%,var(--metal-light) 36%,var(--metal) 68%,var(--metal-deep) 100%);
-  border:2px solid var(--metal-dark);
-  box-shadow:inset 0 2px 5px rgba(255,255,255,.9),inset 0 -8px 14px rgba(0,0,0,.3),0 12px 22px rgba(0,0,0,.55)}
-.cine-card.first .cine-plaque{width:90px;height:90px;font-size:42px}
-.cine-avatar{width:62px;height:62px;font-size:22px;margin:2px auto 0;
-  border:3px solid var(--metal);box-shadow:0 0 0 3px rgba(242,207,92,.25),0 10px 20px rgba(0,0,0,.55)}
-.cine-card.first .cine-avatar{width:72px;height:72px;font-size:26px}
-.cine-name{margin-top:10px;font-size:clamp(19px,2.2vw,26px);font-weight:900;color:#fff;
-  text-transform:uppercase;letter-spacing:.01em;line-height:1.12;overflow-wrap:anywhere}
-.cine-card.first .cine-name{font-size:clamp(22px,2.6vw,30px)}
-.cine-team{margin-top:5px;font-size:12px;font-weight:700;letter-spacing:.06em;
-  text-transform:uppercase;color:#e8ecf4;overflow-wrap:anywhere}
-.cine-value-label{display:inline-block;margin:15px auto 0;padding:5px 20px;border-radius:999px;
-  font-size:11px;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:#1c1602;
-  background:linear-gradient(180deg,var(--metal-hi),var(--metal-light) 45%,var(--metal) 80%,var(--metal-deep));
-  border:1px solid var(--metal-dark);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 8px 16px rgba(0,0,0,.5)}
-.cine-card .cine-value{margin:10px auto 0;padding:12px 8px;border-radius:14px;border:2px solid var(--metal-dark);
-  font-family:Arial,Helvetica,sans-serif;font-style:normal;font-weight:900;letter-spacing:-.015em;
-  font-size:clamp(19px,2.15vw,29px);white-space:nowrap;color:#141414;-webkit-text-fill-color:#141414;
-  background:linear-gradient(180deg,var(--metal-hi) 0%,var(--metal-light) 34%,var(--metal) 68%,var(--metal-deep) 100%);
-  text-shadow:0 1px 0 rgba(255,255,255,.55);
-  box-shadow:inset 0 2px 4px rgba(255,255,255,.95),inset 0 -10px 18px rgba(0,0,0,.32),
-    0 14px 28px rgba(0,0,0,.55),0 0 24px color-mix(in srgb,var(--metal) 46%,transparent)}
-.cine-card.first .cine-value{font-size:clamp(22px,2.5vw,34px)}
-.cine-meta{margin-top:11px;font-size:12.5px;color:#c6d4ee;font-weight:600;line-height:1.5}
-.cine-disc{position:relative;width:calc(100% + 44px);height:46px;margin:16px -22px -54px;border-radius:50%;
-  background:
-    radial-gradient(ellipse 64% 52% at 50% 30%,var(--metal-hi) 0%,var(--metal-light) 36%,color-mix(in srgb,var(--metal) 82%,transparent) 60%,transparent 74%),
-    linear-gradient(180deg,var(--metal-light) 0%,var(--metal) 30%,var(--metal-deep) 56%,#0c0d10 78%,var(--metal) 94%,var(--metal-deep) 100%);
-  box-shadow:inset 0 3px 7px rgba(255,255,255,.8),inset 0 -14px 20px rgba(0,0,0,.66),
-    0 22px 30px rgba(0,0,0,.66),0 0 32px color-mix(in srgb,var(--metal) 50%,transparent)}
-.cine-card.first .cine-disc{height:54px;margin-bottom:-60px}
-.cine-live-wrap{max-width:1180px;margin:76px auto 0;padding:22px 24px 14px;border-radius:24px;
-  background:rgba(2,8,28,.55);border:1px solid rgba(212,175,55,.4);
-  box-shadow:inset 0 1px 0 rgba(255,246,213,.16),0 20px 40px rgba(0,0,0,.4)}
-.cine-live-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin-bottom:8px}
-.cine-live-head h3{margin:0;font-family:"Arial Black",Arial,Helvetica,sans-serif;font-style:italic;
-  font-weight:900;font-size:clamp(19px,2.4vw,26px);text-transform:uppercase;letter-spacing:.03em;
-  background:linear-gradient(180deg,#fff6d5,#f2cf5c 60%,#c99a26);
-  -webkit-background-clip:text;background-clip:text;color:transparent}
-.cine-live-head span{color:#bcd2f7;font-size:13px;font-weight:600}
-.cine-live-row{display:grid;grid-template-columns:46px 48px minmax(0,1fr) auto;gap:13px;align-items:center;
-  padding:14px 10px;border-bottom:1px dashed rgba(188,210,247,.25);border-radius:14px}
-.cine-live-row:last-child{border-bottom:0}
-.cine-live-row.leader{background:linear-gradient(90deg,rgba(242,207,92,.2),rgba(242,207,92,.04));
-  border:1px solid rgba(212,175,55,.55)}
-.cine-live-row .rank-avatar{border-color:rgba(242,207,92,.65)}
-.cine-live-who{min-width:0}
-.cine-live-who strong{color:#fff;overflow-wrap:anywhere}
-.cine-live-who small{display:block;color:#b9cbe8;margin-top:2px;line-height:1.45}
-.cine-live-bar{height:8px;border-radius:999px;background:rgba(255,255,255,.13);overflow:hidden;margin-top:8px;max-width:460px}
-.cine-live-bar>span{display:block;height:100%;border-radius:999px;min-width:0;
-  background:linear-gradient(90deg,#a87f1d,#f2cf5c 60%,#fff3b0);
-  box-shadow:0 0 12px rgba(242,207,92,.55);transition:width .6s ease}
-.cine-live-val{text-align:right;min-width:0}
-.cine-live-val strong{color:#ffe27a;font-size:clamp(15.5px,1.8vw,19px);white-space:nowrap;
-  font-variant-numeric:lining-nums tabular-nums}
-.cine-live-val small{display:block;color:#b9cbe8;margin-top:2px;white-space:nowrap}
-.cine-live-empty{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:16px 8px;color:#c9d8f2}
-.cine-live-empty strong{color:#fff6d5}
+.cine-leader{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 14px;
+  max-width:760px;margin:24px auto 0;padding:14px 20px;border-radius:999px;
+  background:rgba(4,16,46,.55);border:1px solid rgba(212,175,55,.55);
+  box-shadow:inset 0 1px 0 rgba(255,246,213,.25);color:#dbe6f7;font-size:14.5px;line-height:1.5}
+.cine-leader strong{color:#ffe27a}
+.cine-leader-crown{color:#f2cf5c;font-size:20px;line-height:1;
+  filter:drop-shadow(0 2px 6px rgba(212,175,55,.6))}
+.cine-leader-avatar{width:40px;height:40px;font-size:15px;border:2px solid rgba(242,207,92,.65)}
+.cine-leader-text{min-width:0;overflow-wrap:anywhere}
 .cine-foot{margin-top:26px}
 
 /* Corrida da Meta */
@@ -2282,14 +2194,10 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
 .race-foot-brand{margin-left:auto;font-family:Arial,Helvetica,sans-serif;font-style:normal;
   font-size:13px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#dbe6f7}
 @media (prefers-reduced-motion:reduce){
-  .cine-card{animation:none}
   .race-finished .race-car-wrap{animation:none}
-  .race-fill,.race-car-wrap,.cine-progress>span,.race-company-track>span,.cine-live-bar>span{transition:none}
+  .race-fill,.race-car-wrap,.cine-progress>span,.race-company-track>span{transition:none}
 }
 @media (max-width:1080px){
-  .cine-main{grid-template-columns:minmax(0,1fr);gap:44px}
-  .cine-numbers{text-align:center}
-  .cine-label,.cine-chips,.cine-actions{justify-content:center}
   .race-grid{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:1020px){
@@ -2306,24 +2214,9 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
   .cine-title-wrap{padding-top:46px;width:100%}
   .cine-title-plaque h2{padding:16px 16px 19px;font-size:clamp(25px,7.8vw,42px)}
   .cine-value{font-size:clamp(34px,10.6vw,52px)}
-  .cine-top3{display:flex;flex-direction:column;gap:86px;max-width:440px;margin:0 auto}
-  .cine-card{padding:72px 18px 22px}
-  .cine-card.first{order:1;--lift:0px;padding-top:80px}
-  .cine-card.second{order:2}
-  .cine-card.third{order:3}
-  .cine-medal{width:138px;height:138px;top:-58px}
-  .cine-card.first .cine-medal{width:156px;height:156px;top:-66px}
-  .cine-plaque{width:88px;height:88px;font-size:40px}
-  .cine-card.first .cine-plaque{width:100px;height:100px;font-size:46px}
-  .cine-card .cine-value{font-size:clamp(25px,7.6vw,34px)}
-  .cine-card.first .cine-value{font-size:clamp(28px,8.2vw,38px)}
-  .cine-disc{width:calc(100% + 30px);margin-left:-15px;margin-right:-15px}
-  .cine-live-wrap{margin-top:84px;padding:18px 14px 8px}
-  .cine-live-row{grid-template-columns:42px 44px minmax(0,1fr);gap:10px}
-  .cine-live-val{grid-column:3;text-align:left}
-  .cine-live-val small{display:inline;margin-left:8px}
   .race-foot{margin-left:-16px;margin-right:-16px;padding:16px 20px 20px}
   .race-foot-brand{margin-left:0;width:100%}
+  .cine-leader{border-radius:24px;padding:14px 16px}
   .cine-foot{margin-left:-16px;margin-right:-16px}
 }
 @media (max-width:480px){
@@ -2332,7 +2225,6 @@ body.dark .select-pill:focus,body.dark .stage-select:focus{
   .cine-title-wrap{padding-top:40px}
   .cine-title-plaque h2{padding:14px 8px 17px;font-size:clamp(22px,7.2vw,30px)}
   .cine-value{font-size:clamp(30px,10.2vw,44px)}
-  .cine-live-wrap{padding:16px 10px 6px}
   .race-col{padding:16px 12px 8px}
   .race-who{grid-template-columns:38px 40px minmax(0,1fr);gap:9px}
   .race-pos{width:38px;height:38px;font-size:15px}

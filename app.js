@@ -1399,58 +1399,22 @@ function corridaMetaHtml() {
     <footer class="race-foot"><span aria-hidden="true">🏁</span> Excelência <em>em resultados!</em> <span class="race-foot-brand">SS Capital Prime · Consórcios</span></footer>
   </section>`;
 }
-function cineTop3Html() {
+function cineLeaderHtml() {
   const ranking = D().ranking || [];
-  const medals = [
-    { cls: "first", metal: "gold", pos: "1º" },
-    { cls: "second", metal: "silver", pos: "2º" },
-    { cls: "third", metal: "bronze", pos: "3º" }
-  ];
-  const order = [ranking[1], ranking[0], ranking[2]];
-  const orderMedals = [medals[1], medals[0], medals[2]];
-  return `<div class="cine-top3">${order.map((r, i) => {
-    const m = orderMedals[i];
-    if (!r) return `<article class="cine-card ghost ${m.cls}" aria-label="${m.pos} lugar aberto">
-      <div class="cine-medal">${laurelSvg(m.metal)}<span class="cine-plaque">${m.pos}</span></div>
-      <div class="cine-name">Lugar aberto</div><div class="cine-team">Aguardando campeão</div>
-      <div class="cine-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="cine-value" ${fitMoneyStyle(0, m.cls === "first" ? 36 : 30, 24)}>${fmtMoney(0)}</div><div class="cine-disc" aria-hidden="true"></div></article>`;
-    const team = r.teamId ? teamById(r.teamId) : null;
-    const seller = sellerById(r.sellerId);
-    return `<article class="cine-card ${m.cls}" aria-label="${m.pos} lugar: ${esc(r.name)}">
-      <div class="cine-medal">${laurelSvg(m.metal)}<span class="cine-plaque">${m.pos}</span></div>
-      ${avatarHtml(seller || { name: r.name }, "cine-avatar")}
-      <div class="cine-name">${esc(r.name)}</div>
-      <div class="cine-team">${team ? esc(team.name) : "Sem equipe"} - Nível ${esc(r.level || "Bronze")}</div>
-      <div class="cine-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="cine-value" ${fitMoneyStyle(r.total, m.cls === "first" ? 36 : 30, 24)}>${fmtMoney(r.total)}</div>
-      <div class="cine-meta">${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")} · ${fmtPct(r.goalPct)} da meta${r.testCount ? ` · <span class="badge badge-test">🧪 teste</span>` : ""}</div>
-      <div class="cine-disc" aria-hidden="true"></div></article>`;
-  }).join("")}</div>`;
-}
-function liveRankingHtml() {
-  const ranking = D().ranking || [];
-  if (!ranking.length) return `<div class="cine-live-empty">
-    <strong>Ranking vivo esperando a equipe.</strong>
-    <span>${isGestor() ? "Cadastre os vendedores e a disputa começa na primeira venda aprovada." : "O gestor ainda não cadastrou os vendedores."}</span>
-    ${isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-seller">+ Novo vendedor</button>` : ""}</div>`;
-  const leader = ranking[0] ? ranking[0].total : 0;
-  const shown = ranking.slice(0, 10);
-  return `<div class="cine-live">${shown.map((r, i) => {
-    const seller = sellerById(r.sellerId);
-    const team = r.teamId ? teamById(r.teamId) : null;
-    const rel = leader > 0 ? Math.max(0, Math.min(100, (r.total / leader) * 100)) : 0;
-    const missingPodium = i >= 3 && ranking[2] ? Math.max(0, ranking[2].total - r.total) : 0;
-    const missingGoal = r.goal > 0 ? Math.max(0, r.goal - r.total) : 0;
-    return `<div class="cine-live-row ${i === 0 && r.total > 0 ? "leader" : ""}">
-      <span class="rank-pos p${Math.min(i + 1, 4)}">${i + 1}º</span>
-      ${avatarHtml(seller || { name: r.name }, "rank-avatar")}
-      <div class="cine-live-who"><strong>${esc(r.name)}</strong> ${levelBadge(r.level)} ${r.testCount ? `<span class="badge badge-test">🧪 teste</span>` : ""}
-        <small>${team ? esc(team.name) + " · " : ""}${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")} · ${fmtPct(r.goalPct)} da meta${missingPodium > 0 ? " · faltam " + fmtMoney(missingPodium) + " para o pódio" : missingGoal > 0 ? " · faltam " + fmtMoney(missingGoal) + " para a meta" : r.goal > 0 ? " · 🏁 meta batida" : ""}</small>
-        <div class="cine-live-bar" role="img" aria-label="${esc(r.name)} vendeu ${fmtMoney(r.total)}, ${fmtPct(rel)} do valor do líder"><span style="width:${rel}%"></span></div></div>
-      <div class="cine-live-val"><strong>${fmtMoney(r.total)}</strong><small>meta ${fmtMoney(r.goal)}</small></div>
-    </div>`;
-  }).join("")}${ranking.length > shown.length ? `<p class="race-more">+ ${plural(ranking.length - shown.length, "vendedor", "vendedores")} no ranking completo da Gamificação.</p>` : ""}</div>`;
+  const leader = ranking[0];
+  if (!leader || !(leader.total > 0)) return `<div class="cine-leader">
+    <span class="cine-leader-crown" aria-hidden="true">★</span>
+    <span><strong>Líder do ciclo:</strong> pódio aberto, esperando a primeira venda aprovada.</span>
+    <button class="btn cine-btn-ghost btn-sm" data-action="tab" data-tab="gamificacao">Ver a Gamificação</button>
+  </div>`;
+  const seller = sellerById(leader.sellerId);
+  const team = leader.teamId ? teamById(leader.teamId) : null;
+  return `<div class="cine-leader">
+    <span class="cine-leader-crown" aria-hidden="true">★</span>
+    ${avatarHtml(seller || { name: leader.name }, "cine-leader-avatar")}
+    <span class="cine-leader-text"><strong>Líder do ciclo: ${esc(leader.name)}</strong> · ${fmtMoney(leader.total)}${team ? " · " + esc(team.name) : ""} · Nível ${esc(leader.level || "Bronze")}${leader.testCount ? ` · <span class="badge badge-test">🧪 teste</span>` : ""}</span>
+    <button class="btn cine-btn-ghost btn-sm" data-action="tab" data-tab="gamificacao">Ver o cartaz Top 3</button>
+  </div>`;
 }
 
 /* ============================================================
@@ -1499,19 +1463,11 @@ function viewPainel() {
           <span>${plural(db.pendingCount, "aguardando o administrativo", "aguardando o administrativo")}</span>
           <span>${plural(fuPending, "retorno pendente", "retornos pendentes")}</span>
         </div>
-        <div class="cine-actions">
-          <button class="btn btn-gold btn-sm" data-action="tab" data-tab="gamificacao">Ver o cartaz Top 3 do Ciclo</button>
-          ${db.pendingCount ? `<button class="btn cine-btn-ghost btn-sm" data-action="tab" data-tab="administrativo">Ver a fila do administrativo</button>` : ""}
-        </div>
+        ${db.pendingCount ? `<div class="cine-actions">
+          <button class="btn cine-btn-ghost btn-sm" data-action="tab" data-tab="administrativo">Ver a fila do administrativo</button>
+        </div>` : ""}
+        ${cineLeaderHtml()}
       </div>
-      <div class="cine-podium">
-        <h3>Top 3 do Ciclo</h3>
-        ${cineTop3Html()}
-      </div>
-    </div>
-    <div class="cine-live-wrap">
-      <div class="cine-live-head"><h3>Ranking vivo</h3><span>Pelo valor aprovado no mês · barras em relação ao líder</span></div>
-      ${liveRankingHtml()}
     </div>
     <div class="poster-foot cine-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
@@ -1679,7 +1635,6 @@ function viewGamificacao() {
       <div class="poster-brand poster-brand-foot"><strong>SS Capital Prime</strong><span>Consórcios</span></div>
     </div>
   </section>
-  ${corridaMetaHtml()}
   <div class="grid grid-2" style="margin-top:18px">
     <section class="card"><h3>Top 5 do mês</h3><p class="hint">Pelo valor de vendas aprovadas pelo administrativo. Níveis: Prata a partir de R$ 500.000,00 · Ouro a partir de R$ 1.500.000,00 · Diamante a partir de R$ 3.000.000,00.</p>
       ${top5.length ? top5.map((r, i) => rankRowHtml(r, i)).join("")

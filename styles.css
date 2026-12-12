@@ -188,6 +188,8 @@ a{color:var(--royal)}
 .record-head .who{flex:1 1 200px;min-width:0}
 .record-head .who strong{font-size:17.5px;overflow-wrap:anywhere}
 .record-head .who small{display:block;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.seller-name-link{background:none;border:0;padding:0;margin:0;color:inherit;font:inherit;text-align:left;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
+.seller-name-link:hover strong,.seller-name-link:focus-visible strong{color:var(--gold2);text-decoration:underline;text-underline-offset:3px}
 .record-meta{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
 .record-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
 .record-actions .spacer{flex:1}

@@ -611,12 +611,24 @@ function sanitizeSpouse(raw) {
   return Object.values(spouse).some(Boolean) ? spouse : null;
 }
 
+/** Vendedor desligado (active:false) mantém perfil, leads, vendas e
+ *  histórico salvos p/ recapitulação do gestor, mas não recebe lead
+ *  nem venda nova. Editar registro que já era dele continua liberado. */
+function assertSellerCanReceive(sellerId, currentSellerId) {
+  if (!sellerId || sellerId === currentSellerId) return;
+  const seller = db.sellers.find((x) => x.id === sellerId);
+  if (seller && seller.active === false) {
+    throw bad('Este vendedor está desligado e não recebe leads ou vendas novas. Redistribua para um vendedor ativo.');
+  }
+}
+
 /** Monta/atualiza um lead a partir do corpo, respeitando o papel do usuário.
  *  O dono (sellerId) só é definido na criação ou numa transferência
  *  explícita (opts.allowSellerChange, PUT do lead pelo gestor): ficha e
  *  reenvio de venda nunca transferem o lead de vendedor por tabela. */
 function applyLeadFields(lead, body, user, opts = {}) {
   requireSellerLink(user);
+  const previousSellerId = lead.sellerId || null;
   const set = (key, value) => { if (value !== undefined) lead[key] = value; };
   set('name', body.name !== undefined ? capStr(body.name, 160, 'Nome') : undefined);
   set('phone', body.phone !== undefined ? capStr(body.phone, 32, 'Telefone') : undefined);
@@ -671,6 +683,7 @@ function applyLeadFields(lead, body, user, opts = {}) {
   /* Fora isso o sellerId fica como está: vendedor editando o próprio
      lead não muda nada, e reenvio/ficha não roubam nem transferem. */
   if (lead.sellerId && !db.sellers.some((s) => s.id === lead.sellerId)) throw bad('Vendedor não encontrado.');
+  assertSellerCanReceive(lead.sellerId, opts.creation ? null : previousSellerId);
   if (lead.administradoraId && !db.administradoras.some((a) => a.id === lead.administradoraId)) {
     throw bad('Administradora não encontrada.');
   }
@@ -684,7 +697,8 @@ function newLead(body, user) {
     city: '', state: '', zipCode: '', maritalStatus: 'solteiro',
     spouse: null, segment: 'outros', credit: 0, source: 'captacao_propria',
     stage: 'novo', sellerId: null, administradoraId: null, group: '', quota: '',
-    nextContact: null, notes: '', createdAt: nowIso(), updatedAt: nowIso(),
+    nextContact: null, notes: '', originalSellerId: null, sellerHistory: [],
+    createdAt: nowIso(), updatedAt: nowIso(),
   };
   applyLeadFields(lead, body, user, { creation: true });
   if (!lead.name) throw bad('Informe o nome do cliente.');
@@ -827,48 +841,39 @@ function assertNoDuplicateSale(sale) {
  */
 const COMMISSION_BASES = ['total', 'liquida'];
 const COMMISSION_PERIODICITIES = ['semanal', 'mensal'];
-const AWARD_PAY_MODES = ['premiacao_ou_salario', 'premiacao_mais_salario'];
-/** Premiação do vendedor (ensino do Flavio): empresa paga premiação,
- *  não repasse direto. Promove: batendo R$ 350.000 vendido NO MÊS
- *  CALENDÁRIO, o vendedor ganha R$ 2.100 NO TOTAL — a faixa é o
- *  valor total, não um extra: premiação = total da faixa menos o
- *  salário mínimo (hoje R$ 1.621, editável), ou seja, R$ 479 além
- *  do salário. Nunca somar o total da faixa com o salário de novo.
- *  Faixa inicial cadastrada e editável; faixas acima, editáveis em
- *  branco. Abaixo da meta mensal recebe só o salário mínimo.
- *  O borderô da Promove continua semanal; só a apuração da meta,
- *  do salário e da gratificação linear é mensal. */
+/** Premiação do vendedor (correção do Flavio): empresa paga
+ *  premiação, não repasse direto. Promove: batendo R$ 350.000 ou
+ *  mais vendido NO MÊS CALENDÁRIO, o vendedor ganha 0,6% sobre o
+ *  TOTAL vendido no mês, independente de quanto passar da meta
+ *  (350.000 x 0,6% = R$ 2.100; 500.000 x 0,6% = R$ 3.000).
+ *  Esse percentual gera o valor TOTAL a ganhar: dentro dele já
+ *  está o salário mínimo; a premiação é só a diferença acima do
+ *  salário (2.100 - 1.621 = 479). Nunca somar o total com o
+ *  salário de novo. Percentual editável pelo gestor (padrão 0,6%
+ *  na Promove, em branco nas outras administradoras). Abaixo da
+ *  meta mensal recebe só o salário mínimo (hoje R$ 1.621,
+ *  editável). O borderô da Promove continua semanal; só a
+ *  apuração da meta, do salário e da gratificação linear é mensal. */
 function normalizeAward(raw, adm) {
   const safe = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const tiersRaw = Array.isArray(safe.tiers) ? safe.tiers : [];
-  const tiers = [];
-  for (const t of tiersRaw.slice(0, 20)) {
-    if (!t || typeof t !== 'object') continue;
-    const minSold = num(t.minSold); const amount = num(t.amount);
-    if (minSold === null || minSold < 0 || amount === null || amount < 0) continue;
-    tiers.push({ minSold: round2(minSold), amount: round2(amount) });
-  }
-  tiers.sort((a, b) => a.minSold - b.minSold);
-  /* Faixa inicial da Promove cadastrada (editável): 350 mil no mês
-     = R$ 2.100 no total. Sem faixa salva, ela entra sozinha, igual
-     à meta e ao salário padrão; faixas acima ficam em branco. */
-  if (!tiers.length && isPromoveAdm(adm)) {
-    tiers.push({ minSold: 350000, amount: 2100 });
-  }
   const minSold = num(safe.minSold);
   const minimumWage = num(safe.minimumWage);
+  const awardPercent = num(safe.awardPercent);
   const linearBonusPercent = num(safe.linearBonusPercent);
   return {
     minSold: minSold !== null && minSold >= 0 ? round2(minSold)
       : (isPromoveAdm(adm) ? 350000 : null),
     minimumWage: minimumWage !== null && minimumWage >= 0 ? round2(minimumWage)
       : (isPromoveAdm(adm) ? 1621 : null),
-    payMode: AWARD_PAY_MODES.includes(safe.payMode) ? safe.payMode : 'premiacao_ou_salario',
+    /* Percentual sobre o vendido no mês ao bater a meta. Formato
+       antigo por faixas é ignorado na migração: Promove volta ao
+       padrão de 0,6% e as outras ficam em branco até cadastrar. */
+    awardPercent: awardPercent !== null && awardPercent >= 0
+      ? awardPercent : (isPromoveAdm(adm) ? 0.6 : null),
     /* Gratificação linear: batendo a meta principal (Promove),
        0,1% sobre o vendido nas administradoras lineares (sem adesão). */
     linearBonusPercent: linearBonusPercent !== null && linearBonusPercent >= 0
       ? linearBonusPercent : (isPromoveAdm(adm) ? 0.1 : null),
-    tiers,
   };
 }
 /* Grupos antigos da grade por segmento — só para migrar banco salvo
@@ -994,7 +999,7 @@ function commissionConfigFor(administradoraId) {
   if (administradoraId && settings[administradoraId]) return settings[administradoraId];
   return {
     base: 'total', periodicity: 'mensal',
-    award: { minSold: null, minimumWage: null, payMode: 'premiacao_ou_salario', linearBonusPercent: null, tiers: [] },
+    award: { minSold: null, minimumWage: null, awardPercent: null, linearBonusPercent: null },
     rates: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null },
     schedules: blankSchedules(),
   };
@@ -2411,6 +2416,7 @@ route('POST', '/api/sales/test', (req, res, body) => {
   if (!sellerId || !db.sellers.some((s) => s.id === sellerId)) {
     throw bad('Selecione o vendedor da venda de teste.');
   }
+  assertSellerCanReceive(sellerId, null);
   const before = celebrationSnapshot(todaySP().slice(0, 7));
   const value = numField(body.value, 'Valor da venda de teste');
   if (!value || value <= 0) throw bad('Informe o valor da venda de teste (maior que zero).');
@@ -2465,6 +2471,7 @@ route('POST', '/api/sales', (req, res, body) => {
     createdAt: nowIso(), updatedAt: nowIso(),
   };
   if (sale.sellerId && !db.sellers.some((s) => s.id === sale.sellerId)) throw bad('Vendedor não encontrado.');
+  assertSellerCanReceive(sale.sellerId, null);
   applySaleFields(sale, body, lead);
   assertClosingComplete(lead, sale); // TRAVA: 422 + missing[]
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
@@ -2503,6 +2510,7 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
       sale.sellerId = user.sellerId;
     } else {
       if (wanted && !db.sellers.some((x) => x.id === wanted)) throw bad('Vendedor não encontrado.');
+      assertSellerCanReceive(wanted, sale.sellerId);
       sale.sellerId = wanted;
     }
   }
@@ -2750,7 +2758,8 @@ route('POST', '/api/sellers', (req, res, body) => {
     id: uid(), name: capStr(body.name, 160, 'Nome'),
     email: capStr(body.email, 254, 'E-mail').toLowerCase(),
     phone: capStr(body.phone, 32, 'Telefone'), teamId: str(body.teamId) || null,
-    goal: numField(body.goal, 'Meta') ?? 0, photo: imageOrNull(body.photo, 'Foto') ?? null, active: true,
+    goal: numField(body.goal, 'Meta') ?? 0, photo: imageOrNull(body.photo, 'Foto') ?? null,
+    active: true, deactivatedAt: null,
   };
   if (!seller.name) throw bad('Informe o nome do vendedor.');
   if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
@@ -2776,7 +2785,15 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
   if (body.phone !== undefined) seller.phone = capStr(body.phone, 32, 'Telefone');
   if (body.teamId !== undefined) seller.teamId = str(body.teamId) || null;
   if (body.goal !== undefined) seller.goal = numField(body.goal, 'Meta') ?? 0;
-  if (body.active !== undefined) seller.active = bool(body.active, seller.active);
+  if (body.active !== undefined) {
+    const wasActive = seller.active !== false;
+    seller.active = bool(body.active, seller.active);
+    /* Desligar NÃO apaga nada: perfil, leads, vendas e histórico ficam
+       salvos p/ o gestor recapitular/redistribuir; só o login cai.
+       Reativar o cadastro não reativa o login sozinho (segurança). */
+    if (!seller.active && wasActive) seller.deactivatedAt = nowIso();
+    if (seller.active) seller.deactivatedAt = null;
+  }
   if (!seller.active) deactivateSellerLogin(seller.id);
   const photo = imageOrNull(body.photo, 'Foto');
   if (photo !== undefined) syncSellerUserPhoto(seller, photo);
@@ -2790,19 +2807,76 @@ route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor exclui vendedores.');
   const seller = findOr404(db.sellers, params.id, 'Vendedor');
-  const hasHistory = db.leads.some((l) => l.sellerId === seller.id)
-    || db.sales.some((s) => s.sellerId === seller.id);
+  const leadsCount = db.leads.filter((l) => l.sellerId === seller.id).length;
+  const salesCount = db.sales.filter((s) => s.sellerId === seller.id).length;
+  const hasHistory = leadsCount > 0 || salesCount > 0
+    || db.surveys.some((x) => x.sellerId === seller.id)
+    || db.activities.some((x) => x.sellerId === seller.id)
+    || (db.commissions || []).some((x) => x.sellerId === seller.id);
   if (hasHistory) {
-    // Com histórico, desativa em vez de apagar (preserva ranking e auditoria).
+    // Com histórico, desliga em vez de apagar: perfil, leads, vendas e
+    // histórico ficam salvos p/ recapitulação e redistribuição.
+    if (seller.active !== false) seller.deactivatedAt = nowIso();
     seller.active = false;
     deactivateSellerLogin(seller.id);
     saveDb();
-    return { ok: true, deactivated: true };
+    return { ok: true, deactivated: true, leadsCount, salesCount };
   }
   db.sellers = db.sellers.filter((s) => s.id !== seller.id);
   deactivateSellerLogin(seller.id); // login vinculado cai junto
   saveDb();
   return { ok: true };
+});
+
+/** Redistribuição de leads em lote — só do gestor. Move os leads do
+ *  vendedor de origem (ex.: desligado) para um vendedor ATIVO, com
+ *  registro de origem em cada lead (sellerHistory + originalSellerId).
+ *  Vendas, comissões e atividades históricas NÃO mudam de dono:
+ *  ficam salvas no vendedor original p/ auditoria e folha. */
+route('POST', '/api/sellers/:id/redistribute-leads', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor redistribui leads.');
+  const from = findOr404(db.sellers, params.id, 'Vendedor');
+  const toSellerId = str(body.toSellerId);
+  const to = db.sellers.find((x) => x.id === toSellerId);
+  if (!to) throw bad('Selecione o vendedor que vai receber os leads.');
+  if (to.id === from.id) throw bad('Escolha um vendedor diferente do atual.');
+  if (to.active === false) {
+    throw bad('Este vendedor está desligado e não recebe leads. Escolha um vendedor ativo.');
+  }
+  let leads = db.leads.filter((l) => l.sellerId === from.id);
+  if (body.leadIds !== undefined) {
+    if (!Array.isArray(body.leadIds) || !body.leadIds.length || body.leadIds.length > 1000) {
+      throw bad('Selecione pelo menos um lead para redistribuir.');
+    }
+    const wanted = new Set(body.leadIds.map((id) => str(id)));
+    if (wanted.size !== body.leadIds.length) throw bad('Lead repetido na seleção.');
+    leads = leads.filter((l) => wanted.has(l.id));
+    if (leads.length !== wanted.size) {
+      throw bad('Algum lead selecionado não pertence a este vendedor. Atualize a tela e tente de novo.');
+    }
+  }
+  if (!leads.length) throw bad('Este vendedor não tem leads para redistribuir.');
+  const reason = capStr(body.reason, 500, 'Motivo da redistribuição');
+  const at = nowIso();
+  for (const lead of leads) {
+    if (!lead.originalSellerId) lead.originalSellerId = from.id;
+    if (!Array.isArray(lead.sellerHistory)) lead.sellerHistory = [];
+    lead.sellerHistory.push({
+      fromSellerId: from.id, fromSellerName: from.name,
+      toSellerId: to.id, toSellerName: to.name,
+      byUserId: user.id, byName: user.name, at, reason: reason || '',
+    });
+    lead.sellerId = to.id;
+    lead.updatedAt = at;
+  }
+  saveDb();
+  return {
+    ok: true, moved: leads.length,
+    fromSellerId: from.id, fromSellerName: from.name,
+    toSellerId: to.id, toSellerName: to.name,
+    leadIds: leads.map((l) => l.id),
+  };
 });
 
 route('POST', '/api/teams', (req, res, body) => {
@@ -3009,33 +3083,18 @@ route('PUT', '/api/commission-settings', (req, res, body) => {
       : numField(body.award.minSold, 'Meta mínima da premiação');
     const minimumWage = body.award.minimumWage === undefined ? award.minimumWage
       : numField(body.award.minimumWage, 'Salário mínimo');
-    const payMode = body.award.payMode === undefined ? award.payMode
-      : enumOr(body.award.payMode, AWARD_PAY_MODES, null, 'Regra de pagamento');
-    if (!payMode) throw bad('Regra inválida. Escolha premiação ou salário, ou premiação mais salário.');
+    const awardPercent = body.award.awardPercent === undefined ? award.awardPercent
+      : numField(body.award.awardPercent, 'Percentual de premiação (%)', { max: 100 });
     const linearBonusPercent = body.award.linearBonusPercent === undefined
       ? award.linearBonusPercent
-      : numField(body.award.linearBonusPercent, 'Gratificação linear (%)');
-    let tiers = award.tiers;
-    if (body.award.tiers !== undefined) {
-      if (!Array.isArray(body.award.tiers) || body.award.tiers.length > 20) {
-        throw bad('Faixas de premiação inválidas (máximo 20).');
-      }
-      tiers = body.award.tiers.map((t) => {
-        if (!t || typeof t !== 'object') throw bad('Faixa de premiação inválida.');
-        const tierMin = numField(t.minSold, 'Vendido mínimo da faixa');
-        const tierAmount = numField(t.amount, 'Valor total da faixa');
-        if (tierMin === null || tierAmount === null) {
-          throw bad('Cada faixa precisa de vendido mínimo e valor total a ganhar.');
-        }
-        return { minSold: round2(tierMin), amount: round2(tierAmount) };
-      }).sort((a, b) => a.minSold - b.minSold);
-    }
-    award = normalizeAward({ minSold, minimumWage, payMode, linearBonusPercent, tiers }, adm);
+      : numField(body.award.linearBonusPercent, 'Gratificação linear (%)', { max: 100 });
+    award = normalizeAward({ minSold, minimumWage, awardPercent, linearBonusPercent }, adm);
     /* normalizeAward repõe padrão Promove se vier null explícito p/
        meta/salário; respeitar apagar só nas outras administradoras. */
     if (!isPromoveAdm(adm)) {
       if (body.award.minSold !== undefined) award.minSold = minSold;
       if (body.award.minimumWage !== undefined) award.minimumWage = minimumWage;
+      if (body.award.awardPercent !== undefined) award.awardPercent = awardPercent;
       if (body.award.linearBonusPercent !== undefined) award.linearBonusPercent = linearBonusPercent;
     }
   }
@@ -3424,26 +3483,27 @@ function sellerAwardForMonth(sellerId, awardMonth) {
         && String(sale.date || '').slice(0, 7) === awardMonth)
       .reduce((t, sale) => t + (Number(sale.value) || 0), 0));
     const hitGoal = award.minSold !== null && sold >= award.minSold;
-    const tier = hitGoal
-      ? [...award.tiers].filter((t) => sold >= t.minSold).pop() || null : null;
-    /* A faixa é o TOTAL a ganhar (ex.: R$ 2.100): dentro dela já
-       está o salário mínimo; a premiação é só a diferença
-       (2.100 - 1.621 = 479). Nunca somar faixa + salário de novo,
-       qualquer que seja o payMode antigo salvo. */
-    const tierAmount = tier ? tier.amount : null;
+    /* Batendo a meta, o TOTAL a ganhar é o percentual sobre o
+       vendido no mês (Promove: 0,6% — 350 mil = R$ 2.100, e
+       quanto mais vender acima, mais ganha, sem teto de faixa).
+       Dentro do total já está o salário mínimo; a premiação é só
+       a diferença acima dele. Nunca somar total + salário. */
+    const awardPercent = award.awardPercent;
+    const awardTotalAmount = hitGoal && awardPercent !== null
+      ? round2(sold * awardPercent / 100) : null;
     const salaryAmount = award.minimumWage;
     let salaryComponent = null;
     let bonusAmount = null;
     let remunerationAmount = null;
     let remunerationKind = 'sem_regra';
-    if (hitGoal && tierAmount !== null) {
-      salaryComponent = round2(Math.min(salaryAmount || 0, tierAmount));
-      bonusAmount = round2(Math.max(0, tierAmount - (salaryAmount || 0)));
-      remunerationKind = salaryComponent > 0
+    if (hitGoal && awardTotalAmount !== null) {
+      bonusAmount = round2(Math.max(0, awardTotalAmount - (salaryAmount || 0)));
+      remunerationKind = (salaryAmount || 0) > 0 && bonusAmount > 0
         ? 'salario_mais_premiacao' : 'premiacao';
-      /* Salário mínimo garantido: se um dia ele passar do total da
-         faixa, a premiação zera e o total não cai abaixo dele. */
-      remunerationAmount = round2(Math.max(tierAmount, salaryAmount || 0));
+      /* Salário mínimo garantido: se um dia ele passar do total
+         pelo percentual, a premiação zera e o total não cai
+         abaixo dele. */
+      remunerationAmount = round2(Math.max(awardTotalAmount, salaryAmount || 0));
       salaryComponent = round2(remunerationAmount - bonusAmount);
     } else if (!hitGoal && salaryAmount !== null) {
       remunerationKind = 'salario_minimo';
@@ -3451,7 +3511,7 @@ function sellerAwardForMonth(sellerId, awardMonth) {
       bonusAmount = 0;
       remunerationAmount = salaryAmount;
     } else if (hitGoal) {
-      remunerationKind = 'premiacao_sem_faixa';
+      remunerationKind = 'premiacao_sem_percentual';
     }
     const awardAmount = bonusAmount;
     return {
@@ -3460,9 +3520,9 @@ function sellerAwardForMonth(sellerId, awardMonth) {
       minSold: award.minSold, hitGoal,
       missingToGoal: award.minSold === null ? null
         : round2(Math.max(0, award.minSold - sold)),
-      tier, tierAmount, awardAmount, bonusAmount, salaryComponent,
+      awardPercent, awardTotalAmount, awardAmount, bonusAmount, salaryComponent,
       minimumWage: salaryAmount,
-      payMode: award.payMode, linearBonusPercent: award.linearBonusPercent, remunerationKind, remunerationAmount,
+      linearBonusPercent: award.linearBonusPercent, remunerationKind, remunerationAmount,
     };
   }).filter((row) => row.sold > 0 || row.minSold !== null || row.minimumWage !== null);
 }

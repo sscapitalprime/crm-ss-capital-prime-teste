@@ -1103,9 +1103,15 @@ function optionsHtml(map, selected, placeholder) {
     h += `<option value="${esc(v)}" ${String(selected || "") === v ? "selected" : ""}>${esc(label)}</option>`;
   return h;
 }
-function sellerOptions(selected, placeholder) {
+function sellerOptions(selected, placeholder, activeOnly) {
   let h = placeholder ? `<option value="">${esc(placeholder)}</option>` : "";
-  for (const s of D().sellers) h += `<option value="${esc(s.id)}" ${s.id === selected ? "selected" : ""}>${esc(s.name)}</option>`;
+  for (const s of D().sellers) {
+    /* Desligado não recebe lead/venda nova: fora das listas de
+       atribuição (só aparece se já for o dono atual do registro).
+       Nos filtros ele continua, p/ recapitulação do gestor. */
+    if (activeOnly && s.active === false && s.id !== selected) continue;
+    h += `<option value="${esc(s.id)}" ${s.id === selected ? "selected" : ""}>${esc(s.name)}${s.active === false ? " (desligado)" : ""}</option>`;
+  }
   return h;
 }
 function admOptions(selected) {
@@ -2638,6 +2644,7 @@ function leadCardHtml(l, prePending) {
       ${l.maritalStatus && MARITAL[l.maritalStatus] ? `<span class="badge badge-gray">${esc(MARITAL[l.maritalStatus])}</span>` : ""}
       ${l.source ? `<span class="badge badge-gray">Captação: ${esc(SOURCES[l.source] || l.source)}</span>` : ""}
       ${l.sellerId ? `<span class="badge badge-gray">Vendedor: ${esc(sellerName(l.sellerId))}</span>` : `<span class="badge badge-warn">Sem vendedor</span>`}
+      ${isGestor() && Array.isArray(l.sellerHistory) && l.sellerHistory.length ? `<span class="badge badge-dark" title="Redistribuído por ${esc(l.sellerHistory[l.sellerHistory.length - 1].byName || "gestor")} em ${esc(fmtDate(String(l.sellerHistory[l.sellerHistory.length - 1].at || "").slice(0, 10)))}">Veio de ${esc(l.sellerHistory[l.sellerHistory.length - 1].fromSellerName || sellerName(l.sellerHistory[l.sellerHistory.length - 1].fromSellerId))}</span>` : ""}
       ${adm ? `<span class="badge badge-gray">${esc(adm.name)}</span>` : ""}
       ${l.group || l.quota ? `<span class="badge badge-dark">Grupo ${esc(l.group || "—")} · Cota ${esc(l.quota || "—")}</span>` : ""}
       ${prePending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : ""}
@@ -2680,7 +2687,7 @@ function leadFormModal(lead) {
       ${field("Crédito desejado (R$)", moneyIn("lf-credit", l.credit), { id: "lf-credit", money: true, help: "Digite só os números: vira 300.000,00 automaticamente." })}
       ${field("Captação", selectIn("lf-source", optionsHtml(SOURCES, l.source || "captacao_propria")), { id: "lf-source" })}
       ${field("Etapa", selectIn("lf-stage", optionsHtml(STAGES, l.stage || "novo")), { id: "lf-stage" })}
-      ${field("Vendedor responsável", selectIn("lf-seller", sellerOptions(l.sellerId || (S.user.sellerId || ""), "Selecione o vendedor")), { id: "lf-seller" })}
+      ${field("Vendedor responsável", selectIn("lf-seller", sellerOptions(l.sellerId || (S.user.sellerId || ""), "Selecione o vendedor", true)), { id: "lf-seller" })}
       ${field("Administradora", selectIn("lf-adm", admOptions(l.administradoraId)), { id: "lf-adm" })}
       ${field("Próximo retorno", dateIn("lf-next", l.nextContact), { id: "lf-next" })}
       ${field("Grupo", textIn("lf-group", l.group, "Ex.: 1234"), { id: "lf-group" })}
@@ -2828,7 +2835,7 @@ function surveyFormModal(survey, presetLeadId) {
     "Pergunte com calma e registre tudo: é isso que vira proposta certeira.",
     `<form id="survey-form" novalidate><div class="form-grid">
       ${field("Lead vinculado", selectIn("sf-lead", leadOpts), { id: "sf-lead" })}
-      ${field("Vendedor", selectIn("sf-seller", sellerOptions(s.sellerId || S.user.sellerId || "", "Selecione o vendedor")), { id: "sf-seller" })}
+      ${field("Vendedor", selectIn("sf-seller", sellerOptions(s.sellerId || S.user.sellerId || "", "Selecione o vendedor", true)), { id: "sf-seller" })}
       <div class="form-section">1 · O que o cliente quer</div>
       ${field("O que ele quer?", selectIn("sf-want", optionsHtml(WANTS, s.want || "casa")), { id: "sf-want" })}
       ${field("Detalhes do desejo", textIn("sf-want-details", s.wantDetails, "Ex.: casa de 3 quartos no bairro X"), { id: "sf-want-details" })}
@@ -2958,7 +2965,7 @@ function testSaleModal() {
     `<form id="test-sale-form" novalidate>
     <div class="test-sale-warning" role="alert">⚠ Isto <strong>não é uma venda real</strong>. Ela fica marcada como <strong>TESTE</strong> em todo o CRM e deve ser <strong>excluída depois do teste</strong>, na aba Vendas. A trava das vendas reais continua igual.</div>
     <div class="form-grid">
-      ${field("Vendedor", selectIn("ts-seller", sellerOptions(S.user.sellerId || "", "Selecione o vendedor")), { id: "ts-seller", required: true })}
+      ${field("Vendedor", selectIn("ts-seller", sellerOptions(S.user.sellerId || "", "Selecione o vendedor", true)), { id: "ts-seller", required: true })}
       ${field("Valor da venda de teste (R$)", moneyIn("ts-value", 300000), { id: "ts-value", money: true, required: true, help: "Digite só os números: vira 300.000,00 automaticamente." })}
       ${field("Segmento", selectIn("ts-segment", optionsHtml(SEGMENTS, "veiculos")), { id: "ts-segment" })}
       ${field("Cliente fictício", textIn("ts-client", "Cliente de teste", "Cliente de teste"), { id: "ts-client" })}
@@ -3024,7 +3031,7 @@ function saleFormModal(sale, presetLeadId) {
     ${sale && sale.status === "aprovada" ? `<div class="form-note" role="alert">Ao salvar, a venda volta para conferência do administrativo.</div>` : ""}
     <div class="form-grid">
       ${field("Cliente (lead)", selectIn("vf-lead", leadOpts), { id: "vf-lead", required: true })}
-      ${field("Vendedor", selectIn("vf-seller", sellerOptions(s.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor")), { id: "vf-seller", required: true })}
+      ${field("Vendedor", selectIn("vf-seller", sellerOptions(s.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor", true)), { id: "vf-seller", required: true })}
       ${field("Carta total / contratada (R$)", moneyIn("vf-value", s.value || (lead && lead.credit)), { id: "vf-value", money: true, required: true, help: "É a carta que está sendo vendida. A carta líquida do cliente sai dela menos o lance embutido." })}
       ${field("Segmento", selectIn("vf-segment", optionsHtml(SEGMENTS, s.segment || (lead && lead.segment) || "veiculos")), { id: "vf-segment" })}
       ${field("Data da venda", dateIn("vf-date", s.date || todaySP()), { id: "vf-date", required: true })}
@@ -3731,7 +3738,7 @@ function commissionConfigHtml() {
   if (!adms.length) return "";
   return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora e código <span class="badge badge-ok">Grade única · todos os segmentos</span></h2>
   <p class="muted" style="margin:-4px 2px 14px">${isGestor()
-    ? "<strong>Sua comissão, do seu jeito:</strong> uma grade só por administradora, válida para <strong>imóvel, autos, pesados e demais segmentos</strong> — sem grade separada por segmento. Cada código 1–7 é um cronograma de parcelas de recebimento <strong>totalmente editável</strong>: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>) e o <strong>total do código recalcula na hora</strong>. Nada travado: a <strong>Promove</strong> já vem com a grade do representante (<strong>4,50% sobre a carta total contratada</strong>, código 1 pingando por mais parcelas e código 7 antecipando quase tudo, pagamento <strong>semanal</strong>), mas é só o ponto de partida — outro representante cadastra a comissão dele, <strong>3%, 5%</strong> ou o que for. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor também é editável: na Promove, batendo <strong>R$ 350.000,00 vendido no mês</strong> o vendedor ganha <strong>R$ 2.100,00 no total</strong> — a faixa já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). Faixas acima da inicial ficam em branco, editáveis. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
+    ? "<strong>Sua comissão, do seu jeito:</strong> uma grade só por administradora, válida para <strong>imóvel, autos, pesados e demais segmentos</strong> — sem grade separada por segmento. Cada código 1–7 é um cronograma de parcelas de recebimento <strong>totalmente editável</strong>: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>) e o <strong>total do código recalcula na hora</strong>. Nada travado: a <strong>Promove</strong> já vem com a grade do representante (<strong>4,50% sobre a carta total contratada</strong>, código 1 pingando por mais parcelas e código 7 antecipando quase tudo, pagamento <strong>semanal</strong>), mas é só o ponto de partida — outro representante cadastra a comissão dele, <strong>3%, 5%</strong> ou o que for. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor também é editável: na Promove, batendo <strong>R$ 350.000,00 ou mais vendido no mês</strong> o vendedor ganha <strong>0,6% sobre o total vendido no mês</strong>, independente de quanto passar da meta (<strong>R$ 350.000,00 × 0,6% = R$ 2.100,00</strong>; vendendo R$ 500.000,00, ganha R$ 3.000,00) — esse total já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). O percentual de premiação é editável. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
     : "Grade única cadastrada pelo gestor, válida para todos os segmentos. Em branco = ainda sem grade para aquele código."}</p>
   <div class="grid grid-2">${adms.map((adm) => {
     const cfg = settings[adm.id] || { base: "total", rates: {}, schedules: {} };
@@ -3759,13 +3766,13 @@ function commissionConfigHtml() {
         <div class="field"><label for="com-award-wage-${esc(adm.id)}">Salário mínimo se não bater a meta</label>
           <input id="com-award-wage-${esc(adm.id)}" data-award-wage inputmode="decimal" placeholder="—"
             value="${esc(cfg.award && cfg.award.minimumWage != null ? maskMoneyValue(String(Math.round(cfg.award.minimumWage * 100))) : "")}"></div>
-        <div class="field"><label>Como a faixa paga</label>
-          <p class="hint" style="margin:6px 0 0">A faixa é o <strong>valor total</strong> a ganhar: salário mínimo + premiação (a diferença). Não soma o total com o salário de novo.</p></div>
+        <div class="field"><label for="com-award-percent-${esc(adm.id)}">Premiação ao bater a meta (% sobre o vendido no mês)</label>
+          <input id="com-award-percent-${esc(adm.id)}" data-award-percent inputmode="decimal" placeholder="0,6"
+            value="${esc(cfg.award && cfg.award.awardPercent != null ? percentInputValue(cfg.award.awardPercent) : "")}">
+          <p class="hint" style="margin:6px 0 0">Batendo a meta, ganha esse percentual sobre <strong>todo o vendido no mês</strong> (ex.: 0,6% de R$ 350.000,00 = R$ 2.100,00 no total). O total já inclui o salário mínimo: premiação é a diferença, sem somar o total com o salário de novo.</p></div>
         <div class="field"><label for="com-award-linear-${esc(adm.id)}">Gratificação linear (%) — sobre vendido nas lineares</label>
           <input id="com-award-linear-${esc(adm.id)}" data-award-linear inputmode="decimal" placeholder="0,1"
             value="${esc(cfg.award && cfg.award.linearBonusPercent != null ? percentInputValue(cfg.award.linearBonusPercent) : "")}"></div>
-        <div class="field"><label for="com-award-tiers-${esc(adm.id)}">Faixas de premiação (vendido no mês = valor TOTAL a ganhar, uma por linha)</label>
-          <textarea id="com-award-tiers-${esc(adm.id)}" data-award-tiers rows="3" placeholder="Ex.: 350.000,00 = 2.100,00">${esc((cfg.award && cfg.award.tiers || []).map((t) => maskMoneyValue(String(Math.round(t.minSold * 100))) + " = " + maskMoneyValue(String(Math.round(t.amount * 100)))).join("\n"))}</textarea></div>
       </div>
       <h4 class="commission-group-title">Grade única — códigos 1 a 7 <small class="muted">(percentuais por parcela, editáveis; total recalcula ao digitar)</small></h4>
       <div class="commission-rates" role="group" aria-label="Grade única de comissão de ${esc(adm.name)}, códigos 1 a 7, válida para todos os segmentos">
@@ -3896,8 +3903,9 @@ function commissionAnticipateModal(commission, installmentN) {
    SIMULAÇÃO de comissão e premiação — SÓ DO GESTOR, para testar
    sem gravar venda (a venda de teste não gera comissão). Conta
    pura no navegador, espelhando o servidor: grade única por
-   código, parcelas pela periodicidade, faixa de premiação é o
-   TOTAL (salário + diferença), gratificação linear só batendo
+   código, parcelas pela periodicidade, premiação é o percentual
+   sobre o vendido no mês ao bater a meta (total = salário +
+   diferença), gratificação linear só batendo
    a meta mensal da Promove. Nada persiste: sem chamada de API.
    ============================================================ */
 /* SIM-CALC-START */
@@ -3934,14 +3942,13 @@ function commissionSimulationCalc(input) {
   const minSold = award.minSold != null ? Number(award.minSold) : null;
   const wage = award.minimumWage != null ? Number(award.minimumWage) : null;
   const hitGoal = minSold !== null && soldMonth >= minSold;
-  const tier = hitGoal
-    ? [...(award.tiers || [])].filter((t) => soldMonth >= Number(t.minSold))
-      .sort((a, b) => Number(a.minSold) - Number(b.minSold)).pop() || null : null;
-  const tierAmount = tier ? round2(tier.amount) : null;
+  const awardPercent = award.awardPercent != null ? Number(award.awardPercent) : null;
+  const awardTotalAmount = hitGoal && awardPercent !== null
+    ? round2(soldMonth * awardPercent / 100) : null;
   let salaryComponent = null, bonusAmount = null, remuneration = null;
-  if (hitGoal && tierAmount !== null) {
-    bonusAmount = round2(Math.max(0, tierAmount - (wage || 0)));
-    remuneration = round2(Math.max(tierAmount, wage || 0));
+  if (hitGoal && awardTotalAmount !== null) {
+    bonusAmount = round2(Math.max(0, awardTotalAmount - (wage || 0)));
+    remuneration = round2(Math.max(awardTotalAmount, wage || 0));
     salaryComponent = round2(remuneration - bonusAmount);
   } else if (!hitGoal && wage !== null) {
     salaryComponent = round2(wage); bonusAmount = 0; remuneration = round2(wage);
@@ -3955,7 +3962,7 @@ function commissionSimulationCalc(input) {
     percent, amount, baseValue, installments,
     soldMonth, minSold, hitGoal,
     missingToGoal: minSold === null ? null : round2(Math.max(0, minSold - soldMonth)),
-    tierAmount, salaryComponent, bonusAmount, remuneration,
+    awardPercent, awardTotalAmount, salaryComponent, bonusAmount, remuneration,
     minimumWage: wage, linearPercent, soldLinear, linearAmount,
     folhaTotal: remuneration === null ? null : round2(remuneration + linearAmount)
   };
@@ -4020,10 +4027,10 @@ function simResultHtml() {
     <strong>Meta mensal da Promove: ${calc.minSold === null ? "sem meta cadastrada"
       : calc.hitGoal ? `batida — vendido ${fmtMoney(calc.soldMonth)} de ${fmtMoney(calc.minSold)}`
       : `faltam ${fmtMoney(calc.missingToGoal)} — vendido ${fmtMoney(calc.soldMonth)} de ${fmtMoney(calc.minSold)}`}</strong>
-    <p>${calc.hitGoal && calc.tierAmount !== null
-      ? `Total da faixa: ${fmtMoney(calc.tierAmount)} = salário mínimo ${fmtMoney(calc.salaryComponent || 0)} + premiação ${fmtMoney(calc.bonusAmount || 0)} (diferença, sem somar o total com o salário de novo).`
+    <p>${calc.hitGoal && calc.awardTotalAmount !== null
+      ? `${fmtPercent(calc.awardPercent || 0)} sobre ${fmtMoney(calc.soldMonth)} vendido no mês = ${fmtMoney(calc.awardTotalAmount)} no total = salário mínimo ${fmtMoney(calc.salaryComponent || 0)} + premiação ${fmtMoney(calc.bonusAmount || 0)} (diferença, sem somar o total com o salário de novo).`
       : calc.hitGoal
-        ? "Meta batida, mas sem faixa de premiação cadastrada para esse vendido."
+        ? "Meta batida, mas sem percentual de premiação cadastrado."
         : `Abaixo da meta: só o salário mínimo${calc.minimumWage === null ? " (cadastre o valor na grade)" : " de " + fmtMoney(calc.minimumWage)}.`}
     Gratificação linear: <strong>${fmtMoney(calc.linearAmount)}</strong>${calc.linearPercent === null ? ""
       : calc.hitGoal
@@ -4362,9 +4369,9 @@ function printFolha() {
      ["Período das parcelas", borderoPeriodLabel(S.payPeriod, S.payWeek)],
      ["Mês da meta (premiação/salário)", monthLabel(folha.awardMonth || S.month)],
      ["Salário mínimo + premiação + gratificação linear", fmtMoney(folha.totals.remuneration || 0)],
-     ...(folha.awards || []).flatMap((a) => a.hitGoal && a.tierAmount != null
+     ...(folha.awards || []).flatMap((a) => a.hitGoal && a.awardTotalAmount != null
        ? [[a.administradoraName + " · salário mínimo", fmtMoney(a.salaryComponent || 0)],
-          [a.administradoraName + " · premiação (total da faixa " + fmtMoney(a.tierAmount) + " − salário)", fmtMoney(a.bonusAmount || 0)]]
+          [a.administradoraName + " · premiação (" + fmtPercent(a.awardPercent || 0) + " de " + fmtMoney(a.sold) + " = " + fmtMoney(a.awardTotalAmount) + " − salário)", fmtMoney(a.bonusAmount || 0)]]
        : a.minimumWage != null && !a.hitGoal
          ? [[a.administradoraName + " · salário mínimo", fmtMoney(a.minimumWage)]] : []),
      ...(folha.linearBonus && folha.linearBonus.amount
@@ -4493,7 +4500,7 @@ const payrollKindLabel = (row) => {
   if (promove.remunerationKind === "salario_mais_premiacao") return "Salário mínimo + premiação";
   if (promove.remunerationKind === "premiacao_mais_salario") return "Salário mínimo + premiação";
   if (promove.remunerationKind === "premiacao") return "Premiação";
-  if (promove.remunerationKind === "premiacao_sem_faixa") return "Premiação sem faixa cadastrada";
+  if (promove.remunerationKind === "premiacao_sem_percentual") return "Premiação sem percentual cadastrado";
   if (promove.remunerationKind === "salario_minimo") return "Salário mínimo";
   return "Sem regra cadastrada";
 };
@@ -4505,11 +4512,11 @@ function printMonthlyPayrollReceipt(sellerId) {
       <td>${esc(a.administradoraName)}</td>
       <td class="num">${fmtMoney(a.sold)}</td>
       <td>${a.minSold == null ? "Sem meta cadastrada" : a.hitGoal
-        ? `Meta mensal de ${fmtMoney(a.minSold)} batida · total da faixa ${fmtMoney(a.tierAmount || 0)}` : `Meta mensal de ${fmtMoney(a.minSold)} não batida · só salário mínimo`}</td>
+        ? `Meta mensal de ${fmtMoney(a.minSold)} batida · ${fmtPercent(a.awardPercent || 0)} sobre o vendido no mês = ${fmtMoney(a.awardTotalAmount || 0)} no total` : `Meta mensal de ${fmtMoney(a.minSold)} não batida · só salário mínimo`}</td>
       <td class="num"><strong>${fmtMoney(a.remunerationAmount || 0)}</strong></td></tr>
-    ${a.hitGoal && a.tierAmount != null ? `<tr><td colspan="3">&nbsp;&nbsp;Salário mínimo</td>
+    ${a.hitGoal && a.awardTotalAmount != null ? `<tr><td colspan="3">&nbsp;&nbsp;Salário mínimo</td>
       <td class="num">${fmtMoney(a.salaryComponent || 0)}</td></tr>
-    <tr><td colspan="3">&nbsp;&nbsp;Premiação (diferença do total da faixa)</td>
+    <tr><td colspan="3">&nbsp;&nbsp;Premiação (diferença acima do salário mínimo)</td>
       <td class="num">${fmtMoney(a.bonusAmount || 0)}</td></tr>` : ""}`).join("");
   const body = `<table class="print-bordero-table"><thead><tr>
       <th>Administradora</th><th class="num">Vendido no mês</th><th>Meta mensal</th>
@@ -4566,7 +4573,7 @@ function monthlyPayrollHtml() {
   return `<section class="card bordero-card" aria-label="Folha mensal do dia 1º">
     <h3>Folha mensal — pagamento no dia 1º</h3>
     <p class="hint">Fecha o mês anterior: meta de R$ 350.000,00 na Promove é <strong>por mês</strong>.
-      Quem bate ganha R$ 2.100,00 no total (salário mínimo de R$ 1.621,00 + premiação de R$ 479,00); abaixo, só o salário mínimo. Batendo a meta mensal, soma a gratificação linear de 0,1%.
+      Quem bate ganha 0,6% sobre o total vendido no mês (R$ 350.000,00 × 0,6% = R$ 2.100,00 no total: salário mínimo de R$ 1.621,00 + premiação de R$ 479,00; vendendo mais, ganha mais). Abaixo da meta, só o salário mínimo. Batendo a meta mensal, soma a gratificação linear de 0,1%.
       O borderô da Promove continua semanal.</p>
     <div class="toolbar commission-filters" aria-label="Mês de fechamento da folha mensal">
       <input class="select-pill" type="month" id="payroll-month" value="${esc(S.payrollMonth)}" aria-label="Mês de fechamento da folha mensal">
@@ -4587,7 +4594,7 @@ function monthlyPayrollHtml() {
       ${payroll.rows.length ? `<div class="folha-rows">${payroll.rows.map((r) => `
         <div class="folha-row"><div class="who"><strong>${esc(r.sellerName)}</strong>
           <small>${r.promove ? `Promove no mês: ${fmtMoney(r.promove.sold)} · ${r.promove.hitGoal ? "meta mensal batida" : "faltam " + fmtMoney(r.promove.missingToGoal || 0) + " p/ a meta mensal"}` : "Sem Promove cadastrada"}
-            · ${esc(payrollKindLabel(r))}: ${fmtMoney(r.awardTotal)}${r.promove && r.promove.hitGoal && r.promove.tierAmount != null ? ` (salário ${fmtMoney(r.promove.salaryComponent || 0)} + premiação ${fmtMoney(r.promove.bonusAmount || 0)})` : ""}
+            · ${esc(payrollKindLabel(r))}: ${fmtMoney(r.awardTotal)}${r.promove && r.promove.hitGoal && r.promove.awardTotalAmount != null ? ` (${fmtPercent(r.promove.awardPercent || 0)} do vendido no mês: salário ${fmtMoney(r.promove.salaryComponent || 0)} + premiação ${fmtMoney(r.promove.bonusAmount || 0)})` : ""}
             · gratificação linear: ${fmtMoney(r.linearBonus.amount)}
             · ${r.status === "paga" ? "paga em " + fmtDate(r.paidAt) : "a pagar no dia 1º"}
             ${r.changedAfterPayment ? " · valores atuais diferem da baixa registrada" : ""}</small></div>
@@ -4688,7 +4695,7 @@ function viewBordero() {
   ${monthlyPayrollHtml()}
   <section class="card bordero-card" aria-label="Folha de pagamento por vendedor">
     <h3>Folha de pagamento por vendedor</h3>
-    <p class="hint">A meta de premiação é mensal: batendo a meta do mês, o vendedor ganha o total da faixa (salário mínimo + premiação, a diferença); abaixo dela, só o salário mínimo. As parcelas de comissão seguem o período selecionado (semana na Promove) e ficam como referência do que a empresa recebeu.</p>
+    <p class="hint">A meta de premiação é mensal: batendo a meta do mês, o vendedor ganha o percentual cadastrado sobre todo o vendido no mês (total = salário mínimo + premiação, a diferença); abaixo dela, só o salário mínimo. As parcelas de comissão seguem o período selecionado (semana na Promove) e ficam como referência do que a empresa recebeu.</p>
     <div class="toolbar commission-filters" aria-label="Folha: vendedor e período">
       ${d.sellers.length ? `<select class="select-pill" id="pay-seller" aria-label="Vendedor da folha">${sellerOptions(folhaSellerId(), "Selecione o vendedor")}</select>` : ""}
       <select class="select-pill" id="pay-period-scope" aria-label="Período da folha">
@@ -4705,9 +4712,9 @@ function viewBordero() {
       ${(folha.awards || []).map((a) => `<div class="alert-amber" role="status" style="margin-bottom:12px"><div>
         <strong>${esc(a.administradoraName)} · vendido em ${esc(monthLabel(a.awardMonth || folha.awardMonth || S.month))}: ${fmtMoney(a.sold)}</strong>
         <p>${a.minSold == null ? "Sem meta de premiação cadastrada."
-          : a.hitGoal ? (a.tierAmount == null
-            ? `Meta mensal de ${fmtMoney(a.minSold)} batida. Cadastre a faixa de premiação na aba Comissões.`
-            : `Meta mensal de ${fmtMoney(a.minSold)} batida. Total da faixa: ${fmtMoney(a.tierAmount)} = salário mínimo ${fmtMoney(a.salaryComponent || 0)} + premiação ${fmtMoney(a.bonusAmount || 0)} (diferença, sem somar o total com o salário de novo).`)
+          : a.hitGoal ? (a.awardTotalAmount == null
+            ? `Meta mensal de ${fmtMoney(a.minSold)} batida. Cadastre o percentual de premiação na aba Comissões.`
+            : `Meta mensal de ${fmtMoney(a.minSold)} batida. ${fmtPercent(a.awardPercent || 0)} sobre ${fmtMoney(a.sold)} vendido no mês = ${fmtMoney(a.awardTotalAmount)} no total = salário mínimo ${fmtMoney(a.salaryComponent || 0)} + premiação ${fmtMoney(a.bonusAmount || 0)} (diferença, sem somar o total com o salário de novo).`)
           : `Meta mensal de ${fmtMoney(a.minSold)} não batida — faltam ${fmtMoney(a.missingToGoal)}. Recebe só o salário mínimo: ${a.minimumWage == null ? "cadastre o valor" : fmtMoney(a.minimumWage)}.`}
         <strong>A pagar ao vendedor: ${a.remunerationAmount == null ? "—" : fmtMoney(a.remunerationAmount)}</strong></p></div></div>`).join("")}
       ${folha.linearBonus ? `<div class="alert-amber" role="status" style="margin-bottom:12px"><div>
@@ -4814,7 +4821,7 @@ function activityFormModal(activity, presetLeadId) {
     `<form id="activity-form" novalidate><div class="form-grid">
       ${field("Tipo", selectIn("af-type", optionsHtml(ACTIVITY_TYPES, a.type || "ligacao")), { id: "af-type" })}
       ${field("Data", dateIn("af-date", a.date || todaySP()), { id: "af-date" })}
-      ${field("Vendedor", selectIn("af-seller", sellerOptions(a.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor")), { id: "af-seller" })}
+      ${field("Vendedor", selectIn("af-seller", sellerOptions(a.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor", true)), { id: "af-seller" })}
       ${field("Lead vinculado", selectIn("af-lead", leadOpts), { id: "af-lead" })}
       ${field("Descrição", `<textarea id="af-desc" placeholder="O que foi conversado, próximo passo…">${esc(a.description || "")}</textarea>`, { id: "af-desc", full: true, required: true })}
     </div><div id="form-error" style="margin-top:16px"></div>
@@ -4859,20 +4866,26 @@ function viewEquipe() {
       const team = s.teamId ? teamById(s.teamId) : null;
       const r = rankBySeller[s.id];
       const mine = S.user.sellerId && S.user.sellerId === s.id;
+      const sellerLeads = (d.leads || []).filter((l) => l.sellerId === s.id).length;
+      const sellerSales = (d.sales || []).filter((x) => x.sellerId === s.id && !x.isTest).length;
       return `<article class="record"><div class="record-head">${avatarHtml(s, "lg")}
-        <div class="who"><strong>${esc(s.name)}</strong>
+        <div class="who">${isGestor()
+          ? `<button type="button" class="seller-name-link" data-action="seller-profile" data-id="${esc(s.id)}" title="Ver perfil e leads de ${esc(s.name)}"><strong>${esc(s.name)}</strong></button>`
+          : `<strong>${esc(s.name)}</strong>`}
         <small>${esc(s.email || "")}${s.phone ? " · " + esc(maskPhone(s.phone)) : ""}</small></div></div>
         <div class="record-meta">
           ${team ? `<span class="badge badge-royal">${esc(team.name)}</span>` : `<span class="badge badge-gray">Sem equipe</span>`}
           ${r ? levelBadge(r.level) : ""}
-          ${s.active === false ? `<span class="badge badge-bad">Inativo</span>` : ""}
+          ${s.active === false ? `<span class="badge badge-bad">Desligado${s.deactivatedAt ? " em " + fmtDate(String(s.deactivatedAt).slice(0, 10)) : ""}</span>` : ""}
+          ${isGestor() ? `<span class="badge badge-gray">${plural(sellerLeads, "lead salvo", "leads salvos")} · ${plural(sellerSales, "venda", "vendas")}</span>` : ""}
         </div>
         <dl class="kv"><div><dt>Meta do mês</dt><dd>${fmtMoney(s.goal)}</dd></div>
         <div><dt>Aprovado no mês</dt><dd>${r ? fmtMoney(r.total) + " (" + fmtPct(r.goalPct) + ")" : fmtMoney(0)}</dd></div></dl>
         ${r ? `<div class="progress" role="progressbar" aria-valuenow="${Math.round(pct(r.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Meta de ${esc(s.name)}: ${fmtPct(r.goalPct)} de ${fmtMoney(s.goal)}"><div style="width:${pct(r.goalPct)}%"></div></div>` : ""}
         <div class="record-actions"><span class="spacer"></span>
-          ${isGestor() ? `<button class="btn btn-ghost btn-sm" data-action="edit-seller" data-id="${esc(s.id)}">Editar</button>
-                          <button class="btn btn-danger btn-sm" data-action="delete-seller" data-id="${esc(s.id)}">Excluir</button>`
+          ${isGestor() ? `<button class="btn btn-royal btn-sm" data-action="seller-profile" data-id="${esc(s.id)}">Ver leads</button>
+                          <button class="btn btn-ghost btn-sm" data-action="edit-seller" data-id="${esc(s.id)}">Editar</button>
+                          ${s.active === false ? "" : `<button class="btn btn-danger btn-sm" data-action="deactivate-seller" data-id="${esc(s.id)}">Desligar</button>`}`
             : mine ? `<button class="btn btn-ghost btn-sm" data-action="my-photo" data-id="${esc(s.id)}">Trocar minha foto</button>` : ""}
         </div></article>`;
     }).join("")}</div>`
@@ -4946,7 +4959,7 @@ function sellerFormModal(seller) {
       ${field("Telefone / WhatsApp", `<input id="sf2-phone" data-mask="phone" value="${esc(maskPhone(s.phone))}" placeholder="(94) 99999-9999">`, { id: "sf2-phone" })}
       ${field("Equipe", selectIn("sf2-team", teamOpts), { id: "sf2-team" })}
       ${field("Meta do mês (R$)", moneyIn("sf2-goal", s.goal), { id: "sf2-goal", money: true, help: "Ex.: 500.000,00 para o nível Prata." })}
-      ${field("Situação", selectIn("sf2-active", optionsHtml({ sim: "Ativo", nao: "Inativo" }, s.active === false ? "nao" : "sim")), { id: "sf2-active" })}
+      ${field("Situação", selectIn("sf2-active", optionsHtml({ sim: "Ativo", nao: "Desligado" }, s.active === false ? "nao" : "sim")), { id: "sf2-active", help: "Desligar não apaga nada: perfil, leads, vendas e histórico ficam salvos para recapitulação e redistribuição. Só o login é desativado." })}
       ${photoFieldHtml("sf2-photo", s.photo, "Foto do vendedor")}
     </div><div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
@@ -4959,6 +4972,81 @@ function sellerFormModal(seller) {
     active: val(form, "sf2-active") === "sim", photo: holder.photo
   }), (data) => seller ? put("/api/sellers/" + seller.id, data) : post("/api/sellers", data),
   seller ? "Vendedor atualizado." : "Vendedor cadastrado. Bem-vindo ao time!");
+}
+/* Perfil do vendedor (só gestor): clicar no nome abre todos os leads
+   dele — inclusive desligado, p/ recapitulação futura — e permite
+   redistribuir em lote p/ um vendedor ativo, com registro de origem.
+   Vendas/comissões históricas ficam no vendedor original. */
+function sellerProfileModal(seller) {
+  if (!seller || !isGestor()) return;
+  const d = D();
+  const leads = (d.leads || []).filter((l) => l.sellerId === seller.id);
+  const sales = (d.sales || []).filter((x) => x.sellerId === seller.id && !x.isTest);
+  const approvedTotal = sales.filter((x) => x.status === "aprovada")
+    .reduce((t, x) => t + (Number(x.value) || 0), 0);
+  const targets = (d.sellers || []).filter((x) => x.id !== seller.id && x.active !== false);
+  const leadRows = leads.length ? leads.map((l) => {
+    const hist = Array.isArray(l.sellerHistory) ? l.sellerHistory : [];
+    const last = hist[hist.length - 1];
+    return `<label class="folha-row" style="cursor:pointer">
+      <input type="checkbox" data-redistribute-lead value="${esc(l.id)}" checked
+        aria-label="Selecionar lead ${esc(l.name)} para redistribuir">
+      <span class="who"><strong>${esc(l.name)}</strong>
+        <small>${esc(STAGES[l.stage] || l.stage)} · ${esc(SEGMENTS[l.segment] || l.segment || "")}${l.credit ? " · crédito " + fmtMoney(l.credit) : ""}${l.nextContact ? " · retorno " + fmtDate(l.nextContact) : ""}${last ? " · veio de " + esc(last.fromSellerName || "") : ""}</small></span>
+      <span class="badge badge-gray">${esc(maskPhone(l.phone) || "sem telefone")}</span></label>`;
+  }).join("") : `<p class="muted">Nenhum lead com este vendedor no momento. Os leads que ele já teve e foram redistribuídos guardam o registro de origem no cartão do lead.</p>`;
+  const root = openModal(`Perfil de ${seller.name}`,
+    seller.active === false
+      ? `Desligado${seller.deactivatedAt ? " em " + fmtDate(String(seller.deactivatedAt).slice(0, 10)) : ""} — login desativado, mas perfil, leads, vendas e histórico continuam salvos aqui para recapitulação.`
+      : "Todos os leads deste vendedor, para recapitulação ou redistribuição.",
+    `<div class="bordero-totals">
+       <div><span>Leads salvos</span><strong>${fmtNum(leads.length)}</strong></div>
+       <div><span>Vendas registradas</span><strong>${fmtNum(sales.length)}</strong></div>
+       <div><span>Aprovado (histórico)</span><strong>${fmtMoney(approvedTotal)}</strong></div>
+       <div><span>Situação</span><strong>${seller.active === false ? "Desligado" : "Ativo"}</strong></div>
+     </div>
+     <h3 style="margin:16px 0 8px">Leads de ${esc(seller.name)}</h3>
+     <div class="folha-rows">${leadRows}</div>
+     ${leads.length ? `<div class="form-grid" style="margin-top:16px">
+       ${field("Redistribuir leads selecionados para", selectIn("redistribute-to",
+         `<option value="">Selecione o vendedor ativo</option>` + targets.map((t) =>
+           `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")),
+         { id: "redistribute-to", help: "Só o gestor redistribui. Cada lead guarda o registro de origem (de quem veio, quem redistribuiu e quando). Vendas e comissões históricas ficam no vendedor original." })}
+       ${field("Motivo (opcional)", textIn("redistribute-reason", "", "Ex.: desligamento do vendedor"), { id: "redistribute-reason" })}
+     </div>
+     <label class="small muted" style="display:flex;gap:8px;align-items:center;margin-top:10px">
+       <input type="checkbox" id="redistribute-all" checked> Selecionar todos os leads</label>` : ""}
+     <div id="form-error" style="margin-top:14px"></div>
+     <div class="modal-actions">
+       <button type="button" class="btn btn-ghost" data-close2>Fechar</button>
+       ${leads.length ? `<button type="button" class="btn btn-gold" id="redistribute-go">Redistribuir leads selecionados</button>` : ""}
+     </div>`, { wide: true });
+  $("[data-close2]", root).addEventListener("click", requestCloseModal);
+  const allBox = $("#redistribute-all", root);
+  if (allBox) allBox.addEventListener("change", () => {
+    $$("[data-redistribute-lead]", root).forEach((box) => { box.checked = allBox.checked; });
+  });
+  const go = $("#redistribute-go", root);
+  if (go) go.addEventListener("click", async () => {
+    const toSellerId = val(root, "redistribute-to");
+    const leadIds = $$("[data-redistribute-lead]", root)
+      .filter((box) => box.checked).map((box) => box.value);
+    const errBox = $("#form-error", root);
+    if (!toSellerId) { errBox.innerHTML = `<div class="alert-amber" role="alert"><div>Selecione o vendedor ativo que vai receber os leads.</div></div>`; return; }
+    if (!leadIds.length) { errBox.innerHTML = `<div class="alert-amber" role="alert"><div>Selecione pelo menos um lead para redistribuir.</div></div>`; return; }
+    go.disabled = true; go.textContent = "Redistribuindo…";
+    try {
+      const r = await post(`/api/sellers/${seller.id}/redistribute-leads`, {
+        toSellerId, leadIds, reason: val(root, "redistribute-reason"),
+      });
+      closeModal();
+      await refresh(true);
+      toast(`${plural(r.moved, "lead redistribuído", "leads redistribuídos")} de ${r.fromSellerName} para ${r.toSellerName}, com registro de origem.`);
+    } catch (err) {
+      go.disabled = false; go.textContent = "Redistribuir leads selecionados";
+      errBox.innerHTML = `<div class="alert-amber" role="alert"><div>${esc(err.message || "Não consegui redistribuir. Tente de novo.")}</div></div>`;
+    }
+  });
 }
 function myPhotoModal(seller) {
   const holder = { photo: seller.photo || null };
@@ -5230,11 +5318,17 @@ function bindScreen() {
           break;
         case "new-seller": sellerFormModal(null); break;
         case "edit-seller": sellerFormModal(sellerById(id)); break;
+        case "seller-profile": sellerProfileModal(sellerById(id)); break;
         case "my-photo": myPhotoModal(sellerById(id)); break;
-        case "delete-seller": {
+        case "deactivate-seller": {
           const seller = sellerById(id);
-          confirmModal("Excluir vendedor", `Excluir ${seller ? seller.name : "este vendedor"}? Os leads e vendas dele continuam no CRM.`,
-            "Excluir vendedor", async () => { await del("/api/sellers/" + id); toast("Vendedor excluído."); }, { destructive: true });
+          const leadsCount = (D().leads || []).filter((l) => l.sellerId === id).length;
+          confirmModal("Desligar vendedor",
+            `Desligar ${seller ? seller.name : "este vendedor"}? O login dele é desativado na hora, mas o perfil, os ${plural(leadsCount, "lead salvo", "leads salvos")}, as vendas e todo o histórico continuam no CRM. Depois, clique no nome dele em Equipe para ver os leads e redistribuir para outro vendedor.`,
+            "Desligar vendedor", async () => {
+              await put("/api/sellers/" + id, { active: false });
+              toast("Vendedor desligado. Leads e histórico salvos no perfil dele.");
+            }, { destructive: true });
           break;
         }
         case "new-team": teamFormModal(null); break;
@@ -5289,19 +5383,8 @@ function bindScreen() {
           const periodicitySel = $("[data-commission-periodicity]", card);
           const awardMinEl = $("[data-award-min]", card);
           const awardWageEl = $("[data-award-wage]", card);
-          const awardModeSel = $("[data-award-mode]", card);
-          const awardTiersEl = $("[data-award-tiers]", card);
+          const awardPercentEl = $("[data-award-percent]", card);
           const awardLinearEl = $("[data-award-linear]", card);
-          const tiers = (awardTiersEl ? awardTiersEl.value : "").split(/\n/)
-            .map((line) => line.trim()).filter(Boolean).map((line) => {
-              const parts = line.split("=");
-              return parts.length === 2
-                ? { minSold: parseMoney(parts[0]), amount: parseMoney(parts[1]) } : null;
-            });
-          if (tiers.some((t) => !t || !(t.minSold >= 0) || !(t.amount >= 0))) {
-            toast("Faixas de premiação inválidas. Use uma por linha: vendido no mês = valor total a ganhar.", true);
-            break;
-          }
           el.disabled = true;
           try {
             const r = await put("/api/commission-settings", {
@@ -5310,10 +5393,10 @@ function bindScreen() {
               award: {
                 minSold: awardMinEl && awardMinEl.value ? parseMoney(awardMinEl.value) : null,
                 minimumWage: awardWageEl && awardWageEl.value ? parseMoney(awardWageEl.value) : null,
-                payMode: awardModeSel ? awardModeSel.value : "premiacao_ou_salario",
+                awardPercent: awardPercentEl && awardPercentEl.value
+                  ? parsePercent(awardPercentEl.value) : null,
                 linearBonusPercent: awardLinearEl && awardLinearEl.value
-                  ? parsePercent(awardLinearEl.value) : null,
-                tiers
+                  ? parsePercent(awardLinearEl.value) : null
               },
               schedules
             });

@@ -52,7 +52,7 @@ const TAB_SUB = {
   levantamento: "Levantamento de necessidade: o que o cliente quer, quanto pode e quem decide.",
   vendas: "Fechamento ganho e vendas registradas, aguardando conferência do administrativo ou já aprovadas.",
   administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
-  comissoes: "Comissão de cada venda aprovada, pelo código e pela administradora: a receber, recebida e paga ao vendedor.",
+  comissoes: "Comissão de cada venda aprovada, pela grade da administradora, segmento e código, com parcelas de recebimento previstas, recebidas e pagas.",
   bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
   equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio."
 };
@@ -3659,6 +3659,17 @@ const COMMISSION_STATUS = {
   paga: ["Paga ao vendedor", "badge-ok"],
   cancelada: ["Cancelada", "badge-bad"]
 };
+const INSTALLMENT_STATUS = {
+  prevista: ["Prevista", "badge-warn"],
+  recebida: ["Recebida · a pagar", "badge-royal"],
+  paga: ["Paga ao vendedor", "badge-ok"],
+  cancelada: ["Cancelada", "badge-bad"]
+};
+const COMMISSION_GROUPS = {
+  autos_motos: "Autos / Motos",
+  imovel_pesados: "Imóvel / Pesados",
+  outros: "Outros segmentos (rural e demais)"
+};
 const COMMISSION_BASE_LABEL = { total: "Carta total", liquida: "Carta líquida" };
 const fmtPercent = (v) => v == null ? "—"
   : (Number(v) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 }) + "%";
@@ -3671,44 +3682,86 @@ function parsePercent(text) {
   const n = Number(normalized);
   return Number.isFinite(n) ? n : NaN;
 }
+/* Cronograma digitado: "3,00; 0,10; 0,20" -> [3, 0.1, 0.2]. */
+function parseSchedule(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return [];
+  return raw.split(/[;\s]+/).filter(Boolean).map((part) => parsePercent(part));
+}
+const scheduleInputValue = (list) => (list || []).map(percentInputValue).join("; ");
+const scheduleSum = (list) => Math.round((list || [])
+  .reduce((t, v) => t + (Number(v) || 0), 0) * 10000) / 10000;
 const commissionById = (id) => (D().commissions || []).find((c) => c.id === id) || null;
 function commissionTeamId(c) {
   if (c.teamId) return c.teamId;
   const seller = sellerById(c.sellerId);
   return seller ? seller.teamId : null;
 }
+const commissionGroupOf = (c) => c.segmentGroup
+  || (c.segment === "veiculos" ? "autos_motos"
+    : (c.segment === "imoveis" || c.segment === "pesados") ? "imovel_pesados" : "outros");
 function commissionConfigHtml() {
   const settings = D().commissionSettings || {};
   const adms = D().administradoras || [];
   if (!adms.length) return "";
-  return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Percentuais por administradora e código</h2>
+  return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora, segmento e código</h2>
   <p class="muted" style="margin:-4px 2px 14px">${isGestor()
-    ? "Cadastre o percentual de cada código e a base de cálculo. Em branco = sem percentual: a comissão nasce sem valor até você cadastrar. Salvar recalcula as comissões <strong>a receber</strong>; recebidas e pagas não mudam."
-    : "Percentuais cadastrados pelo gestor. Em branco = ainda sem percentual para aquele código."}</p>
+    ? "Cada código é um cronograma de parcelas de recebimento: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>). A <strong>Promove</strong> já vem com a grade do representante: <strong>4,50% sobre a carta total contratada</strong> em todos os códigos, mudando só o ritmo — código 1 pinga por mais parcelas, código 7 antecipa quase tudo. Outras administradoras começam em branco, com grade própria. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
+    : "Grade cadastrada pelo gestor. Em branco = ainda sem grade para aquele segmento/código."}</p>
   <div class="grid grid-2">${adms.map((adm) => {
-    const cfg = settings[adm.id] || { base: "total", rates: {} };
-    const configured = [1, 2, 3, 4, 5, 6, 7].filter((code) => cfg.rates && cfg.rates[code] != null).length;
+    const cfg = settings[adm.id] || { base: "total", rates: {}, schedules: {} };
+    const schedules = cfg.schedules || {};
+    const configured = Object.keys(COMMISSION_GROUPS).reduce((total, group) =>
+      total + [1, 2, 3, 4, 5, 6, 7].filter((code) =>
+        schedules[group] && (schedules[group][code] || []).length).length, 0);
     return `<section class="card commission-config" data-commission-adm="${esc(adm.id)}">
       <div class="record-head"><div class="who"><strong>${esc(adm.name)}</strong>
-        <small>${configured ? plural(configured, "código com percentual", "códigos com percentual") : "Nenhum percentual cadastrado ainda"}</small></div>
-        ${configured ? `<span class="badge badge-ok">Percentuais ativos</span>` : `<span class="badge badge-warn">⚠ Cadastrar percentuais</span>`}</div>
+        <small>${configured ? plural(configured, "cronograma cadastrado", "cronogramas cadastrados") : "Nenhuma grade cadastrada ainda"}</small></div>
+        ${configured ? `<span class="badge badge-ok">Grade ativa</span>` : `<span class="badge badge-warn">⚠ Cadastrar grade</span>`}</div>
       <div class="field" style="margin-top:14px"><label for="com-base-${esc(adm.id)}">Base de cálculo</label>
         <select id="com-base-${esc(adm.id)}" data-commission-base ${isGestor() ? "" : "disabled"}>
           <option value="total" ${cfg.base !== "liquida" ? "selected" : ""}>Carta total / contratada</option>
           <option value="liquida" ${cfg.base === "liquida" ? "selected" : ""}>Carta líquida (cliente pega)</option>
         </select></div>
-      <div class="commission-rates" role="group" aria-label="Percentuais dos códigos 1 a 7 de ${esc(adm.name)}">
-        ${[1, 2, 3, 4, 5, 6, 7].map((code) => `<div class="field commission-rate">
-          <label for="com-rate-${esc(adm.id)}-${code}">Código ${code} (%)</label>
-          <input id="com-rate-${esc(adm.id)}-${code}" data-rate-code="${code}" inputmode="decimal"
-            value="${esc(percentInputValue(cfg.rates ? cfg.rates[code] : null))}" placeholder="—"
-            ${isGestor() ? "" : "disabled"} aria-label="Percentual do Código ${code} de ${esc(adm.name)}">
-        </div>`).join("")}
-      </div>
+      ${Object.entries(COMMISSION_GROUPS).map(([group, groupLabel]) => `
+      <h4 class="commission-group-title">${esc(groupLabel)}</h4>
+      <div class="commission-rates" role="group" aria-label="Cronogramas dos códigos 1 a 7 de ${esc(adm.name)}, ${esc(groupLabel)}">
+        ${[1, 2, 3, 4, 5, 6, 7].map((code) => {
+          const list = (schedules[group] && schedules[group][code]) || [];
+          return `<div class="field commission-rate">
+          <label for="com-rate-${esc(adm.id)}-${group}-${code}">Código ${code} · parcelas (%)${list.length ? ` · total ${fmtPercent(scheduleSum(list))}` : ""}</label>
+          <input id="com-rate-${esc(adm.id)}-${group}-${code}" data-schedule-group="${group}" data-rate-code="${code}" inputmode="decimal"
+            value="${esc(scheduleInputValue(list))}" placeholder="—"
+            ${isGestor() ? "" : "disabled"} aria-label="Cronograma do Código ${code} de ${esc(adm.name)}, ${esc(groupLabel)}">
+        </div>`;
+        }).join("")}
+      </div>`).join("")}
       ${isGestor() ? `<div class="record-actions"><span class="spacer"></span>
-        <button class="btn btn-gold btn-sm" data-action="commission-settings-save" data-id="${esc(adm.id)}">Salvar percentuais</button></div>` : ""}
+        <button class="btn btn-gold btn-sm" data-action="commission-settings-save" data-id="${esc(adm.id)}">Salvar grade</button></div>` : ""}
     </section>`;
   }).join("")}</div>`;
+}
+function commissionInstallmentsHtml(c) {
+  const list = c.installments || [];
+  if (!list.length) return "";
+  const received = list.filter((i) => i.status === "recebida" || i.status === "paga").length;
+  return `<div class="commission-installments">
+    <p class="small muted" style="margin:11px 0 6px"><strong>Parcelas de recebimento</strong> · ${received} de ${list.length} recebida(s) · ${esc(COMMISSION_GROUPS[commissionGroupOf(c)] || "")}</p>
+    ${list.map((inst) => {
+      const [label, cls] = INSTALLMENT_STATUS[inst.status] || [inst.status, "badge-gray"];
+      return `<div class="installment-row">
+        <div class="who"><strong>${inst.n}ª parcela · ${fmtPercent(inst.percent)} · ${fmtMoney(inst.amount)}</strong>
+          <small>Prevista para ${esc(monthLabel(inst.dueMonth))}${inst.anticipated ? ` · antecipada de ${esc(monthLabel(inst.originalDueMonth))}${inst.anticipationReason ? ": " + esc(inst.anticipationReason) : ""}` : ""}${inst.receivedAt ? " · recebida em " + fmtDate(inst.receivedAt) : ""}${inst.paidAt ? " · paga em " + fmtDate(inst.paidAt) : ""}</small></div>
+        <span class="badge ${cls}">${esc(label)}</span>
+        ${canReview() && c.status !== "cancelada" ? `<span class="installment-actions">
+          ${inst.status === "prevista" ? `<button class="btn btn-royal btn-sm" data-action="commission-receive" data-id="${esc(c.id)}" data-installment="${inst.n}">Marcar recebida</button>` : ""}
+          ${inst.status === "prevista" && isGestor() ? `<button class="btn btn-ghost btn-sm" data-action="commission-anticipate" data-id="${esc(c.id)}" data-installment="${inst.n}">Antecipar</button>` : ""}
+          ${inst.status === "recebida" ? `<button class="btn btn-gold btn-sm" data-action="commission-pay" data-id="${esc(c.id)}" data-installment="${inst.n}">Marcar paga ao vendedor</button>` : ""}
+          ${isGestor() && (inst.status === "recebida" || inst.status === "paga") ? `<button class="btn btn-ghost btn-sm" data-action="commission-undo" data-id="${esc(c.id)}" data-installment="${inst.n}">Desfazer marcação</button>` : ""}
+        </span>` : ""}
+      </div>`;
+    }).join("")}
+  </div>`;
 }
 function commissionCardHtml(c) {
   const lead = leadById(c.leadId);
@@ -3718,44 +3771,44 @@ function commissionCardHtml(c) {
   return `<article class="record">
     <div class="record-head"><div class="who"><strong>${esc((lead && lead.name) || c.clientName || "Cliente")}</strong>
       <small>Vendedor: ${esc(sellerName(c.sellerId))}${team ? " · " + esc(team.name) : ""} · Venda de ${fmtDate(c.saleDate)}</small></div>
-      <span class="money-big" title="Comissão">${c.amount == null ? "Sem valor" : fmtMoney(c.amount)}</span></div>
+      <span class="money-big" title="Comissão total">${c.amount == null ? "Sem valor" : fmtMoney(c.amount)}</span></div>
     <div class="record-meta">
       <span class="badge ${statusCls}">${esc(statusLabel)}</span>
-      <span class="badge badge-dark">${esc(c.administradoraName || (admById(c.administradoraId) || {}).name || "Administradora")} · Grupo ${esc(c.group || "—")} · Cota ${esc(c.quota || "—")}${c.code ? " · " + esc(saleCodeLabel(c.code)) : ""}</span>
+      <span class="badge badge-dark">${esc(c.administradoraName || (admById(c.administradoraId) || {}).name || "Administradora")} · Grupo ${esc(c.group || "—")} · Cota ${esc(c.quota || "—")}${c.code ? " · " + esc(saleCodeLabel(c.code)) : ""} · ${esc(COMMISSION_GROUPS[commissionGroupOf(c)] || "")}</span>
       ${!c.code ? `<span class="badge badge-warn">⚠ Venda sem código</span>` : ""}
-      ${noValue && c.code ? `<span class="badge badge-warn">⚠ Sem percentual cadastrado</span>` : ""}
+      ${noValue && c.code ? `<span class="badge badge-warn">⚠ Sem grade cadastrada</span>` : ""}
     </div>
     <dl class="kv">
       <div><dt>Carta total</dt><dd>${fmtMoney(c.cardTotal)}</dd></div>
       <div><dt>Carta líquida</dt><dd>${c.cardNet == null ? "—" : fmtMoney(c.cardNet)}</dd></div>
       <div><dt>Base de cálculo</dt><dd>${esc(COMMISSION_BASE_LABEL[c.baseType] || "Carta total")}${c.baseValue == null ? "" : " · " + fmtMoney(c.baseValue)}</dd></div>
-      <div><dt>Percentual</dt><dd>${c.percent == null ? "—" : fmtPercent(c.percent)}</dd></div>
+      <div><dt>Percentual total</dt><dd>${c.percent == null ? "—" : fmtPercent(c.percent)}</dd></div>
       ${isGestor() ? `<div><dt>Valor do vendedor</dt><dd>${commissionSellerAmount(c) == null ? "—" : fmtMoney(commissionSellerAmount(c))} <small class="muted">(repasse ${fmtPercent(c.sellerPercent != null ? c.sellerPercent : sellerShareOf(c.sellerId))})</small></dd></div>` : ""}
-      ${c.receivedAt ? `<div><dt>Recebida em</dt><dd>${fmtDate(c.receivedAt)}</dd></div>` : ""}
+      ${c.receivedAt ? `<div><dt>Primeiro recebimento</dt><dd>${fmtDate(c.receivedAt)}</dd></div>` : ""}
       ${c.paidAt ? `<div><dt>Paga ao vendedor em</dt><dd>${fmtDate(c.paidAt)}</dd></div>` : ""}
     </dl>
+    ${commissionInstallmentsHtml(c)}
     ${c.status === "cancelada" && c.cancelReason
       ? `<div class="missing-box" style="margin-top:13px"><strong>Comissão cancelada:</strong> ${esc(c.cancelReason)}</div>` : ""}
     ${isGestor() && (c.isAdjustment || c.manualAmount) && c.adjustmentReason
       ? `<p class="small muted" style="margin:11px 0 0"><strong>${c.isAdjustment ? "Lançamento de diferença" : "Valor ajustado pelo gestor"}:</strong> ${esc(c.adjustmentReason)}</p>` : ""}
     ${noValue ? `<p class="small muted" style="margin:11px 0 0">${c.code
-      ? (isGestor() ? "Cadastre o percentual deste código acima e o valor aparece aqui." : "O gestor ainda não cadastrou o percentual deste código.")
+      ? (isGestor() ? "Cadastre a grade deste segmento/código acima e as parcelas aparecem aqui." : "O gestor ainda não cadastrou a grade deste segmento/código.")
       : "A venda foi aprovada sem código. Edite a venda, informe o código e aprove de novo para calcular."}</p>` : ""}
-    ${canReview() && c.status !== "cancelada" ? `<div class="record-actions"><span class="spacer"></span>
-      ${isGestor() && (c.status === "recebida" || c.status === "paga")
-        ? `<button class="btn btn-ghost btn-sm" data-action="commission-undo" data-id="${esc(c.id)}">Desfazer marcação</button>` : ""}
-      ${c.status === "a_receber" ? `<button class="btn btn-royal btn-sm" data-action="commission-receive" data-id="${esc(c.id)}">Marcar recebida</button>` : ""}
-      ${c.status === "recebida" ? `<button class="btn btn-gold btn-sm" data-action="commission-pay" data-id="${esc(c.id)}">Marcar paga ao vendedor</button>` : ""}
-      ${isGestor() ? `<button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(c.id)}">Ajustar valor</button>` : ""}
+    ${isGestor() && c.status !== "cancelada" ? `<div class="record-actions"><span class="spacer"></span>
+      <button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(c.id)}">Ajustar valor</button>
     </div>` : ""}
   </article>`;
 }
-function commissionMarkModal(commission, kind) {
+function commissionMarkModal(commission, kind, installmentN) {
   const isPay = kind === "pay";
-  const root = openModal(isPay ? "Marcar comissão como paga" : "Marcar comissão como recebida",
+  const inst = installmentN
+    ? (commission.installments || []).find((i) => i.n === Number(installmentN)) : null;
+  const amount = inst ? inst.amount : commission.amount;
+  const root = openModal(isPay ? "Marcar parcela como paga" : "Marcar parcela como recebida",
     isPay
-      ? `Pagar ${commission.amount == null ? "a comissão" : fmtMoney(commission.amount)} para ${sellerName(commission.sellerId)}.`
-      : `Comissão de ${sellerName(commission.sellerId)}${commission.amount == null ? "" : " de " + fmtMoney(commission.amount)} recebida da administradora.`,
+      ? `Pagar ${inst ? `a ${inst.n}ª parcela de ` : ""}${amount == null ? "a comissão" : fmtMoney(amount)} para ${sellerName(commission.sellerId)}.`
+      : `${inst ? `${inst.n}ª parcela de ` : "Comissão de "}${sellerName(commission.sellerId)}${amount == null ? "" : " de " + fmtMoney(amount)} recebida da administradora.`,
     `<form id="commission-mark-form" novalidate><div class="form-grid">
       ${field(isPay ? "Data do pagamento" : "Data do recebimento", dateIn("com-mark-date", todaySP()),
         { id: "com-mark-date", required: true, full: true, help: "Pode ser uma data passada, se o dinheiro entrou antes." })}
@@ -3763,9 +3816,37 @@ function commissionMarkModal(commission, kind) {
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
     <button type="submit" class="btn btn-gold">${isPay ? "Confirmar pagamento" : "Confirmar recebimento"}</button></div></form>`);
   $("[data-cancel]", root).addEventListener("click", requestCloseModal);
-  wireForm("commission-mark-form", (form) => ({ date: val(form, "com-mark-date") }),
+  wireForm("commission-mark-form", (form) => ({
+      date: val(form, "com-mark-date"),
+      ...(inst ? { installment: inst.n } : {})
+    }),
     (data) => post(`/api/commissions/${commission.id}/${kind}`, data),
-    isPay ? "Comissão marcada como paga ao vendedor." : "Comissão marcada como recebida.");
+    isPay ? "Parcela marcada como paga ao vendedor." : "Parcela marcada como recebida.");
+}
+function commissionAnticipateModal(commission, installmentN) {
+  const inst = (commission.installments || []).find((i) => i.n === Number(installmentN));
+  if (!inst) return;
+  const root = openModal("Antecipar parcela de comissão",
+    `${inst.n}ª parcela de ${fmtMoney(inst.amount)} (${fmtPercent(inst.percent)}), prevista para ${monthLabel(inst.dueMonth)}. Antecipar muda o mês previsto no borderô — ex.: parcela embutida no cliente.`,
+    `<form id="commission-anticipate-form" novalidate><div class="form-grid">
+      ${field("Antecipar para o mês", `<input id="ant-month" name="ant-month" type="month" value="${esc(S.month)}">`,
+        { id: "ant-month", required: true, help: "Mês em que a parcela passa a ser prevista no borderô." })}
+      ${field("Motivo da antecipação", `<textarea id="ant-reason" name="ant-reason" rows="3" placeholder="Ex.: parcela embutida no cliente"></textarea>`,
+        { id: "ant-reason", required: true, full: true })}
+    </div><div id="form-error" style="margin-top:16px"></div>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
+    <button type="submit" class="btn btn-gold">Antecipar parcela</button></div></form>`);
+  $("[data-cancel]", root).addEventListener("click", requestCloseModal);
+  wireForm("commission-anticipate-form", (form) => ({
+      month: val(form, "ant-month"), reason: val(form, "ant-reason")
+    }),
+    async (data) => {
+      if (!data.reason) throw new Error("Informe o motivo da antecipação.");
+      const r = await post(`/api/commissions/${commission.id}/installments/${inst.n}/anticipate`, data);
+      invalidateBordero();
+      return r;
+    },
+    "Parcela antecipada com motivo registrado.");
 }
 function viewComissoes() {
   const d = D();
@@ -3786,14 +3867,31 @@ function viewComissoes() {
         || String(b.saleDate || b.createdAt || "").localeCompare(String(a.saleDate || a.createdAt || ""));
     });
   const sum = (rows) => rows.reduce((total, c) => total + (Number(c.amount) || 0), 0);
-  const byStatus = (status) => inScope.filter((c) => c.status === status);
-  const aReceber = byStatus("a_receber"), recebidas = byStatus("recebida"), pagas = byStatus("paga");
-  const semValor = aReceber.filter((c) => c.amount == null).length;
+  /* Cartões do período somam PARCELAS pelo mês previsto (dueMonth). */
+  const periodInstallments = all
+    .filter((c) => c.status !== "cancelada"
+      && (!S.comSeller || c.sellerId === S.comSeller)
+      && (!S.comTeam || commissionTeamId(c) === S.comTeam)
+      && (!S.comAdm || c.administradoraId === S.comAdm)
+      && (!S.comCode || String(c.code || "") === S.comCode))
+    .flatMap((c) => (c.installments || []).map((inst) => ({ c, inst })))
+    .filter(({ inst }) => inst.status !== "cancelada"
+      && (S.comAllMonths || inst.dueMonth === S.month));
+  const instSum = (status) => periodInstallments
+    .filter(({ inst }) => inst.status === status)
+    .reduce((total, { inst }) => total + (Number(inst.amount) || 0), 0);
+  const instCount = (status) => periodInstallments
+    .filter(({ inst }) => inst.status === status).length;
+  const aReceber = inScope.filter((c) => c.status === "a_receber");
+  const semValor = all.filter((c) => c.status !== "cancelada" && c.amount == null
+    && (S.comAllMonths || c.month === S.month)).length;
   const settings = d.commissionSettings || {};
   const admSemPercentual = canReview()
     ? (d.administradoras || []).filter((adm) => {
         const cfg = settings[adm.id];
-        return !cfg || ![1, 2, 3, 4, 5, 6, 7].some((code) => cfg.rates && cfg.rates[code] != null);
+        return !cfg || !Object.keys(COMMISSION_GROUPS).some((group) =>
+          [1, 2, 3, 4, 5, 6, 7].some((code) =>
+            cfg.schedules && cfg.schedules[group] && (cfg.schedules[group][code] || []).length));
       }) : [];
   const ranking = (() => {
     const map = new Map();
@@ -3811,24 +3909,24 @@ function viewComissoes() {
   const hasFilters = S.comSeller || S.comTeam || S.comAdm || S.comCode || S.comStatus || S.comAllMonths;
   return `
   <h2 class="section-title" style="margin-top:2px">${canReview() ? "Comissões da equipe" : "Minhas comissões"} <span class="badge badge-royal">${esc(scopeLabel)}</span></h2>
-  <p class="muted" style="margin:0 2px 16px">A comissão nasce quando o <strong>administrativo aprova a venda</strong>, pelo percentual da administradora e do código sobre a carta total ou líquida. Venda devolvida cancela a comissão com o motivo. Venda de teste não gera comissão.</p>
+  <p class="muted" style="margin:0 2px 16px">A comissão nasce quando o <strong>administrativo aprova a venda</strong>, pela grade da administradora, do segmento e do código, com as parcelas de recebimento previstas mês a mês. Na Promove são <strong>4,50% sobre a carta total contratada</strong>. Venda devolvida cancela a comissão com o motivo. Venda de teste não gera comissão.</p>
   ${admSemPercentual.length ? `<div class="alert-amber" role="alert">${icon("alerta")}
-    <div><strong>Falta cadastrar os percentuais de ${esc(admSemPercentual.map((a) => a.name).join(", "))}</strong>
-    <p>Sem percentual, a comissão nasce sem valor. ${isGestor() ? "Cadastre os percentuais de cada código logo abaixo." : "Peça ao gestor para cadastrar os percentuais de cada código."}</p>
-    ${isGestor() ? `<button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="commission-goto-rates">Cadastrar percentuais</button>` : ""}</div></div>` : ""}
+    <div><strong>Falta cadastrar a grade de ${esc(admSemPercentual.map((a) => a.name).join(", "))}</strong>
+    <p>Sem grade, a comissão nasce sem valor. ${isGestor() ? "Cadastre a grade por segmento e código logo abaixo." : "Peça ao gestor para cadastrar a grade."}</p>
+    ${isGestor() ? `<button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="commission-goto-rates">Cadastrar grade</button>` : ""}</div></div>` : ""}
   <div class="grid grid-4 indicators-grid" aria-label="Resumo de comissões de ${esc(scopeLabel)}">
-    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("relogio")} A receber</div>
-      <div class="kpi-value indicator-money">${fmtMoney(sum(aReceber))}</div>
-      <div class="kpi-sub">${plural(aReceber.length, "comissão", "comissões")}${semValor ? ` · ${plural(semValor, "sem valor", "sem valor")} (percentual a cadastrar)` : ""}</div></div>
-    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("check")} Recebidas</div>
-      <div class="kpi-value indicator-money">${fmtMoney(sum(recebidas) + sum(pagas))}</div>
-      <div class="kpi-sub">${plural(recebidas.length + pagas.length, "comissão recebida", "comissões recebidas")} da administradora</div></div>
+    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("relogio")} A receber no período</div>
+      <div class="kpi-value indicator-money">${fmtMoney(instSum("prevista"))}</div>
+      <div class="kpi-sub">${plural(instCount("prevista"), "parcela prevista", "parcelas previstas")}${semValor ? ` · ${plural(semValor, "comissão sem valor", "comissões sem valor")} (grade a cadastrar)` : ""}</div></div>
+    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("check")} Recebidas no período</div>
+      <div class="kpi-value indicator-money">${fmtMoney(instSum("recebida") + instSum("paga"))}</div>
+      <div class="kpi-sub">${plural(instCount("recebida") + instCount("paga"), "parcela recebida", "parcelas recebidas")} da administradora</div></div>
     <div class="kpi indicator-kpi"><div class="kpi-label">${icon("vendas")} A pagar aos vendedores</div>
-      <div class="kpi-value indicator-money">${fmtMoney(sum(recebidas))}</div>
-      <div class="kpi-sub">${plural(recebidas.length, "comissão aguardando pagamento", "comissões aguardando pagamento")}</div></div>
-    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("meta")} Pagas</div>
-      <div class="kpi-value indicator-money">${fmtMoney(sum(pagas))}</div>
-      <div class="kpi-sub">${plural(pagas.length, "comissão paga", "comissões pagas")} ao vendedor</div></div>
+      <div class="kpi-value indicator-money">${fmtMoney(instSum("recebida"))}</div>
+      <div class="kpi-sub">${plural(instCount("recebida"), "parcela aguardando pagamento", "parcelas aguardando pagamento")}</div></div>
+    <div class="kpi indicator-kpi"><div class="kpi-label">${icon("meta")} Pagas no período</div>
+      <div class="kpi-value indicator-money">${fmtMoney(instSum("paga"))}</div>
+      <div class="kpi-sub">${plural(instCount("paga"), "parcela paga", "parcelas pagas")} ao vendedor</div></div>
   </div>
   ${canReview() ? commissionConfigHtml() : ""}
   <h2 class="section-title">Comissões por venda <span class="badge badge-royal">${fmtNum(listed.length)}</span></h2>
@@ -3983,18 +4081,20 @@ function printBordero() {
     ${g.rows.map((r) => `<tr>
       <td>${esc(r.sellerName)}</td><td>${clienteCell(r)}</td>
       <td>${esc(grupoCota(r))}</td><td>${r.code ? "Código " + r.code : "—"}</td>
+      <td>${r.installment}ª de ${r.installmentCount}${r.anticipated ? " · antecipada" : ""}<br><small>${esc(monthLabel(r.dueMonth))} · ${esc((INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0])}</small></td>
       <td class="num">${cartaCell(r)}</td><td class="num">${fmtPercent(r.percent)}</td>
       <td class="num"><strong>${fmtMoney(r.amount)}</strong></td></tr>`).join("")}
-    <tr class="print-subtotal"><td colspan="4">Subtotal · ${esc(g.sellerName)}</td>
+    <tr class="print-subtotal"><td colspan="5">Subtotal · ${esc(g.sellerName)}</td>
       <td class="num">${fmtMoney(g.cardTotal)}</td><td></td>
       <td class="num">${fmtMoney(g.amount)}</td></tr>`).join("");
   const body = `<table class="print-bordero-table"><thead><tr>
-      <th>Vendedor</th><th>Cliente</th><th>Grupo / Cota</th><th>Código</th>
+      <th>Vendedor</th><th>Cliente</th><th>Grupo / Cota</th><th>Código</th><th>Parcela de comissão</th>
       <th class="num">Carta vendida</th><th class="num">Percentual</th><th class="num">Comissão</th>
     </tr></thead><tbody>${rowsHtml}
-    <tr class="print-total"><td colspan="4">TOTAL GERAL · ${plural(data.totals.count, "venda", "vendas")}</td>
+    <tr class="print-total"><td colspan="5">TOTAL GERAL · ${plural(data.totals.count, "parcela", "parcelas")} · ${plural(data.totals.sales, "venda", "vendas")}</td>
       <td class="num">${fmtMoney(data.totals.cardTotal)}</td><td></td>
-      <td class="num">${fmtMoney(data.totals.amount)}</td></tr></tbody></table>`;
+      <td class="num">${fmtMoney(data.totals.amount)}</td></tr></tbody></table>
+    <p class="print-note">Previstas: ${fmtMoney(data.totals.previstas)} · Recebidas: ${fmtMoney(data.totals.recebidas)} · Pagas: ${fmtMoney(data.totals.pagas)}.</p>`;
   doPrintSheet(printSheetShell("Borderô de Comissões",
     "Comissões a pagar ao representante · Emitido em " + fmtDateTime(new Date().toISOString()),
     [["Representante", `${S.user.name} / SS Capital Prime`],
@@ -4002,7 +4102,7 @@ function printBordero() {
      ["Período", borderoPeriodLabel(S.borAllMonths)]],
     body,
     data.semValorCount
-      ? `${plural(data.semValorCount, "comissão sem percentual ficou", "comissões sem percentual ficaram")} fora deste borderô até o percentual ser cadastrado.`
+      ? `${plural(data.semValorCount, "comissão sem grade ficou", "comissões sem grade ficaram")} fora deste borderô até a grade ser cadastrada.`
       : "Valores conferidos pelo CRM SS Capital Prime a partir das vendas aprovadas pelo administrativo.",
     "Assinatura do representante"));
 }
@@ -4016,15 +4116,16 @@ function printFolha() {
   const rowsHtml = rows.map((r) => `<tr>
       <td>${clienteCell(r)}</td><td>${esc(grupoCota(r))}</td>
       <td>${r.code ? "Código " + r.code : "—"}</td>
+      <td>${r.installment}ª de ${r.installmentCount}</td>
       <td class="num">${cartaCell(r)}</td><td class="num">${fmtPercent(r.percent)}</td>
       <td class="num"><strong>${fmtMoney(r.sellerAmount)}</strong></td>
       <td>${paying ? "A pagar" : "Paga em " + fmtDate(r.paidAt)}</td></tr>`).join("");
   const body = `<table class="print-bordero-table"><thead><tr>
-      <th>Cliente</th><th>Grupo / Cota</th><th>Código</th>
+      <th>Cliente</th><th>Grupo / Cota</th><th>Código</th><th>Parcela</th>
       <th class="num">Carta vendida</th><th class="num">Percentual</th>
       <th class="num">Comissão do vendedor</th><th>Situação</th>
     </tr></thead><tbody>${rowsHtml}
-    <tr class="print-total"><td colspan="5">${paying ? "TOTAL A PAGAR" : "TOTAL PAGO"} · ${plural(rows.length, "comissão", "comissões")}</td>
+    <tr class="print-total"><td colspan="6">${paying ? "TOTAL A PAGAR" : "TOTAL PAGO"} · ${plural(rows.length, "parcela", "parcelas")}</td>
       <td class="num">${fmtMoney(total)}</td><td></td></tr></tbody></table>
     <p class="print-note">${paying
       ? `Declaro que recebi da SS Capital Prime o valor de ${fmtMoney(total)}, referente às comissões acima.`
@@ -4063,26 +4164,36 @@ function downloadBorderoCsv() {
     ["Administradora", data.administradoraName],
     ["Período", borderoPeriodLabel(S.borAllMonths)],
     [],
-    ["Vendedor", "Cliente", "Grupo", "Cota", "Código", "Carta vendida",
-     "Base de cálculo", "Valor da base", "Percentual", "Comissão",
+    ["Vendedor", "Cliente", "Grupo", "Cota", "Código", "Segmento", "Parcela de comissão",
+     "Mês previsto", "Antecipada", "Carta vendida",
+     "Base de cálculo", "Valor da base", "Percentual da parcela", "Percentual total", "Comissão",
      "Repasse do vendedor", "Valor do vendedor", "Situação", "Data da venda"]
   ];
   for (const g of data.groups) {
     for (const r of g.rows) {
       lines.push([r.sellerName, r.clientName + (r.isAdjustment ? " (ajuste de diferença)" : ""),
-        r.group, r.quota, r.code ? "Código " + r.code : "", csvMoney(r.cardTotal),
+        r.group, r.quota, r.code ? "Código " + r.code : "",
+        COMMISSION_GROUPS[r.segmentGroup] || "", `${r.installment} de ${r.installmentCount}`,
+        monthLabel(r.dueMonth), r.anticipated ? "Sim: " + (r.anticipationReason || "") : "",
+        csvMoney(r.cardTotal),
         COMMISSION_BASE_LABEL[r.baseType] || "Carta total", csvMoney(r.baseValue),
-        r.percent == null ? "" : csvMoney(r.percent) + "%", csvMoney(r.amount),
+        r.percent == null ? "" : csvMoney(r.percent) + "%",
+        r.totalPercent == null ? "" : csvMoney(r.totalPercent) + "%", csvMoney(r.amount),
         fmtPercent(r.sellerPercent), csvMoney(r.sellerAmount),
-        (COMMISSION_STATUS[r.status] || [r.status])[0], fmtDate(r.saleDate)]);
+        (INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0], fmtDate(r.saleDate)]);
     }
-    lines.push([`Subtotal · ${g.sellerName}`, "", "", "", "", csvMoney(g.cardTotal),
-      "", "", "", csvMoney(g.amount), "", csvMoney(g.sellerAmount), "", ""]);
+    lines.push([`Subtotal · ${g.sellerName}`, "", "", "", "", "", "", "", "",
+      csvMoney(g.cardTotal), "", "", "", "", csvMoney(g.amount), "",
+      csvMoney(g.sellerAmount), "", ""]);
   }
-  lines.push(["TOTAL GERAL", "", "", "", "", csvMoney(data.totals.cardTotal),
-    "", "", "", csvMoney(data.totals.amount), "", csvMoney(data.totals.sellerAmount), "", ""]);
+  lines.push(["TOTAL GERAL", "", "", "", "", "", "", "", "", csvMoney(data.totals.cardTotal),
+    "", "", "", "", csvMoney(data.totals.amount), "", csvMoney(data.totals.sellerAmount), "", ""]);
+  lines.push(["Previstas", "", "", "", "", "", "", "", "", "", "", "", "", "",
+    csvMoney(data.totals.previstas), "", "", "", ""]);
+  lines.push(["Recebidas", "", "", "", "", "", "", "", "", "", "", "", "", "",
+    csvMoney(data.totals.recebidas), "", "", "", ""]);
   if (data.semValorCount) lines.push([],
-    [`Aviso: ${data.semValorCount} comissão(ões) sem percentual ficaram fora do borderô.`]);
+    [`Aviso: ${data.semValorCount} comissão(ões) sem grade ficaram fora do borderô.`]);
   downloadCsv(`bordero-ss-capital-prime-${S.borAllMonths ? "todos-os-meses" : S.month}.csv`, lines);
   toast("Planilha do borderô baixada.");
 }
@@ -4091,10 +4202,10 @@ function payAllModal() {
   const folha = S.folhaData;
   if (!folha || !folha.aPagar.length) { toast("Nenhuma comissão recebida aguardando pagamento nesta folha.", true); return; }
   const root = openModal("Marcar todas como pagas",
-    `Pagar ${fmtMoney(folha.totals.aPagar)} para ${folha.seller.name} (${plural(folha.aPagar.length, "comissão recebida", "comissões recebidas")}).`,
+    `Pagar ${fmtMoney(folha.totals.aPagar)} para ${folha.seller.name} (${plural(folha.aPagar.length, "parcela recebida", "parcelas recebidas")}).`,
     `<form id="pay-all-form" novalidate><div class="form-grid">
       ${field("Data do pagamento", dateIn("pay-all-date", todaySP()),
-        { id: "pay-all-date", required: true, full: true, help: "Todas as comissões da folha recebem esta data." })}
+        { id: "pay-all-date", required: true, full: true, help: "Todas as parcelas da folha recebem esta data." })}
     </div><div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
     <button type="submit" class="btn btn-gold">Confirmar pagamento</button></div></form>`);
@@ -4167,8 +4278,8 @@ function viewBordero() {
   const loading = !data || S.borderoKey !== borderoQueryString()
     || (folhaSellerId() && S.folhaKey !== folhaQueryString());
   const semValorAviso = data && data.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
-    <div><strong>${plural(data.semValorCount, "comissão sem percentual ficou", "comissões sem percentual ficaram")} fora do borderô</strong>
-    <p>Cadastre o percentual do código na aba Comissões e ela entra no próximo borderô: ${esc(data.semValor.map((r) => `${r.clientName} (${r.sellerName}${r.code ? ", Código " + r.code : ", sem código"})`).join("; "))}.</p></div></div>` : "";
+    <div><strong>${plural(data.semValorCount, "comissão sem grade ficou", "comissões sem grade ficaram")} fora do borderô</strong>
+    <p>Cadastre a grade do segmento/código na aba Comissões e ela entra no próximo borderô: ${esc(data.semValor.map((r) => `${r.clientName} (${r.sellerName}${r.code ? ", Código " + r.code : ", sem código"})`).join("; "))}.</p></div></div>` : "";
   return `
   <h2 class="section-title" style="margin-top:2px">Borderô <span class="badge badge-royal">Só o gestor</span></h2>
   <p class="muted" style="margin:0 2px 16px">Borderô para a empresa pagar você como representante e folha de pagamento dos vendedores.
@@ -4178,7 +4289,7 @@ function viewBordero() {
     <button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="bordero-retry">Tentar de novo</button></div></div>` : ""}
   <section class="card bordero-card" aria-label="Borderô da empresa">
     <h3>Borderô da empresa</h3>
-    <p class="hint">Comissões com valor e não canceladas do período filtrado, com subtotal por vendedor e total geral.</p>
+    <p class="hint">Parcelas de comissão previstas e recebidas com vencimento no período filtrado, com subtotal por vendedor e total geral.</p>
     <div class="toolbar commission-filters" aria-label="Filtros do borderô">
       <select class="select-pill" id="bor-month-scope" aria-label="Filtrar borderô por mês">
         <option value="mes" ${S.borAllMonths ? "" : "selected"}>${esc(monthLabel(S.month))}</option>
@@ -4202,13 +4313,15 @@ function viewBordero() {
     ${loading ? `<p class="muted">Carregando o borderô…</p>` : data && data.rows.length ? `
       <div class="bordero-totals">
         <div><span>Cartas vendidas</span><strong>${fmtMoney(data.totals.cardTotal)}</strong></div>
-        <div><span>Comissão total</span><strong>${fmtMoney(data.totals.amount)}</strong></div>
+        <div><span>Comissão do período</span><strong>${fmtMoney(data.totals.amount)}</strong></div>
+        <div><span>Previstas</span><strong>${fmtMoney(data.totals.previstas)}</strong></div>
+        <div><span>Recebidas</span><strong>${fmtMoney(data.totals.recebidas)}</strong></div>
         <div><span>Parte dos vendedores</span><strong>${fmtMoney(data.totals.sellerAmount)}</strong></div>
-        <div><span>Vendas</span><strong>${fmtNum(data.totals.count)}</strong></div>
+        <div><span>Parcelas · vendas</span><strong>${fmtNum(data.totals.count)} · ${fmtNum(data.totals.sales)}</strong></div>
       </div>
       <div class="bordero-groups">${data.groups.map((g) => `
         <div class="bordero-group"><strong>${esc(g.sellerName)}</strong>
-          <span>${plural(g.rows.length, "venda", "vendas")} · cartas ${fmtMoney(g.cardTotal)} · comissão <strong>${fmtMoney(g.amount)}</strong></span></div>`).join("")}
+          <span>${plural(g.rows.length, "parcela", "parcelas")} · ${plural(g.sales, "venda", "vendas")} · cartas ${fmtMoney(g.cardTotal)} · previstas ${fmtMoney(g.previstas)} · recebidas ${fmtMoney(g.recebidas)} · comissão <strong>${fmtMoney(g.amount)}</strong></span></div>`).join("")}
       </div>` : `<p class="muted">Nenhuma comissão com valor neste filtro. Aprove uma venda e cadastre os percentuais para o borderô nascer.</p>`}
     <div class="record-actions">
       <button class="btn btn-gold btn-sm" data-action="bordero-print" ${!data || !data.rows.length ? "disabled" : ""}>Imprimir / PDF do borderô</button>
@@ -4217,7 +4330,7 @@ function viewBordero() {
   </section>
   <section class="card bordero-card" aria-label="Folha de pagamento por vendedor">
     <h3>Folha de pagamento por vendedor</h3>
-    <p class="hint">Comissões já recebidas da administradora aguardando pagamento, com recibo para o vendedor assinar.</p>
+    <p class="hint">Parcelas já recebidas da administradora aguardando pagamento ao vendedor, com recibo para assinar. O repasse já está refletido no valor.</p>
     <div class="toolbar commission-filters" aria-label="Folha: vendedor e período">
       ${d.sellers.length ? `<select class="select-pill" id="pay-seller" aria-label="Vendedor da folha">${sellerOptions(folhaSellerId(), "Selecione o vendedor")}</select>` : ""}
       <select class="select-pill" id="pay-month-scope" aria-label="Período da folha">
@@ -4227,8 +4340,8 @@ function viewBordero() {
     </div>
     ${loading ? `<p class="muted">Carregando a folha…</p>` : folha ? `
       ${folha.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
-        <div><strong>${plural(folha.semValorCount, "comissão sem percentual", "comissões sem percentual")} fora da folha</strong>
-        <p>Cadastre o percentual do código na aba Comissões para ela entrar no pagamento.</p></div></div>` : ""}
+        <div><strong>${plural(folha.semValorCount, "comissão sem grade", "comissões sem grade")} fora da folha</strong>
+        <p>Cadastre a grade do segmento/código na aba Comissões para ela entrar no pagamento.</p></div></div>` : ""}
       <div class="bordero-totals">
         <div><span>Total a pagar</span><strong>${fmtMoney(folha.totals.aPagar)}</strong></div>
         <div><span>Já pago no período</span><strong>${fmtMoney(folha.totals.pagas)}</strong></div>
@@ -4237,9 +4350,9 @@ function viewBordero() {
       </div>
       ${folha.aPagar.length ? `<div class="folha-rows">${folha.aPagar.map((r) => `
         <div class="folha-row"><div class="who"><strong>${esc(r.clientName)}${r.isAdjustment ? " · ajuste de diferença" : ""}</strong>
-          <small>${esc(grupoCota(r))}${r.code ? " · Código " + r.code : ""} · carta ${fmtMoney(r.cardTotal)} · ${fmtPercent(r.percent)}</small></div>
+          <small>${esc(grupoCota(r))}${r.code ? " · Código " + r.code : ""} · ${r.installment}ª de ${r.installmentCount} · prevista ${esc(monthLabel(r.dueMonth))} · carta ${fmtMoney(r.cardTotal)} · ${fmtPercent(r.percent)}</small></div>
           <strong>${fmtMoney(r.sellerAmount)}</strong>
-          <button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(r.id)}">Ajustar valor</button></div>`).join("")}
+          <button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(r.commissionId)}">Ajustar valor</button></div>`).join("")}
       </div>` : `<p class="muted">Nada a pagar para ${esc(folha.seller.name)} neste período${folha.pagas.length ? " — o recibo abaixo reimprime as comissões já pagas" : ""}.</p>`}
       <div class="record-actions">
         <button class="btn btn-gold btn-sm" data-action="folha-print" ${!folha.aPagar.length && !folha.pagas.length ? "disabled" : ""}>Imprimir / PDF do recibo</button>
@@ -4780,40 +4893,51 @@ function bindScreen() {
         case "commission-settings-save": {
           const card = document.querySelector(`[data-commission-adm="${CSS.escape(id)}"]`);
           if (!card) break;
-          const rates = {};
+          const schedules = {};
           let invalid = null;
-          $$("[data-rate-code]", card).forEach((input) => {
+          $$("[data-schedule-group]", card).forEach((input) => {
+            const group = input.dataset.scheduleGroup;
             const code = input.dataset.rateCode;
-            const value = parsePercent(input.value);
-            if (Number.isNaN(value) || (value !== null && (value < 0 || value > 100))) {
-              invalid = code;
-            } else rates[code] = value;
+            const list = parseSchedule(input.value);
+            if (list.some((v) => Number.isNaN(v) || v < 0 || v > 100)
+              || scheduleSum(list) > 100 || list.length > 36) {
+              invalid = `Código ${code} (${COMMISSION_GROUPS[group]})`;
+            } else {
+              if (!schedules[group]) schedules[group] = {};
+              schedules[group][code] = list;
+            }
           });
           if (invalid) {
-            toast(`Percentual do Código ${invalid} inválido. Use um número de 0 a 100, ex.: 2,5.`, true);
+            toast(`Cronograma do ${invalid} inválido. Use percentuais separados por ponto e vírgula, somando até 100%, ex.: 3,00; 0,10; 0,20.`, true);
             break;
           }
           const baseSel = $("[data-commission-base]", card);
           el.disabled = true;
           try {
             const r = await put("/api/commission-settings", {
-              administradoraId: id, base: baseSel ? baseSel.value : "total", rates
+              administradoraId: id, base: baseSel ? baseSel.value : "total", schedules
             });
+            invalidateBordero();
             await refresh(true);
-            toast("Percentuais salvos." + (r && r.recalculated
-              ? ` ${plural(r.recalculated, "comissão a receber recalculada", "comissões a receber recalculadas")}.`
+            toast("Grade salva." + (r && r.recalculated
+              ? ` ${plural(r.recalculated, "comissão recalculada", "comissões recalculadas")} nas parcelas previstas.`
               : ""));
           } finally { el.disabled = false; }
           break;
         }
         case "commission-receive": {
           const commission = commissionById(id);
-          if (commission) commissionMarkModal(commission, "receive");
+          if (commission) commissionMarkModal(commission, "receive", el.dataset.installment);
           break;
         }
         case "commission-pay": {
           const commission = commissionById(id);
-          if (commission) commissionMarkModal(commission, "pay");
+          if (commission) commissionMarkModal(commission, "pay", el.dataset.installment);
+          break;
+        }
+        case "commission-anticipate": {
+          const commission = commissionById(id);
+          if (commission) commissionAnticipateModal(commission, el.dataset.installment);
           break;
         }
         case "bordero-print": printBordero(); break;
@@ -4842,12 +4966,18 @@ function bindScreen() {
         }
         case "commission-undo": {
           const commission = commissionById(id);
+          const instN = el.dataset.installment ? Number(el.dataset.installment) : null;
+          const inst = commission && instN
+            ? (commission.installments || []).find((i) => i.n === instN) : null;
           confirmModal("Desfazer marcação",
-            commission && commission.status === "paga"
-              ? `Voltar a comissão de ${sellerName(commission.sellerId)} para “recebida, a pagar ao vendedor”?`
-              : `Voltar a comissão de ${commission ? sellerName(commission.sellerId) : ""} para “a receber”?`,
+            inst
+              ? `Voltar a ${inst.n}ª parcela de ${sellerName(commission.sellerId)} para “${inst.status === "paga" ? "recebida, a pagar ao vendedor" : "prevista"}”?`
+              : commission && commission.status === "paga"
+                ? `Voltar a comissão de ${sellerName(commission.sellerId)} para “recebida, a pagar ao vendedor”?`
+                : `Voltar a comissão de ${commission ? sellerName(commission.sellerId) : ""} para “a receber”?`,
             "Desfazer marcação", async () => {
-              await post(`/api/commissions/${id}/undo`, {});
+              await post(`/api/commissions/${id}/undo`, instN ? { installment: instN } : {});
+              invalidateBordero();
               toast("Marcação desfeita.");
             });
           break;

@@ -165,10 +165,10 @@ function emptyDb() {
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
     celebrations: [], celebrationSeq: 0,
-    /* Comissões: percentual por administradora + código 1–7 e base de
-     * cálculo (carta total ou líquida) são cadastrados pelo gestor —
-     * NENHUM percentual real vem inventado; sem cadastro, a comissão
-     * nasce "a receber" sem valor, aguardando o percentual. */
+    /* Comissões: grade por administradora + segmento + código 1–7, com
+     * cronograma de parcelas de recebimento. A grade da Promove (4,50%
+     * sobre a carta total contratada, confirmada pelo Flavio) vem
+     * cadastrada e editável; outras administradoras começam em branco. */
     commissions: [], commissionSettings: {},
   };
 }
@@ -797,70 +797,164 @@ function assertNoDuplicateSale(sale) {
 
 // --------------------------------------------------------------- comissões
 /**
- * Módulo de Comissões (desenho aprovado pelo Flavio em 2026-12-12,
- * modelado da parte de comissões do Áurea sem copiar regra nenhuma):
- * - Percentual editável pelo gestor por administradora + código 1–7
- *   (cada código é uma comissão diferente). Começa em branco: nenhum
- *   percentual real é inventado pelo sistema.
- * - Base de cálculo por administradora: carta total ou carta líquida.
- * - A comissão nasce quando o administrativo aprova a venda, com status
- *   a receber → recebida → paga ao vendedor. Venda devolvida, ou venda
- *   aprovada editada (volta para conferência), cancela a comissão com
- *   motivo; ao aprovar de novo, nasce uma comissão nova.
- * - Venda de teste NUNCA gera comissão.
- * - Mudar percentual/base recalcula só as comissões "a receber";
- *   recebida/paga é dinheiro que já se moveu e fica congelada.
+ * Módulo de Comissões — grade por administradora + segmento + código.
+ * - Promove: grade confirmada pelo Flavio em 2026-12-12 (planilha do
+ *   representante): 4,50% sobre a CARTA TOTAL CONTRATADA em todos os
+ *   códigos; o que muda é o cronograma de recebimento por segmento
+ *   (Autos/Motos x Imóvel/Pesados) — código 1 pinga por mais parcelas,
+ *   código 7 antecipa quase tudo na 1ª. Grade editável pelo gestor.
+ * - Outras administradoras: grade própria editável, começando em branco
+ *   (nenhum percentual inventado); sem grade, comissão nasce sem valor.
+ * - A comissão nasce na aprovação com as parcelas de recebimento
+ *   previstas (1ª no mês da venda, seguintes mês a mês). Cada parcela
+ *   é marcada recebida/paga individualmente; parcela prevista pode ser
+ *   ANTECIPADA manualmente pelo gestor, com motivo (ex.: parcela
+ *   embutida no cliente), mudando o mês previsto no borderô.
+ * - Venda devolvida/editada cancela a comissão com motivo; reaprovar
+ *   cria outra. Venda de teste NUNCA gera comissão.
+ * - Mudar a grade recalcula só parcelas previstas (recebida/paga é
+ *   dinheiro que já se moveu e fica congelada).
  */
 const COMMISSION_BASES = ['total', 'liquida'];
+const COMMISSION_GROUPS = ['autos_motos', 'imovel_pesados', 'outros'];
 const round2 = (v) => Math.round(numOr(v, 0) * 100) / 100;
+const round4 = (v) => Math.round(numOr(v, 0) * 10000) / 10000;
 
-/** Configuração sã mesmo vinda de banco antigo/adulterado. */
+/* Grade Promove do representante (aba "VIP SL" da planilha do Flavio):
+ * percentuais por parcela de comissão; cada código soma 4,50%. */
+const PROMOVE_GRADE = {
+  autos_motos: {
+    1: [0.5, 0.2, 0.2, 0.55, 0.65, 0.6, 0.6, 0.6, 0.6],
+    2: [2, 0.2, 0.3, 0.4, 0.4, 0.4, 0.4, 0.4],
+    3: [2.5, 0.2, 0.2, 0.3, 0.4, 0.5, 0.4],
+    4: [3, 0.1, 0.2, 0.3, 0.5, 0.4],
+    5: [3.5, 0.1, 0.2, 0.3, 0.4],
+    6: [4, 0.2, 0.3],
+    7: [4.2, 0.1, 0.2],
+  },
+  imovel_pesados: {
+    1: [0.5, 0.1, 0.1, 0.1, 0.2, 0.2, 0.25, 0.3, 0.3, 0.35, 0.35, 0.35, 0.4, 0.4, 0.3, 0.3],
+    2: [2, 0.1, 0.1, 0.1, 0.15, 0.1, 0.15, 0.15, 0.2, 0.3, 0.45, 0.45, 0.25],
+    3: [2.5, 0.1, 0.2, 0.2, 0.2, 0.2, 0.2, 0.3, 0.35, 0.25],
+    4: [3, 0.1, 0.2, 0.2, 0.2, 0.2, 0.35, 0.25],
+    5: [3.5, 0.1, 0.2, 0.1, 0.2, 0.2, 0.2],
+    6: [4, 0.1, 0.1, 0.1, 0.1, 0.1],
+    7: [4.2, 0.1, 0.1, 0.05, 0.05],
+  },
+  outros: { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] },
+};
+const blankSchedules = () => Object.fromEntries(COMMISSION_GROUPS.map((g) => [
+  g, Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((c) => [c, []])),
+]));
+const cloneSchedules = (src) => JSON.parse(JSON.stringify(src));
+const isPromoveAdm = (adm) => !!adm && /promove/i.test(str(adm.name));
+/** Segmento da venda -> grupo da grade. Rural/outros: grade própria. */
+function commissionGroupForSegment(segment) {
+  if (segment === 'veiculos') return 'autos_motos';
+  if (segment === 'imoveis' || segment === 'pesados') return 'imovel_pesados';
+  return 'outros';
+}
+function normalizeScheduleList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const v of raw.slice(0, 36)) {
+    const n = num(v);
+    if (n === null || n < 0 || n > 100) return [];
+    out.push(round4(n));
+  }
+  while (out.length && out[out.length - 1] === 0) out.pop();
+  if (out.reduce((t, v) => t + v, 0) > 100.0001) return [];
+  return out;
+}
+function normalizeSchedules(raw) {
+  const out = blankSchedules();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const group of COMMISSION_GROUPS) {
+    const g = raw[group];
+    if (!g || typeof g !== 'object' || Array.isArray(g)) continue;
+    for (let code = 1; code <= 7; code++) out[group][code] = normalizeScheduleList(g[code]);
+  }
+  return out;
+}
+const scheduleSum = (list) => round4((list || []).reduce((t, v) => t + (Number(v) || 0), 0));
+const schedulesHaveAny = (schedules) => COMMISSION_GROUPS.some((g) =>
+  [1, 2, 3, 4, 5, 6, 7].some((c) => schedules[g][c].length > 0));
+
+/** Configuração sã mesmo vinda de banco antigo/adulterado. Promove sem
+ *  grade salva recebe a grade confirmada; grade salva (mesmo vazia, se
+ *  o gestor apagou) é respeitada. Rates antigas viram parcela única. */
 function normalizeCommissionSettings(raw) {
   const out = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [admId, cfg] of Object.entries(raw)) {
-    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+  const adms = (typeof db !== 'undefined' && db && Array.isArray(db.administradoras))
+    ? db.administradoras : [];
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const ids = new Set([...Object.keys(source), ...adms.map((a) => a.id)]);
+  for (const admId of ids) {
+    const cfg = source[admId];
+    const adm = adms.find((a) => a.id === admId);
+    if ((!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) && !isPromoveAdm(adm)) continue;
+    const safe = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+    let schedules;
+    if (safe.schedules !== undefined) {
+      schedules = normalizeSchedules(safe.schedules);
+    } else if (isPromoveAdm(adm)) {
+      schedules = cloneSchedules(PROMOVE_GRADE);
+    } else {
+      schedules = blankSchedules();
+      const rawRates = safe.rates && typeof safe.rates === 'object' && !Array.isArray(safe.rates)
+        ? safe.rates : {};
+      for (let code = 1; code <= 7; code++) {
+        const n = num(rawRates[code]);
+        if (n !== null && n > 0 && n <= 100) {
+          for (const group of COMMISSION_GROUPS) schedules[group][code] = [round4(n)];
+        }
+      }
+    }
+    /* rates = total por código (compatibilidade/tela): primeiro grupo
+     * com grade; na Promove todos somam 4,50%. */
     const rates = {};
-    const rawRates = cfg.rates && typeof cfg.rates === 'object' && !Array.isArray(cfg.rates)
-      ? cfg.rates : {};
     for (let code = 1; code <= 7; code++) {
-      const n = num(rawRates[code]);
-      rates[code] = n !== null && n > 0 && n <= 100
-        ? Math.round(n * 10000) / 10000 : null;
+      const sums = COMMISSION_GROUPS.map((g) => scheduleSum(schedules[g][code]))
+        .filter((v) => v > 0);
+      rates[code] = sums.length ? sums[0] : null;
     }
     out[admId] = {
-      base: COMMISSION_BASES.includes(cfg.base) ? cfg.base : 'total',
-      rates,
+      base: COMMISSION_BASES.includes(safe.base) ? safe.base : 'total',
+      rates, schedules,
     };
   }
   return out;
 }
 function commissionConfigFor(administradoraId) {
-  const cfg = administradoraId && db.commissionSettings
-    ? db.commissionSettings[administradoraId] : null;
-  if (cfg) return cfg;
+  const settings = normalizeCommissionSettings(db.commissionSettings);
+  if (administradoraId && settings[administradoraId]) return settings[administradoraId];
   return {
     base: 'total',
     rates: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null },
+    schedules: blankSchedules(),
   };
 }
-/** Percentual/base/valor da comissão de uma venda, pela configuração atual.
- *  Sem código ou sem percentual cadastrado: percent/amount null (a tela
- *  avisa para o gestor cadastrar), nunca um número inventado. */
+/** Percentual total/cronograma/valor da comissão de uma venda. Sem
+ *  código ou sem grade para o segmento: percent/amount null. */
 function commissionCalc(sale) {
   const cfg = commissionConfigFor(sale.administradoraId);
   const cardTotal = round2(sale.value);
   const cardNet = sale.netCredit !== null && sale.netCredit !== undefined
     ? round2(sale.netCredit) : autoNetCredit(sale);
   const baseValue = cfg.base === 'liquida' ? cardNet : cardTotal;
-  const percent = sale.code ? cfg.rates[sale.code] : null;
-  const amount = percent !== null && percent !== undefined && baseValue !== null
+  const segmentGroup = commissionGroupForSegment(sale.segment);
+  const schedule = sale.code
+    ? (cfg.schedules[segmentGroup][sale.code] || []) : [];
+  const percent = schedule.length ? scheduleSum(schedule) : null;
+  const amount = percent !== null && baseValue !== null
     ? round2(baseValue * percent / 100) : null;
-  return { baseType: cfg.base, baseValue, cardTotal, cardNet, percent, amount };
+  return {
+    baseType: cfg.base, baseValue, cardTotal, cardNet, percent, amount,
+    segmentGroup, schedule: [...schedule],
+  };
 }
 /** Repasse do vendedor: percentual da comissão total que vai para ele,
- *  editável pelo gestor por vendedor. Em branco = 100% (comportamento
- *  original: o vendedor recebe a comissão inteira). */
+ *  editável pelo gestor por vendedor. Em branco = 100%. */
 function sellerSharePercent(sellerId) {
   const seller = db.sellers.find((x) => x.id === sellerId);
   const n = seller ? num(seller.commissionSharePercent) : null;
@@ -870,13 +964,103 @@ function sellerAmountFor(amount, sellerId) {
   if (amount === null || amount === undefined) return null;
   return round2(amount * sellerSharePercent(sellerId) / 100);
 }
-/** Completa sellerPercent/sellerAmount de comissão (nova ou antiga). */
+/** Parcelas de recebimento previstas a partir do cronograma. A última
+ *  absorve o arredondamento p/ somar exatamente o total. */
+function buildInstallments(calc, sellerId, saleMonth, existing) {
+  if (!calc.schedule || !calc.schedule.length || calc.amount === null) return [];
+  const prev = new Map((existing || []).map((i) => [i.n, i]));
+  const sellerTotal = sellerAmountFor(calc.amount, sellerId);
+  const list = calc.schedule.map((percent, idx) => {
+    const n = idx + 1;
+    const old = prev.get(n);
+    const frozen = old && (old.status === 'recebida' || old.status === 'paga');
+    return {
+      n, percent,
+      amount: frozen ? old.amount : round2(calc.baseValue * percent / 100),
+      sellerAmount: frozen ? old.sellerAmount
+        : sellerAmountFor(round2(calc.baseValue * percent / 100), sellerId),
+      dueMonth: old && old.anticipated ? old.dueMonth
+        : (isMonthStr(saleMonth) ? shiftMonth(saleMonth, idx) : saleMonth || ''),
+      status: old ? old.status : 'prevista',
+      receivedAt: old ? old.receivedAt || null : null,
+      receivedBy: old ? old.receivedBy || null : null,
+      paidAt: old ? old.paidAt || null : null,
+      paidBy: old ? old.paidBy || null : null,
+      anticipated: !!(old && old.anticipated),
+      originalDueMonth: old ? old.originalDueMonth || null : null,
+      anticipationReason: old ? old.anticipationReason || '' : '',
+      anticipatedAt: old ? old.anticipatedAt || null : null,
+      anticipatedBy: old ? old.anticipatedBy || null : null,
+    };
+  });
+  /* Parcelas antigas já recebidas/pagas fora do cronograma novo ficam. */
+  for (const old of existing || []) {
+    if ((old.status === 'recebida' || old.status === 'paga')
+      && !list.some((i) => i.n === old.n)) list.push({ ...old });
+  }
+  list.sort((a, b) => a.n - b.n);
+  const adjustable = list.filter((i) => i.status === 'prevista');
+  if (adjustable.length) {
+    const diff = round2(calc.amount - list.reduce((t, i) => t + (Number(i.amount) || 0), 0));
+    const last = adjustable[adjustable.length - 1];
+    last.amount = round2(last.amount + diff);
+    if (sellerTotal !== null) {
+      const sDiff = round2(sellerTotal
+        - list.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0));
+      last.sellerAmount = round2((Number(last.sellerAmount) || 0) + sDiff);
+    }
+  }
+  return list;
+}
+/** Status geral a partir das parcelas + totais somados delas. */
+function syncCommissionFromInstallments(commission) {
+  const list = Array.isArray(commission.installments) ? commission.installments : [];
+  if (!list.length) return commission;
+  commission.amount = round2(list.reduce((t, i) => t + (Number(i.amount) || 0), 0));
+  commission.sellerAmount = list.some((i) => i.sellerAmount === null || i.sellerAmount === undefined)
+    ? null : round2(list.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0));
+  if (commission.status === 'cancelada') return commission;
+  const active = list.filter((i) => i.status !== 'cancelada');
+  const receivedDates = active.filter((i) => i.receivedAt).map((i) => i.receivedAt).sort();
+  commission.receivedAt = receivedDates[0] || null;
+  if (active.length && active.every((i) => i.status === 'paga')) {
+    commission.status = 'paga';
+    commission.paidAt = active.map((i) => i.paidAt).filter(Boolean).sort().pop() || commission.paidAt;
+  } else if (active.some((i) => i.status === 'recebida' || i.status === 'paga')) {
+    commission.status = 'recebida';
+    commission.paidAt = null;
+  } else {
+    commission.status = 'a_receber';
+    commission.paidAt = null;
+  }
+  return commission;
+}
+/** Completa sellerPercent/sellerAmount e parcelas de comissão antiga
+ *  (sem cronograma: parcela única no mês da venda, pelo status). */
 function withSellerShare(commission) {
+  if (commission.sellerPercent === undefined) {
+    commission.sellerPercent = sellerSharePercent(commission.sellerId);
+  }
+  if (!Array.isArray(commission.installments) || !commission.installments.length) {
+    if (commission.amount !== null && commission.amount !== undefined
+      && commission.status !== 'cancelada') {
+      const status = commission.status === 'paga' ? 'paga'
+        : commission.status === 'recebida' ? 'recebida' : 'prevista';
+      commission.installments = [{
+        n: 1, percent: commission.percent ?? null, amount: commission.amount,
+        sellerAmount: commission.sellerAmount ?? sellerAmountFor(commission.amount, commission.sellerId),
+        dueMonth: commission.month || '', status,
+        receivedAt: commission.receivedAt || null, receivedBy: commission.receivedBy || null,
+        paidAt: commission.paidAt || null, paidBy: commission.paidBy || null,
+        anticipated: false, originalDueMonth: null, anticipationReason: '',
+        anticipatedAt: null, anticipatedBy: null,
+      }];
+    } else if (!Array.isArray(commission.installments)) {
+      commission.installments = [];
+    }
+  }
   if (commission.sellerAmount === undefined || commission.sellerAmount === null) {
-    commission.sellerPercent = sellerSharePercent(commission.sellerId);
     commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
-  } else if (commission.sellerPercent === undefined) {
-    commission.sellerPercent = sellerSharePercent(commission.sellerId);
   }
   return commission;
 }
@@ -895,6 +1079,71 @@ function commissionSnapshot(sale) {
     month: str(sale.date).slice(0, 7),
   };
 }
+/** Aplica calc+parcelas numa comissão (nova ou recalculada), respeitando
+ *  ajuste manual do gestor e parcelas já recebidas/pagas. */
+function applyCommissionCalc(commission, sale) {
+  const calc = commissionCalc(sale);
+  const allFrozen = Array.isArray(commission.installments)
+    && commission.installments.length > 0
+    && commission.installments.every((i) => i.status === 'recebida' || i.status === 'paga');
+  const frozenHead = allFrozen ? {
+    percent: commission.percent, baseType: commission.baseType,
+    baseValue: commission.baseValue, schedule: commission.schedule,
+    segmentGroup: commission.segmentGroup,
+  } : null;
+  Object.assign(commission, commissionSnapshot(sale), calc);
+  if (frozenHead) Object.assign(commission, frozenHead);
+  commission.sellerPercent = sellerSharePercent(commission.sellerId);
+  commission.installments = buildInstallments(
+    calc, commission.sellerId, commission.month, commission.installments);
+  if (commission.manualAmount && commission.manualAmountValue !== undefined
+    && commission.installments.length) {
+    scaleInstallmentsToTotal(commission, commission.manualAmountValue,
+      commission.manualSellerAmount && commission.manualSellerAmountValue !== undefined
+        ? commission.manualSellerAmountValue : undefined);
+  } else if (commission.installments.length) {
+    syncCommissionFromInstallments(commission);
+  } else {
+    commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
+  }
+  return commission;
+}
+/** Ajuste manual: parcelas recebidas/pagas congeladas; o restante do
+ *  novo total é distribuído proporcionalmente nas demais. */
+function scaleInstallmentsToTotal(commission, newTotal, newSellerTotal) {
+  const list = commission.installments || [];
+  if (!list.length) {
+    commission.amount = newTotal;
+    commission.sellerAmount = newSellerTotal !== undefined ? newSellerTotal
+      : sellerAmountFor(newTotal, commission.sellerId);
+    return commission;
+  }
+  const frozen = list.filter((i) => i.status === 'paga');
+  const flexible = list.filter((i) => i.status !== 'paga' && i.status !== 'cancelada');
+  const frozenAmount = frozen.reduce((t, i) => t + (Number(i.amount) || 0), 0);
+  const frozenSeller = frozen.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0);
+  const targetSeller = newSellerTotal !== undefined ? newSellerTotal
+    : sellerAmountFor(newTotal, commission.sellerId);
+  const flexBase = flexible.reduce((t, i) => t + (Number(i.amount) || 0), 0);
+  const flexSellerBase = flexible.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0);
+  flexible.forEach((inst, idx) => {
+    const last = idx === flexible.length - 1;
+    if (last) {
+      inst.amount = round2(newTotal - frozenAmount
+        - flexible.slice(0, -1).reduce((t, i) => t + i.amount, 0));
+      inst.sellerAmount = targetSeller === null ? null : round2(targetSeller - frozenSeller
+        - flexible.slice(0, -1).reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0));
+    } else {
+      inst.amount = flexBase > 0
+        ? round2((newTotal - frozenAmount) * (Number(inst.amount) || 0) / flexBase)
+        : round2((newTotal - frozenAmount) / flexible.length);
+      inst.sellerAmount = targetSeller === null ? null : (flexSellerBase > 0
+        ? round2((targetSeller - frozenSeller) * (Number(inst.sellerAmount) || 0) / flexSellerBase)
+        : round2((targetSeller - frozenSeller) / flexible.length));
+    }
+  });
+  return syncCommissionFromInstallments(commission);
+}
 /** Nasce na aprovação do administrativo. Idempotente por venda ativa. */
 function createCommissionForSale(sale, atIso) {
   if (!sale || sale.isTest) return null;
@@ -902,27 +1151,31 @@ function createCommissionForSale(sale, atIso) {
   const active = db.commissions.find((c) => c.saleId === sale.id && c.status !== 'cancelada' && !c.isAdjustment);
   if (active) return active;
   const commission = {
-    id: uid(), saleId: sale.id, ...commissionSnapshot(sale),
-    ...commissionCalc(sale),
+    id: uid(), saleId: sale.id,
     status: 'a_receber',
     createdAt: atIso || nowIso(),
     receivedAt: null, receivedBy: null,
     paidAt: null, paidBy: null,
     cancelledAt: null, cancelReason: '',
     manualAmount: false, manualSellerAmount: false, adjustments: [],
+    installments: [],
     updatedAt: nowIso(),
   };
-  withSellerShare(commission);
+  applyCommissionCalc(commission, sale);
   db.commissions.push(commission);
   return commission;
 }
 /** Venda devolvida ou aprovada editada: cancela com motivo, sem apagar o
- *  histórico (se já estava recebida/paga, as datas ficam registradas). */
+ *  histórico (parcelas pagas e datas ficam registradas). */
 function cancelCommissionForSale(sale, reason) {
   if (!sale || sale.isTest || !Array.isArray(db.commissions)) return null;
   const actives = db.commissions.filter((c) => c.saleId === sale.id && c.status !== 'cancelada');
   if (!actives.length) return null;
   for (const active of actives) {
+    withSellerShare(active);
+    for (const inst of active.installments || []) {
+      if (inst.status === 'prevista' || inst.status === 'recebida') inst.status = 'cancelada';
+    }
     active.status = 'cancelada';
     active.cancelledAt = nowIso();
     active.cancelReason = capStr(reason, 2000, 'Motivo do cancelamento')
@@ -931,36 +1184,30 @@ function cancelCommissionForSale(sale, reason) {
   }
   return actives.find((c) => !c.isAdjustment) || actives[0];
 }
-/** Percentual/base mudou: recalcula só "a receber" de venda aprovada. */
+/** Grade/base mudou: recalcula parcelas previstas de venda aprovada;
+ *  recebida/paga fica congelada. */
 function recalcPendingCommissions() {
   let changed = 0;
   for (const commission of db.commissions || []) {
-    if (commission.status !== 'a_receber' || commission.isAdjustment) continue;
+    if (commission.status === 'cancelada' || commission.status === 'paga'
+      || commission.isAdjustment) continue;
     const sale = db.sales.find((s) => s.id === commission.saleId);
     if (!sale || sale.isTest || sale.status !== 'aprovada') continue;
+    withSellerShare(commission);
     const before = JSON.stringify([commission.percent, commission.amount,
-      commission.baseType, commission.baseValue, commission.code, commission.sellerAmount]);
-    const calc = commissionCalc(sale);
-    Object.assign(commission, commissionSnapshot(sale), calc);
-    /* Ajuste manual do gestor não é sobrescrito por percentual/base novo. */
-    if (commission.manualAmount && commission.manualAmountValue !== undefined) {
-      commission.amount = commission.manualAmountValue;
-    }
-    commission.sellerPercent = sellerSharePercent(commission.sellerId);
-    if (!(commission.manualSellerAmount && commission.manualSellerAmountValue !== undefined)) {
-      commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
-    } else {
-      commission.sellerAmount = commission.manualSellerAmountValue;
-    }
+      commission.baseType, commission.baseValue, commission.code,
+      commission.sellerAmount, commission.installments]);
+    applyCommissionCalc(commission, sale);
     commission.updatedAt = nowIso();
     const after = JSON.stringify([commission.percent, commission.amount,
-      commission.baseType, commission.baseValue, commission.code, commission.sellerAmount]);
+      commission.baseType, commission.baseValue, commission.code,
+      commission.sellerAmount, commission.installments]);
     if (before !== after) changed += 1;
   }
   return changed;
 }
-/** Vendas aprovadas de antes do módulo ganham a comissão (sem valor até
- *  o gestor cadastrar o percentual). Só quem não tem registro nenhum. */
+/** Vendas aprovadas de antes do módulo ganham a comissão. Só quem não
+ *  tem registro nenhum. Comissões antigas ganham parcela única. */
 function backfillCommissions() {
   if (!Array.isArray(db.commissions)) db.commissions = [];
   for (const sale of db.sales || []) {
@@ -2605,33 +2852,63 @@ route('PUT', '/api/settings', (req, res, body) => {
 });
 
 // Comissões -----------------------------------------------------------------
-/** Percentuais por administradora + código 1–7 e base de cálculo.
- *  Só o gestor cadastra; em branco = sem percentual (comissão sem valor
- *  até cadastrar). Salvar recalcula as comissões "a receber". */
+/** Grade por administradora: base + cronograma por segmento/código.
+ *  Só o gestor cadastra. Aceita schedules (grade completa) ou rates
+ *  antigas (percentual único vira parcela única em todos os segmentos).
+ *  Salvar recalcula as parcelas previstas. */
 route('PUT', '/api/commission-settings', (req, res, body) => {
   const user = requireUser(req);
-  requireRole(user, ['gestor'], 'Só o gestor cadastra os percentuais de comissão.');
+  requireRole(user, ['gestor'], 'Só o gestor cadastra a grade de comissão.');
   const administradoraId = str(body.administradoraId);
   if (!administradoraId || !db.administradoras.some((a) => a.id === administradoraId)) {
-    throw bad('Selecione a administradora dos percentuais de comissão.');
+    throw bad('Selecione a administradora da grade de comissão.');
   }
   const current = commissionConfigFor(administradoraId);
   const base = body.base === undefined ? current.base
     : enumOr(body.base, COMMISSION_BASES, null, 'Base de cálculo');
   if (!base) throw bad('Base de cálculo inválida. Escolha carta total ou carta líquida.');
-  const rates = { ...current.rates };
-  const rawRates = body.rates && typeof body.rates === 'object' && !Array.isArray(body.rates)
-    ? body.rates : {};
-  for (let code = 1; code <= 7; code++) {
-    if (rawRates[code] === undefined) continue; // ausente preserva
-    const value = numField(rawRates[code], `Percentual do Código ${code}`, { max: 100 });
-    rates[code] = value === null || value === 0
-      ? null : Math.round(value * 10000) / 10000;
+  let schedules = cloneSchedules(current.schedules);
+  if (body.schedules !== undefined) {
+    if (!body.schedules || typeof body.schedules !== 'object' || Array.isArray(body.schedules)) {
+      throw bad('Grade de comissão inválida.');
+    }
+    for (const group of COMMISSION_GROUPS) {
+      const g = body.schedules[group];
+      if (g === undefined) continue;
+      if (!g || typeof g !== 'object' || Array.isArray(g)) {
+        throw bad('Grade de comissão inválida.');
+      }
+      for (let code = 1; code <= 7; code++) {
+        if (g[code] === undefined) continue;
+        if (!Array.isArray(g[code]) || g[code].length > 36) {
+          throw bad(`Cronograma do Código ${code} inválido (máximo 36 parcelas).`);
+        }
+        const list = g[code].map((v) => {
+          const value = numField(v, `Percentual do Código ${code}`, { max: 100 });
+          return value === null ? 0 : round4(value);
+        });
+        while (list.length && list[list.length - 1] === 0) list.pop();
+        if (scheduleSum(list) > 100) {
+          throw bad(`Cronograma do Código ${code} soma mais de 100%. Confira os percentuais.`);
+        }
+        schedules[group][code] = list;
+      }
+    }
+  } else if (body.rates !== undefined) {
+    const rawRates = body.rates && typeof body.rates === 'object' && !Array.isArray(body.rates)
+      ? body.rates : {};
+    for (let code = 1; code <= 7; code++) {
+      if (rawRates[code] === undefined) continue;
+      const value = numField(rawRates[code], `Percentual do Código ${code}`, { max: 100 });
+      const list = value === null || value === 0 ? [] : [round4(value)];
+      for (const group of COMMISSION_GROUPS) schedules[group][code] = [...list];
+    }
   }
   if (!db.commissionSettings || typeof db.commissionSettings !== 'object') {
     db.commissionSettings = {};
   }
-  db.commissionSettings[administradoraId] = { base, rates };
+  db.commissionSettings[administradoraId] = { base, schedules };
+  db.commissionSettings = normalizeCommissionSettings(db.commissionSettings);
   const recalculated = recalcPendingCommissions();
   saveDb();
   return {
@@ -2647,6 +2924,28 @@ function commissionDate(body) {
   if (date > todaySP()) throw bad('A data não pode ser futura.');
   return date;
 }
+/** Parcelas alvo de uma marcação: body.installment = uma parcela;
+ *  sem ele, todas as do status esperado (compatibilidade). */
+function commissionInstallmentTargets(commission, body, expected, actionLabel) {
+  withSellerShare(commission);
+  const list = commission.installments || [];
+  if (body && body.installment !== undefined && body.installment !== null && body.installment !== '') {
+    const n = Number(body.installment);
+    const inst = list.find((i) => i.n === n);
+    if (!inst) throw notFound('Parcela de comissão');
+    if (inst.status !== expected) {
+      throw new HttpError(409,
+        `A ${n}ª parcela de comissão não está ${actionLabel}. Atualize a tela e tente de novo.`);
+    }
+    return [inst];
+  }
+  const targets = list.filter((i) => i.status === expected);
+  if (!targets.length) {
+    throw new HttpError(409,
+      `Nenhuma parcela de comissão está ${actionLabel}. Atualize a tela e tente de novo.`);
+  }
+  return targets;
+}
 route('POST', '/api/commissions/:id/receive', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor', 'administrativo'],
@@ -2655,24 +2954,24 @@ route('POST', '/api/commissions/:id/receive', (req, res, body, params) => {
   if (commission.status === 'cancelada') {
     throw new HttpError(409, 'Esta comissão foi cancelada e não pode ser marcada como recebida.');
   }
-  if (commission.status !== 'a_receber') {
-    throw new HttpError(409, 'Esta comissão já foi marcada como recebida.');
-  }
   if (commission.amount === null || commission.amount === undefined) {
     throw new HttpError(409,
-      'Esta comissão ainda não tem valor. Cadastre o percentual do código '
+      'Esta comissão ainda não tem valor. Cadastre a grade do segmento/código '
       + '(e confira o código da venda) antes de marcar como recebida.');
   }
+  const targets = commissionInstallmentTargets(commission, body, 'prevista', 'prevista para receber');
   const receivedAt = commissionDate(body);
-  /* Recebida não pode ser anterior à venda nem à aprovação dela. */
   const approvedAt = dateInSP(commission.createdAt);
   const earliest = [commission.saleDate, approvedAt].filter(isDateStr).sort().pop();
   if (earliest && receivedAt < earliest) {
     throw bad('A data de recebimento não pode ser anterior à venda aprovada.');
   }
-  commission.status = 'recebida';
-  commission.receivedAt = receivedAt;
-  commission.receivedBy = user.id;
+  for (const inst of targets) {
+    inst.status = 'recebida';
+    inst.receivedAt = receivedAt;
+    inst.receivedBy = user.id;
+  }
+  syncCommissionFromInstallments(commission);
   commission.updatedAt = nowIso();
   saveDb();
   return commission;
@@ -2685,58 +2984,101 @@ route('POST', '/api/commissions/:id/pay', (req, res, body, params) => {
   if (commission.status === 'cancelada') {
     throw new HttpError(409, 'Esta comissão foi cancelada e não pode ser paga.');
   }
-  if (commission.status === 'paga') {
-    throw new HttpError(409, 'Esta comissão já foi paga ao vendedor.');
-  }
-  if (commission.status !== 'recebida') {
-    throw new HttpError(409,
-      'Marque primeiro como recebida da administradora; depois pague ao vendedor.');
-  }
   if (commission.amount === null || commission.amount === undefined) {
     throw new HttpError(409,
-      'Esta comissão ainda não tem valor. Cadastre o percentual do código '
+      'Esta comissão ainda não tem valor. Cadastre a grade do segmento/código '
       + '(e confira o código da venda) antes de pagar ao vendedor.');
   }
+  let targets;
+  try {
+    targets = commissionInstallmentTargets(commission, body, 'recebida', 'recebida aguardando pagamento');
+  } catch (err) {
+    if (err.status === 409) {
+      throw new HttpError(409,
+        'Marque primeiro como recebida da administradora; depois pague ao vendedor.');
+    }
+    throw err;
+  }
   const paidAt = commissionDate(body);
-  if (commission.receivedAt && paidAt < commission.receivedAt) {
+  if (targets.some((i) => i.receivedAt && paidAt < i.receivedAt)) {
     throw bad('A data do pagamento ao vendedor não pode ser anterior ao recebimento.');
   }
-  commission.status = 'paga';
-  commission.paidAt = paidAt;
-  commission.paidBy = user.id;
+  for (const inst of targets) {
+    inst.status = 'paga';
+    inst.paidAt = paidAt;
+    inst.paidBy = user.id;
+  }
+  syncCommissionFromInstallments(commission);
   commission.updatedAt = nowIso();
   saveDb();
   return commission;
 });
-/** Desfazer marcação errada: só o gestor, um passo para trás por vez. */
+/** Antecipar parcela prevista (ex.: parcela embutida no cliente):
+ *  só o gestor, com motivo; muda o mês previsto no borderô. */
+route('POST', '/api/commissions/:id/installments/:n/anticipate', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor antecipa parcela de comissão.');
+  const commission = findOr404(db.commissions || [], params.id, 'Comissão');
+  if (commission.status === 'cancelada') {
+    throw new HttpError(409, 'Comissão cancelada não pode ser antecipada.');
+  }
+  const reason = capStr(body.reason, 2000, 'Motivo da antecipação');
+  if (!reason) throw bad('Informe o motivo da antecipação da parcela.');
+  const month = str(body.month) || todaySP().slice(0, 7);
+  if (!isMonthStr(month)) throw bad('Mês da antecipação inválido. Use o formato AAAA-MM.');
+  const [inst] = commissionInstallmentTargets(
+    commission, { installment: params.n }, 'prevista', 'prevista para antecipar');
+  if (commission.month && month < commission.month) {
+    throw bad('A antecipação não pode ser para antes do mês da venda.');
+  }
+  if (inst.dueMonth && month >= inst.dueMonth) {
+    throw bad('Escolha um mês anterior ao previsto para antecipar esta parcela.');
+  }
+  if (!inst.originalDueMonth) inst.originalDueMonth = inst.dueMonth;
+  inst.dueMonth = month;
+  inst.anticipated = true;
+  inst.anticipationReason = reason;
+  inst.anticipatedAt = nowIso();
+  inst.anticipatedBy = user.id;
+  commission.updatedAt = nowIso();
+  saveDb();
+  return commission;
+});
+/** Desfazer marcação errada: só o gestor. Com body.installment desfaz
+ *  uma parcela; sem ele, um passo para trás na comissão inteira. */
 route('POST', '/api/commissions/:id/undo', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor pode desfazer a marcação de uma comissão.');
   const commission = findOr404(db.commissions || [], params.id, 'Comissão');
-  if (commission.status === 'paga') {
-    commission.status = 'recebida';
-    commission.paidAt = null;
-    commission.paidBy = null;
-  } else if (commission.status === 'recebida') {
-    commission.status = 'a_receber';
-    commission.receivedAt = null;
-    commission.receivedBy = null;
-    /* Voltou a "a receber": recalcula pelo percentual/base vigentes
-       (enquanto recebida, o valor estava congelado). */
-    const sale = db.sales.find((x) => x.id === commission.saleId);
-    if (sale && !sale.isTest && !commission.isAdjustment) {
-      Object.assign(commission, commissionSnapshot(sale), commissionCalc(sale));
-      if (commission.manualAmount && commission.manualAmountValue !== undefined) {
-        commission.amount = commission.manualAmountValue;
-      }
-      commission.sellerPercent = sellerSharePercent(commission.sellerId);
-      commission.sellerAmount = commission.manualSellerAmount
-        && commission.manualSellerAmountValue !== undefined
-        ? commission.manualSellerAmountValue
-        : sellerAmountFor(commission.amount, commission.sellerId);
+  withSellerShare(commission);
+  const list = commission.installments || [];
+  const undoOne = (inst) => {
+    if (inst.status === 'paga') {
+      inst.status = 'recebida'; inst.paidAt = null; inst.paidBy = null;
+    } else if (inst.status === 'recebida') {
+      inst.status = 'prevista'; inst.receivedAt = null; inst.receivedBy = null;
+    } else {
+      throw new HttpError(409, 'Esta parcela não tem marcação para desfazer.');
     }
+  };
+  if (body && body.installment !== undefined && body.installment !== null && body.installment !== '') {
+    const inst = list.find((i) => i.n === Number(body.installment));
+    if (!inst) throw notFound('Parcela de comissão');
+    undoOne(inst);
+  } else if (list.some((i) => i.status === 'paga')) {
+    for (const inst of list.filter((i) => i.status === 'paga')) undoOne(inst);
+  } else if (list.some((i) => i.status === 'recebida')) {
+    for (const inst of list.filter((i) => i.status === 'recebida')) undoOne(inst);
   } else {
     throw new HttpError(409, 'Esta comissão não tem marcação para desfazer.');
+  }
+  syncCommissionFromInstallments(commission);
+  /* Voltou tudo a prevista: recalcula pela grade vigente. */
+  if (commission.status === 'a_receber' && !commission.isAdjustment) {
+    const sale = db.sales.find((x) => x.id === commission.saleId);
+    if (sale && !sale.isTest && sale.status === 'aprovada') {
+      applyCommissionCalc(commission, sale);
+    }
   }
   commission.updatedAt = nowIso();
   saveDb();
@@ -2754,24 +3096,36 @@ function requireGestorBordero(user) {
   requireRole(user, ['gestor'],
     'O borderô é só do gestor. Administrativo e vendedor não têm acesso.');
 }
-function borderoRow(c) {
+/** Linha do borderô/folha = uma PARCELA de recebimento da comissão. */
+function borderoRow(c, inst) {
   withSellerShare(c);
   const lead = db.leads.find((l) => l.id === c.leadId);
   const seller = db.sellers.find((x) => x.id === c.sellerId);
+  const status = inst.status === 'prevista' ? 'a_receber' : inst.status;
   return {
-    id: c.id, saleId: c.saleId, sellerId: c.sellerId,
+    id: `${c.id}:${inst.n}`, commissionId: c.id, saleId: c.saleId,
+    sellerId: c.sellerId,
     sellerName: seller ? seller.name : '—',
     teamId: c.teamId || (seller ? seller.teamId : null),
     clientName: (lead && lead.name) || c.clientName || 'Cliente',
     administradoraId: c.administradoraId,
     administradoraName: c.administradoraName || '',
     group: c.group || '', quota: c.quota || '', code: c.code || null,
+    segment: c.segment, segmentGroup: c.segmentGroup || commissionGroupForSegment(c.segment),
     cardTotal: c.cardTotal, cardNet: c.cardNet,
     baseType: c.baseType, baseValue: c.baseValue,
-    percent: c.percent, amount: c.amount,
-    sellerPercent: c.sellerPercent, sellerAmount: c.sellerAmount,
-    status: c.status, saleDate: c.saleDate, month: c.month,
-    receivedAt: c.receivedAt, paidAt: c.paidAt,
+    percent: inst.percent, totalPercent: c.percent,
+    amount: inst.amount, commissionAmount: c.amount,
+    sellerPercent: c.sellerPercent, sellerAmount: inst.sellerAmount,
+    status, installmentStatus: inst.status,
+    installment: inst.n,
+    installmentCount: (c.installments || []).length,
+    dueMonth: inst.dueMonth || c.month, month: inst.dueMonth || c.month,
+    saleDate: c.saleDate, saleMonth: c.month,
+    receivedAt: inst.receivedAt, paidAt: inst.paidAt,
+    anticipated: !!inst.anticipated,
+    originalDueMonth: inst.originalDueMonth || null,
+    anticipationReason: inst.anticipationReason || '',
     isAdjustment: !!c.isAdjustment,
     adjustmentReason: c.adjustmentReason || '',
     manualAmount: !!c.manualAmount,
@@ -2790,63 +3144,112 @@ function borderoFilter(query) {
     status: str(query.get('status')),
   };
 }
-function borderoRows(f) {
-  return (db.commissions || []).filter((c) => {
-    const teamId = c.teamId
-      || ((db.sellers.find((x) => x.id === c.sellerId) || {}).teamId || null);
-    return (f.allMonths || c.month === f.month)
-      && (!f.sellerId || c.sellerId === f.sellerId)
-      && (!f.teamId || teamId === f.teamId)
-      && (!f.administradoraId || c.administradoraId === f.administradoraId)
-      && (!f.code || String(c.code || '') === f.code)
-      && (!f.status || c.status === f.status);
-  }).map(borderoRow)
-    .sort((a, b) => a.sellerName.localeCompare(b.sellerName, 'pt-BR')
-      || String(a.saleDate || '').localeCompare(String(b.saleDate || ''))
-      || a.clientName.localeCompare(b.clientName, 'pt-BR'));
+function commissionMatchesBordero(c, f) {
+  const teamId = c.teamId
+    || ((db.sellers.find((x) => x.id === c.sellerId) || {}).teamId || null);
+  return (!f.sellerId || c.sellerId === f.sellerId)
+    && (!f.teamId || teamId === f.teamId)
+    && (!f.administradoraId || c.administradoraId === f.administradoraId)
+    && (!f.code || String(c.code || '') === f.code);
+}
+/** Parcelas do período: mês = mês previsto (dueMonth, já com
+ *  antecipação), salvo pagas da folha, que usam o mês do pagamento. */
+function borderoRows(f, { paidByPaidMonth = false } = {}) {
+  const rows = [];
+  for (const c of db.commissions || []) {
+    if (c.status === 'cancelada' || !commissionMatchesBordero(c, f)) continue;
+    withSellerShare(c);
+    for (const inst of c.installments || []) {
+      if (inst.status === 'cancelada') continue;
+      const row = borderoRow(c, inst);
+      const rowMonth = paidByPaidMonth && inst.status === 'paga' && inst.paidAt
+        ? inst.paidAt.slice(0, 7) : row.dueMonth;
+      if (!f.allMonths && rowMonth !== f.month) continue;
+      if (f.status && row.status !== f.status) continue;
+      rows.push(row);
+    }
+  }
+  return rows.sort((a, b) => a.sellerName.localeCompare(b.sellerName, 'pt-BR')
+    || String(a.dueMonth || '').localeCompare(String(b.dueMonth || ''))
+    || a.clientName.localeCompare(b.clientName, 'pt-BR')
+    || a.installment - b.installment);
 }
 const sumRows = (rows, key) => round2(rows.reduce((t, r) => t + (Number(r[key]) || 0), 0));
+/** Cartas somadas uma vez por venda (parcelas não duplicam a carta). */
+function distinctCardTotal(rows) {
+  const seen = new Map();
+  for (const r of rows) if (!seen.has(r.saleId)) seen.set(r.saleId, Number(r.cardTotal) || 0);
+  return round2([...seen.values()].reduce((t, v) => t + v, 0));
+}
+function borderoSemValor(f) {
+  return (db.commissions || []).filter((c) => c.status !== 'cancelada'
+    && (c.amount === null || c.amount === undefined)
+    && commissionMatchesBordero(c, f)
+    && (f.allMonths || c.month === f.month)
+    && (!f.status || f.status === 'a_receber'));
+}
 
-/** Borderô da empresa: só comissões com valor e não canceladas. */
+/** Borderô da empresa no período: parcelas previstas e recebidas
+ *  (e pagas) com vencimento no mês, subtotal por vendedor. */
 route('GET', '/api/bordero', (req, res, body, params, query) => {
   const user = requireUser(req);
   requireGestorBordero(user);
   const f = borderoFilter(query);
-  const filtered = borderoRows(f);
-  const rows = filtered.filter((r) => r.status !== 'cancelada' && r.amount !== null && r.amount !== undefined);
-  const semValor = filtered.filter((r) => r.status !== 'cancelada'
-    && (r.amount === null || r.amount === undefined));
+  const rows = borderoRows(f).filter((r) => r.amount !== null && r.amount !== undefined);
+  const semValor = borderoSemValor(f);
   const bySeller = new Map();
   for (const r of rows) {
     const g = bySeller.get(r.sellerId) || {
       sellerId: r.sellerId, sellerName: r.sellerName, rows: [],
       cardTotal: 0, amount: 0, sellerAmount: 0,
+      previstas: 0, recebidas: 0, pagas: 0, sales: 0,
     };
     g.rows.push(r);
-    g.cardTotal = round2(g.cardTotal + (Number(r.cardTotal) || 0));
     g.amount = round2(g.amount + (Number(r.amount) || 0));
     g.sellerAmount = round2(g.sellerAmount + (Number(r.sellerAmount) || 0));
+    if (r.installmentStatus === 'prevista') g.previstas = round2(g.previstas + r.amount);
+    if (r.installmentStatus === 'recebida') g.recebidas = round2(g.recebidas + r.amount);
+    if (r.installmentStatus === 'paga') g.pagas = round2(g.pagas + r.amount);
     bySeller.set(r.sellerId, g);
+  }
+  for (const g of bySeller.values()) {
+    g.cardTotal = distinctCardTotal(g.rows);
+    g.sales = new Set(g.rows.map((r) => r.saleId)).size;
   }
   const adm = f.administradoraId
     ? db.administradoras.find((a) => a.id === f.administradoraId) : null;
+  const byInst = (st) => rows.filter((r) => r.installmentStatus === st);
   return {
     filter: f,
     administradoraName: adm ? adm.name : 'Todas as administradoras',
     groups: [...bySeller.values()],
     rows,
     semValorCount: semValor.length,
-    semValor: semValor.map((r) => ({ id: r.id, clientName: r.clientName, sellerName: r.sellerName, code: r.code })),
+    semValor: semValor.map((c) => ({
+      id: c.id,
+      clientName: c.clientName || 'Cliente',
+      sellerName: (db.sellers.find((x) => x.id === c.sellerId) || {}).name || '—',
+      code: c.code,
+    })),
     totals: {
       count: rows.length,
-      cardTotal: sumRows(rows, 'cardTotal'),
+      sales: new Set(rows.map((r) => r.saleId)).size,
+      cardTotal: distinctCardTotal(rows),
       amount: sumRows(rows, 'amount'),
       sellerAmount: sumRows(rows, 'sellerAmount'),
+      previstas: sumRows(byInst('prevista'), 'amount'),
+      previstasCount: byInst('prevista').length,
+      recebidas: sumRows(byInst('recebida'), 'amount'),
+      recebidasCount: byInst('recebida').length,
+      pagas: sumRows(byInst('paga'), 'amount'),
+      pagasCount: byInst('paga').length,
     },
   };
 });
 
-/** Folha/recibo de um vendedor no período: a pagar = recebidas. */
+/** Folha/recibo de um vendedor no período, por parcela:
+ *  a pagar = recebidas; pagas pelo mês do pagamento; a receber =
+ *  previstas. Repasse já refletido no valor do vendedor. */
 route('GET', '/api/bordero/folha', (req, res, body, params, query) => {
   const user = requireUser(req);
   requireGestorBordero(user);
@@ -2854,12 +3257,14 @@ route('GET', '/api/bordero/folha', (req, res, body, params, query) => {
   const seller = sellerId ? db.sellers.find((x) => x.id === sellerId) : null;
   if (!seller) throw bad('Selecione o vendedor da folha de pagamento.');
   const f = borderoFilter(query);
-  const all = borderoRows({ ...f, sellerId, teamId: '', administradoraId: '', code: '', status: '' });
-  const aPagar = all.filter((r) => r.status === 'recebida' && r.sellerAmount !== null && r.sellerAmount !== undefined);
-  const pagas = all.filter((r) => r.status === 'paga');
-  const aReceber = all.filter((r) => r.status === 'a_receber');
-  const semValor = all.filter((r) => r.status !== 'cancelada'
-    && (r.amount === null || r.amount === undefined));
+  const all = borderoRows(
+    { ...f, sellerId, teamId: '', administradoraId: '', code: '', status: '' },
+    { paidByPaidMonth: true });
+  const aPagar = all.filter((r) => r.installmentStatus === 'recebida'
+    && r.sellerAmount !== null && r.sellerAmount !== undefined);
+  const pagas = all.filter((r) => r.installmentStatus === 'paga');
+  const aReceber = all.filter((r) => r.installmentStatus === 'prevista');
+  const semValor = borderoSemValor({ ...f, sellerId, teamId: '', administradoraId: '', code: '', status: '' });
   return {
     filter: f,
     seller: {
@@ -2872,14 +3277,15 @@ route('GET', '/api/bordero/folha', (req, res, body, params, query) => {
     totals: {
       aPagarCount: aPagar.length,
       aPagar: sumRows(aPagar, 'sellerAmount'),
-      aPagarCardTotal: sumRows(aPagar, 'cardTotal'),
+      aPagarCardTotal: distinctCardTotal(aPagar),
       pagas: sumRows(pagas, 'sellerAmount'),
       aReceber: sumRows(aReceber, 'sellerAmount'),
     },
   };
 });
 
-/** Repasse por vendedor: só o gestor edita; recalcula não pagas. */
+/** Repasse por vendedor: só o gestor edita; recalcula parcelas não
+ *  pagas (previstas e recebidas), sem mexer em ajuste manual. */
 route('PUT', '/api/commission-share', (req, res, body) => {
   const user = requireUser(req);
   requireGestorBordero(user);
@@ -2891,9 +3297,16 @@ route('PUT', '/api/commission-share', (req, res, body) => {
   for (const c of db.commissions || []) {
     if (c.sellerId !== seller.id || c.status === 'paga' || c.status === 'cancelada') continue;
     if (c.manualSellerAmount && c.manualSellerAmountValue !== undefined) continue;
+    withSellerShare(c);
     const before = c.sellerAmount;
     c.sellerPercent = sellerSharePercent(seller.id);
-    c.sellerAmount = sellerAmountFor(c.amount, seller.id);
+    for (const inst of c.installments || []) {
+      if (inst.status === 'prevista' || inst.status === 'recebida') {
+        inst.sellerAmount = sellerAmountFor(inst.amount, seller.id);
+      }
+    }
+    if ((c.installments || []).length) syncCommissionFromInstallments(c);
+    else c.sellerAmount = sellerAmountFor(c.amount, seller.id);
     if (before !== c.sellerAmount) { recalculated += 1; c.updatedAt = nowIso(); }
   }
   saveDb();
@@ -2906,8 +3319,8 @@ route('PUT', '/api/commission-share', (req, res, body) => {
 });
 
 /** Ajuste manual do gestor numa venda, com motivo obrigatório.
- *  A receber/recebida: aplica na hora. Paga: fica congelada e o
- *  ajuste vira lançamento de diferença (a receber) no mês atual. */
+ *  Não paga: aplica na hora distribuindo nas parcelas não pagas.
+ *  Paga: fica congelada e o ajuste vira lançamento de diferença. */
 route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
   const user = requireUser(req);
   requireGestorBordero(user);
@@ -2951,6 +3364,13 @@ route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
       manualAmount: true, manualAmountValue: diffAmount,
       manualSellerAmount: true, manualSellerAmountValue: diffSeller,
       adjustments: [entry],
+      installments: [{
+        n: 1, percent: null, amount: diffAmount, sellerAmount: diffSeller,
+        dueMonth: todaySP().slice(0, 7), status: 'prevista',
+        receivedAt: null, receivedBy: null, paidAt: null, paidBy: null,
+        anticipated: false, originalDueMonth: null, anticipationReason: '',
+        anticipatedAt: null, anticipatedBy: null,
+      }],
     };
     commission.adjustments.push({ ...entry, differenceId: diff.id });
     commission.updatedAt = nowIso();
@@ -2958,21 +3378,36 @@ route('POST', '/api/commissions/:id/adjust', (req, res, body, params) => {
     saveDb();
     return { adjusted: commission, difference: diff };
   }
-  commission.amount = newAmount;
-  commission.sellerAmount = newSellerAmount;
-  commission.sellerPercent = sellerSharePercent(commission.sellerId);
   commission.manualAmount = true;
   commission.manualAmountValue = newAmount;
   commission.manualSellerAmount = sellerAmountIn !== null;
   commission.manualSellerAmountValue = sellerAmountIn !== null ? newSellerAmount : undefined;
   commission.adjustmentReason = reason;
+  commission.sellerPercent = sellerSharePercent(commission.sellerId);
+  if ((commission.installments || []).length) {
+    scaleInstallmentsToTotal(commission, newAmount,
+      sellerAmountIn !== null ? newSellerAmount : undefined);
+  } else {
+    commission.amount = newAmount;
+    commission.sellerAmount = newSellerAmount;
+    commission.installments = [{
+      n: 1, percent: commission.percent ?? null, amount: newAmount,
+      sellerAmount: newSellerAmount, dueMonth: commission.month || '',
+      status: commission.status === 'recebida' ? 'recebida' : 'prevista',
+      receivedAt: commission.receivedAt || null, receivedBy: commission.receivedBy || null,
+      paidAt: null, paidBy: null, anticipated: false, originalDueMonth: null,
+      anticipationReason: '', anticipatedAt: null, anticipatedBy: null,
+    }];
+    syncCommissionFromInstallments(commission);
+  }
   commission.adjustments.push(entry);
   commission.updatedAt = nowIso();
   saveDb();
   return { adjusted: commission, difference: null };
 });
 
-/** Marcar todas as recebidas da folha como pagas, com data. Só gestor. */
+/** Marcar parcelas recebidas da folha como pagas, com data. Só gestor.
+ *  ids aceita "comissaoId:parcela" (folha) ou comissaoId (todas). */
 route('POST', '/api/commissions/pay-all', (req, res, body) => {
   const user = requireUser(req);
   requireGestorBordero(user);
@@ -2981,34 +3416,53 @@ route('POST', '/api/commissions/pay-all', (req, res, body) => {
   if (!ids.length) throw bad('Nenhuma comissão selecionada para pagar.');
   if (ids.length > 500) throw bad('Comissões demais de uma vez. Filtre um período menor.');
   const paidAt = commissionDate(body);
-  const rows = ids.map((id) => findOr404(db.commissions || [], id, 'Comissão'));
-  for (const c of rows) {
+  const targets = [];
+  for (const rawId of ids) {
+    const sep = rawId.lastIndexOf(':');
+    const commissionId = sep > 0 ? rawId.slice(0, sep) : rawId;
+    const instN = sep > 0 ? Number(rawId.slice(sep + 1)) : null;
+    const c = findOr404(db.commissions || [], commissionId, 'Comissão');
     if (c.sellerId !== seller.id) {
       throw new HttpError(409, 'A folha tem comissão de outro vendedor. Atualize a tela e tente de novo.');
     }
-    if (c.status !== 'recebida') {
+    withSellerShare(c);
+    const insts = instN !== null && Number.isInteger(instN)
+      ? (c.installments || []).filter((i) => i.n === instN)
+      : (c.installments || []).filter((i) => i.status === 'recebida');
+    if (!insts.length) {
       throw new HttpError(409,
         'Só comissão recebida da administradora pode ser paga ao vendedor. Atualize a folha e tente de novo.');
     }
-    withSellerShare(c);
-    if (c.sellerAmount === null || c.sellerAmount === undefined) {
+    for (const inst of insts) targets.push({ commission: c, inst });
+  }
+  for (const { inst } of targets) {
+    if (inst.status !== 'recebida') {
       throw new HttpError(409,
-        'Há comissão sem valor na folha. Cadastre o percentual do código antes de pagar.');
+        'Só comissão recebida da administradora pode ser paga ao vendedor. Atualize a folha e tente de novo.');
     }
-    if (c.receivedAt && paidAt < c.receivedAt) {
+    if (inst.sellerAmount === null || inst.sellerAmount === undefined) {
+      throw new HttpError(409,
+        'Há comissão sem valor na folha. Cadastre a grade do código antes de pagar.');
+    }
+    if (inst.receivedAt && paidAt < inst.receivedAt) {
       throw bad('A data do pagamento não pode ser anterior ao recebimento de uma das comissões.');
     }
   }
   let total = 0;
-  for (const c of rows) {
-    c.status = 'paga';
-    c.paidAt = paidAt;
-    c.paidBy = user.id;
+  const touched = new Set();
+  for (const { commission: c, inst } of targets) {
+    inst.status = 'paga';
+    inst.paidAt = paidAt;
+    inst.paidBy = user.id;
+    total = round2(total + (Number(inst.sellerAmount) || 0));
+    touched.add(c);
+  }
+  for (const c of touched) {
+    syncCommissionFromInstallments(c);
     c.updatedAt = nowIso();
-    total = round2(total + (Number(c.sellerAmount) || 0));
   }
   saveDb();
-  return { paid: rows.length, total, paidAt, sellerId: seller.id };
+  return { paid: targets.length, total, paidAt, sellerId: seller.id };
 });
 
 // ------------------------------------------------------------- HTTP / static

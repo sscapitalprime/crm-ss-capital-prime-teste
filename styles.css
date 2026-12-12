@@ -2645,11 +2645,13 @@ body.tv-open{overflow:hidden}
 }
 
 /* ============================================================
-   COMISSÕES — percentuais por administradora + código 1–7,
-   cartões do mês, filtros, ranking e lista por venda.
+   COMISSÕES — grade por administradora + segmento + código 1–7
+   (cronograma de parcelas), cartões do período, filtros,
+   ranking e lista por venda com parcelas de recebimento.
    Reaproveita kpi/card/record/rank; aqui só o que é próprio.
    ============================================================ */
 .commission-config{min-width:0}
+.commission-group-title{margin:16px 0 0;font-size:14px}
 .commission-rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin-top:14px}
 .commission-rate{margin:0;min-width:0}
 .commission-rate label{font-size:12.5px}
@@ -2658,9 +2660,17 @@ body.tv-open{overflow:hidden}
 .commission-rate input::placeholder{color:var(--muted);font-weight:400}
 .commission-filters .select-pill{min-height:44px}
 .commission-ranking{margin-top:4px}
+.commission-installments{display:grid;gap:0}
+.installment-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  border-top:1px solid var(--line);padding:8px 0}
+.installment-row .who{flex:1 1 220px;min-width:0}
+.installment-row .who small{display:block;color:var(--muted)}
+.installment-actions{display:flex;gap:8px;flex-wrap:wrap}
 @media (max-width:760px){
   .commission-rates{grid-template-columns:repeat(auto-fit,minmax(82px,1fr))}
   .commission-filters .select-pill{flex:1 1 150px}
+  .installment-actions{flex:1 1 100%}
+  .installment-actions .btn{flex:1 1 140px;min-height:44px}
 }
 
 /* ---------- Borderô (só gestor): empresa, folha e repasse ---------- */

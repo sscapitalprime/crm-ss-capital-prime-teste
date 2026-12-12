@@ -38,8 +38,8 @@ const MAX_VALUE = 999999999; // teto são para crédito/metas/valores (R$)
 const LOGIN_MAX_FAILURES = Math.max(1, Number(process.env.CRM_LOGIN_MAX_FAILURES) || 10);
 const LOGIN_WINDOW_MS = Math.max(1000, Number(process.env.CRM_LOGIN_WINDOW_MS) || 10 * 60 * 1000);
 let dbBlocked = false;
-const DB_BLOCKED_MSG = 'CRM em manutenção: o banco de dados está ilegível e foi preservado para recuperação. '
-  + 'Nenhum dado foi apagado. Contate o suporte antes de continuar.';
+const DB_BLOCKED_MSG = 'CRM em manutenção no momento. Nenhum dado foi apagado. '
+  + 'Fale com o suporte antes de continuar.';
 
 const SEGMENTS = ['veiculos', 'imoveis', 'pesados', 'rural', 'outros'];
 const STAGES = ['novo', 'contato', 'qualificacao', 'proposta', 'negociacao', 'fechado_ganho', 'fechado_perdido'];
@@ -1041,7 +1041,9 @@ function validateNewAccount(body, { requireRoleField = false } = {}) {
 /** Vendedor exige sellerId; um cadastro de vendedor só pode ter um acesso. */
 function assertSellerLink(role, sellerId, exceptUserId) {
   if (role === 'vendedor' && !sellerId) {
-    throw bad('Acesso de vendedor exige o vendedor vinculado (sellerId).');
+    throw bad(db.sellers.length
+      ? 'Selecione o vendedor vinculado para continuar.'
+      : 'Ainda não há vendedor cadastrado. Cadastre o vendedor na aba Equipe antes de criar o acesso dele.');
   }
   if (!sellerId) return;
   if (!db.sellers.some((s) => s.id === sellerId)) throw bad('Vendedor não encontrado.');
@@ -1139,7 +1141,7 @@ route('PUT', '/api/me/photo', (req, res, body) => {
   if (targetId && targetId !== user.id) {
     throw forbidden('Você só pode trocar a sua própria foto.');
   }
-  if (!body || body.photo === undefined) throw bad('Envie a foto ou null para remover.');
+  if (!body || body.photo === undefined) throw bad('Escolha uma foto para enviar ou use a opção de remover a foto.');
   const photo = profilePhotoOrNull(body.photo);
   syncUserSellerPhoto(user, photo);
   saveDb();
@@ -1545,7 +1547,7 @@ function serveDocumentFile(req, res, documentId) {
   let stat;
   try { stat = fs.statSync(filePath); } catch { stat = null; }
   if (!stat || !stat.isFile()) {
-    throw notFound('O arquivo deste documento não foi encontrado no servidor. Envie novamente.');
+    throw notFound('O arquivo deste documento não foi encontrado. Envie novamente.');
   }
   const headers = {
     ...securityHeaders(req),
@@ -2244,14 +2246,14 @@ function readBody(req) {
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (tooLarge) return reject(new HttpError(413, 'Envio muito grande.'));
+      if (tooLarge) return reject(new HttpError(413, 'As informações enviadas são muito grandes. Reduza o tamanho e tente de novo.'));
       const text = Buffer.concat(chunks).toString('utf8');
       if (!text.trim()) return resolve({});
       try {
         const parsed = JSON.parse(text);
         resolve(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {});
       } catch {
-        reject(bad('JSON inválido no corpo da requisição.'));
+        reject(bad('Não consegui ler as informações enviadas. Atualize a página e tente de novo.'));
       }
     });
     req.on('error', reject);
@@ -2334,12 +2336,12 @@ async function handle(req, res) {
     url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     pathname = decodeURIComponent(url.pathname);
   } catch {
-    return sendJson(req, res, 400, { error: 'URL inválida.' });
+    return sendJson(req, res, 400, { error: 'Não consegui abrir este endereço. Confira o link e tente de novo.' });
   }
   const isApi = pathname.startsWith('/api/') || pathname === '/health';
   if (!isApi) {
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, pathname, url.searchParams);
-    return sendJson(req, res, 404, { error: 'Rota não encontrada.' });
+    return sendJson(req, res, 404, { error: 'Esta página não foi encontrada.' });
   }
   if (dbBlocked) {
     // Banco corrompido/bloqueado: setup e login fechados até recuperação manual.
@@ -2361,7 +2363,7 @@ async function handle(req, res) {
     return serveLiveEvents(req, res, url.searchParams);
   }
   const matched = routes.find((r) => r.method === req.method && r.regex.test(pathname));
-  if (!matched) return sendJson(req, res, 404, { error: 'Rota não encontrada.' });
+  if (!matched) return sendJson(req, res, 404, { error: 'Esta página não foi encontrada.' });
   const params = {};
   matched.keys.forEach((key, i) => { params[key] = matched.regex.exec(pathname)[i + 1]; });
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
@@ -2390,7 +2392,7 @@ const server = http.createServer((req, res) => {
       return sendJson(req, res, err.status, payload);
     }
     console.error('Erro interno:', err);
-    return sendJson(req, res, 500, { error: 'Erro interno do servidor. Tente novamente.' });
+    return sendJson(req, res, 500, { error: 'Algo deu errado por aqui. Tente novamente em instantes.' });
   });
 });
 server.listen(PORT, HOST, () => {

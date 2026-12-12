@@ -322,12 +322,17 @@ const SOUND_OFF_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" 
 const CRM_TAB_ID = (window.crypto && crypto.randomUUID)
   ? crypto.randomUUID() : "tab-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 async function api(path, opts) {
-  const res = await fetch(path, Object.assign(
-    { headers: { "Content-Type": "application/json", "X-CRM-Tab": CRM_TAB_ID } }, opts || {}));
+  let res;
+  try {
+    res = await fetch(path, Object.assign(
+      { headers: { "Content-Type": "application/json", "X-CRM-Tab": CRM_TAB_ID } }, opts || {}));
+  } catch (e) {
+    throw new Error("Não consegui concluir agora. Confira sua conexão e tente de novo.");
+  }
   let body = null;
-  try { body = await res.json(); } catch (e) { /* resposta sem JSON */ }
+  try { body = await res.json(); } catch (e) { /* resposta sem conteúdo legível */ }
   if (!res.ok) {
-    const err = new Error((body && body.error) || ("Erro " + res.status + " ao falar com o servidor. Tente de novo."));
+    const err = new Error((body && body.error) || "Não consegui concluir agora. Confira sua conexão e tente de novo.");
     err.status = res.status; err.missing = (body && body.missing) || null;
     throw err;
   }
@@ -985,19 +990,24 @@ function fmtBytes(bytes) {
   return (n / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " MB";
 }
 async function uploadDocument(leadId, category, blob, fileName) {
-  const res = await fetch("/api/leads/" + encodeURIComponent(leadId) + "/documents", {
-    method: "POST",
-    headers: {
-      "Content-Type": blob.type || "application/octet-stream",
-      "x-doc-category": category,
-      "x-file-name": encodeURIComponent(fileName || "arquivo")
-    },
-    body: blob
-  });
+  let res;
+  try {
+    res = await fetch("/api/leads/" + encodeURIComponent(leadId) + "/documents", {
+      method: "POST",
+      headers: {
+        "Content-Type": blob.type || "application/octet-stream",
+        "x-doc-category": category,
+        "x-file-name": encodeURIComponent(fileName || "arquivo")
+      },
+      body: blob
+    });
+  } catch (e) {
+    throw new Error("Não consegui enviar o arquivo agora. Confira sua conexão e tente de novo.");
+  }
   let body = null;
-  try { body = await res.json(); } catch (e) { /* sem JSON */ }
+  try { body = await res.json(); } catch (e) { /* resposta sem conteúdo legível */ }
   if (!res.ok) {
-    const err = new Error((body && body.error) || ("Erro " + res.status + " ao enviar o arquivo. Tente de novo."));
+    const err = new Error((body && body.error) || "Não consegui enviar o arquivo agora. Confira sua conexão e tente de novo.");
     err.status = res.status; err.missing = (body && body.missing) || null;
     throw err;
   }
@@ -1217,7 +1227,7 @@ async function boot() {
     $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">${bannerHtml(null)}
       <div class="auth-card"><h2>Não foi possível carregar</h2>
       <div class="error-box" role="alert">${esc(e.message)}</div>
-      <p class="hint" style="margin-top:14px">Confira se o servidor do CRM está no ar e tente novamente.</p>
+      <p class="hint" style="margin-top:14px">Confira sua conexão e tente novamente.</p>
       <button class="btn btn-gold" data-action="reload-page">Tentar de novo</button></div></div></div>`;
     bindScreen();
   }
@@ -2041,9 +2051,9 @@ function bindMasks(root) {
 }
 function field(label, inner, opts) {
   opts = opts || {};
-  return `<div class="field ${opts.full ? "full" : ""} ${opts.money ? "money" : ""}">
+  return `<div class="field ${opts.full ? "full" : ""} ${opts.money ? "money" : ""} ${opts.className || ""}">
     <label for="${opts.id || ""}">${esc(label)}${opts.required ? ` <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span>` : ""}</label>${inner}
-    ${opts.help ? `<span class="help">${esc(opts.help)}</span>` : ""}</div>`;
+    ${opts.help ? `<span class="help"${opts.helpId ? ` id="${esc(opts.helpId)}"` : ""}>${esc(opts.help)}</span>` : ""}</div>`;
 }
 const textIn = (id, val, ph, extra) => `<input id="${id}" name="${id}" value="${esc(val || "")}" placeholder="${esc(ph || "")}" ${extra || ""}>`;
 const moneyIn = (id, val) => `<input id="${id}" name="${id}" data-mask="money" value="${esc(moneyInputValue(val))}" placeholder="0,00" autocomplete="off">`;
@@ -2072,8 +2082,13 @@ function wireForm(formId, collect, submit, successMsg) {
       await refresh(true);
       toast(successMsg);
     } catch (e) {
-      if (errBox) { errBox.innerHTML = formErrorHtml(e); errBox.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
-      else toast(e.message, true);
+      if (errBox) {
+        errBox.innerHTML = formErrorHtml(e);
+        if (e && e.focusEl && e.focusEl.isConnected) {
+          e.focusEl.scrollIntoView({ block: "center", behavior: "smooth" });
+          e.focusEl.focus({ preventScroll: true });
+        } else errBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } else toast(e.message, true);
       if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = btnLabel; }
     }
   });
@@ -3371,6 +3386,16 @@ function teamFormModal(team) {
 }
 function userFormModal(user) {
   const u = user || {};
+  const hasSellers = D().sellers.length > 0;
+  const noSellerHelp = user
+    ? "Ainda não há vendedor cadastrado. Cadastre o vendedor na aba Equipe antes de salvar este acesso."
+    : "Ainda não há vendedor cadastrado. Cadastre o vendedor na aba Equipe antes de criar o acesso dele.";
+  const sellerHelp = (role) => role !== "vendedor"
+    ? "Só é necessário para acesso de vendedor."
+    : hasSellers
+      ? "Obrigatório para acesso de vendedor: é assim que ele vê os próprios leads e vendas."
+      : noSellerHelp;
+  const initialRole = u.role || "vendedor";
   const root = openModal(user ? "Editar acesso" : "Novo acesso ao CRM",
     "Crie o login do administrativo, dos vendedores ou de outro gestor. A pessoa entra com e-mail e senha.",
     `<form id="user-form" novalidate><div class="form-grid">
@@ -3379,19 +3404,51 @@ function userFormModal(user) {
       ${field(user ? "Nova senha (deixe em branco para manter)" : "Senha inicial",
         `<input id="uf-pass" type="password" autocomplete="new-password" placeholder="••••••••">`,
         { id: "uf-pass", required: !user, help: "Mínimo de 6 caracteres. A pessoa pode trocar depois em “Minha senha”." })}
-      ${field("Tipo de acesso", selectIn("uf-role", optionsHtml(ROLES, u.role || "vendedor")), { id: "uf-role" })}
-      ${field("Vendedor vinculado", selectIn("uf-seller", sellerOptions(u.sellerId || "", "Selecione o vendedor")), { id: "uf-seller", help: "Obrigatório para acesso de vendedor: é assim que ele vê os próprios leads e vendas." })}
+      ${field("Tipo de acesso", selectIn("uf-role", optionsHtml(ROLES, initialRole)), { id: "uf-role" })}
+      ${field("Vendedor vinculado",
+        selectIn("uf-seller", sellerOptions(u.sellerId || "", hasSellers ? "Selecione o vendedor" : "Nenhum vendedor cadastrado ainda")),
+        { id: "uf-seller", required: initialRole === "vendedor", help: sellerHelp(initialRole), helpId: "uf-seller-help" })}
       ${user ? field("Situação", selectIn("uf-active", optionsHtml({ sim: "Ativo", nao: "Desativado" }, u.active === false ? "nao" : "sim")), { id: "uf-active" }) : ""}
     </div><div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
     <button type="submit" class="btn btn-gold">${user ? "Salvar acesso" : "Criar acesso"}</button></div></form>`);
   const roleSel = $("#uf-role", root), sellerSel = $("#uf-seller", root);
-  const toggle = () => { sellerSel.disabled = roleSel.value !== "vendedor"; };
+  const sellerField = sellerSel.closest(".field");
+  const sellerLabel = sellerField ? sellerField.querySelector("label") : null;
+  const sellerHelpEl = $("#uf-seller-help", root);
+  sellerSel.setAttribute("aria-describedby", "uf-seller-help");
+  const clearSellerError = () => {
+    if (sellerField) sellerField.classList.remove("field-error");
+    sellerSel.removeAttribute("aria-invalid");
+    if (sellerHelpEl) sellerHelpEl.textContent = sellerHelp(roleSel.value);
+  };
+  const showSellerError = (message) => {
+    if (sellerField) sellerField.classList.add("field-error");
+    sellerSel.setAttribute("aria-invalid", "true");
+    if (sellerHelpEl) sellerHelpEl.textContent = message;
+  };
+  const toggle = () => {
+    const isSellerAccess = roleSel.value === "vendedor";
+    sellerSel.disabled = !isSellerAccess;
+    if (sellerLabel) sellerLabel.innerHTML = "Vendedor vinculado" + (isSellerAccess
+      ? ` <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span>`
+      : "");
+    clearSellerError();
+  };
   roleSel.addEventListener("change", toggle); toggle();
+  sellerSel.addEventListener("change", () => { if (sellerSel.value) clearSellerError(); });
   $("[data-cancel]", root).addEventListener("click", requestCloseModal);
   wireForm("user-form", (form) => {
     const role = val(form, "uf-role");
-    const data = { role, sellerId: role === "vendedor" ? (val(form, "uf-seller") || null) : null };
+    const sellerId = role === "vendedor" ? (val(form, "uf-seller") || null) : null;
+    if (role === "vendedor" && !sellerId) {
+      const message = hasSellers ? "Selecione o vendedor vinculado para continuar." : noSellerHelp;
+      showSellerError(message);
+      const err = new Error(message);
+      err.focusEl = sellerSel;
+      throw err;
+    }
+    const data = { role, sellerId };
     if (!user) { data.name = val(form, "uf-name"); data.email = val(form, "uf-email"); }
     const pass = val(form, "uf-pass");
     if (pass) data.password = pass;

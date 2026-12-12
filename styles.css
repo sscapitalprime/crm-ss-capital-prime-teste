@@ -426,6 +426,12 @@ a{color:var(--royal)}
 .field textarea{min-height:84px;resize:vertical}
 .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--royal);outline:3px solid rgba(20,71,200,.18);background:#fff}
 .field.money input{font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.field.field-error label{color:var(--bad)}
+.field.field-error .help{color:var(--bad);font-weight:700}
+.field.field-error input,.field.field-error select,.field.field-error textarea{
+  border-color:var(--bad);background-color:#fff7f6;box-shadow:0 0 0 3px rgba(179,38,30,.16)}
+.field.field-error input:focus,.field.field-error select:focus,.field.field-error textarea:focus{
+  border-color:var(--bad);background-color:#fff7f6;box-shadow:0 0 0 4px rgba(179,38,30,.24)}
 .form-section{grid-column:1/-1;margin:8px 0 -2px;font-weight:800;font-size:15.5px;display:flex;align-items:center;gap:9px}
 .form-section::after{content:"";flex:1;height:1px;background:var(--line)}
 .check-line{display:flex;gap:10px;align-items:flex-start;background:#f4f8fe;border:1px solid var(--line);
@@ -566,6 +572,11 @@ body.dark .radio-card span{background:#0c1a31;border-color:var(--line)}
 body.dark .radio-card input:checked+span{background:linear-gradient(180deg,#fff6d5,#ffeeb0);color:#4d3903;border-color:var(--gold)}
 body.dark .bid-estimate{background:#2a2110;border-color:#8a6d1c;color:#f5e3ae}
 body.dark .missing-box,body.dark .error-box{background:#33161a;border-color:#7a2e33;color:#ffb4ae}
+body.dark .field.field-error label,body.dark .field.field-error .help{color:#ff9d97}
+body.dark .field.field-error input,body.dark .field.field-error select,body.dark .field.field-error textarea{
+  border-color:#ff8a80;background-color:#2a1416;box-shadow:0 0 0 3px rgba(255,138,128,.18)}
+body.dark .field.field-error input:focus,body.dark .field.field-error select:focus,body.dark .field.field-error textarea:focus{
+  border-color:#ff8a80;background-color:#33161a;box-shadow:0 0 0 4px rgba(255,138,128,.26)}
 body.dark .alert-amber{background:linear-gradient(180deg,#2d240f,#241d0d);border-color:#8a6d1c;color:#f5df9e}
 body.dark .stage-select{background:var(--royal-soft);border-color:#4d83f5;color:#bcd2f7}
 body.dark .recent-dot{background:var(--royal-soft);color:#9dbcf5}

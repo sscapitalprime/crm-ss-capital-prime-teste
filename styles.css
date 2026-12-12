@@ -120,7 +120,7 @@ a{color:var(--royal)}
 .month-picker .month-label{min-width:168px;text-align:center;font-weight:700;font-size:15.5px;font-variant-numeric:tabular-nums}
 
 /* ---------- Abas ---------- */
-.tabs{display:grid;grid-template-columns:repeat(10,1fr);gap:10px;margin:6px 0 20px}
+.tabs{display:grid;grid-template-columns:repeat(9,1fr);gap:10px;margin:6px 0 20px}
 .tab{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 3px 11px;border:0;border-radius:16px;min-width:0;overflow-wrap:normal;word-break:normal;line-height:1.15;
   background:linear-gradient(165deg,#1d55dd,var(--royal2));color:#fff;font-weight:700;font-size:clamp(11.5px,1.12vw,13.5px);
   box-shadow:0 5px 14px rgba(20,71,200,.28);transition:transform .1s,filter .15s;text-align:center}

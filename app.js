@@ -50,6 +50,23 @@ const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&":
 /* ---------- Formatação pt-BR ---------- */
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const fmtMoney = (v) => BRL.format(Number(v) || 0);
+/* Valor sempre inteiro, sem corte: a fonte encolhe conforme o tamanho do
+   valor e a largura real do contêiner (unidade cqi). O pai precisa ser
+   container-type:inline-size (.cine-numbers, .cine-card, .podium-card).
+   maxPx é o teto (valor curto continua gigante); insetPx desconta
+   padding/borda da caixa do valor; os fatores estimam a largura do texto
+   em em com folga (Arial Black é mais larga que Arial bold). */
+function fitMoneyStyle(v, maxPx, insetPx, black) {
+  const text = fmtMoney(v);
+  let em = 0;
+  for (const ch of text) {
+    if (ch >= "0" && ch <= "9") em += black ? 0.82 : 0.60;
+    else if (ch === "." || ch === ",") em += black ? 0.42 : 0.32;
+    else if (ch === " " || ch === "\u00a0") em += black ? 0.42 : 0.32;
+    else em += black ? 0.88 : 0.76; /* R, $ e sinal */
+  }
+  return `style="font-size:min(${maxPx}px,calc((100cqi - ${insetPx}px) / ${em.toFixed(2)}))"`;
+}
 const fmtNum = (v) => new Intl.NumberFormat("pt-BR").format(Number(v) || 0);
 function fmtDate(iso) {
   if (!iso) return "—";
@@ -1397,7 +1414,7 @@ function cineTop3Html() {
       <div class="cine-medal">${laurelSvg(m.metal)}<span class="cine-plaque">${m.pos}</span></div>
       <div class="cine-name">Lugar aberto</div><div class="cine-team">Aguardando campeão</div>
       <div class="cine-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="cine-value">${fmtMoney(0)}</div><div class="cine-disc" aria-hidden="true"></div></article>`;
+      <div class="cine-value" ${fitMoneyStyle(0, m.cls === "first" ? 36 : 30, 24)}>${fmtMoney(0)}</div><div class="cine-disc" aria-hidden="true"></div></article>`;
     const team = r.teamId ? teamById(r.teamId) : null;
     const seller = sellerById(r.sellerId);
     return `<article class="cine-card ${m.cls}" aria-label="${m.pos} lugar: ${esc(r.name)}">
@@ -1406,7 +1423,7 @@ function cineTop3Html() {
       <div class="cine-name">${esc(r.name)}</div>
       <div class="cine-team">${team ? esc(team.name) : "Sem equipe"} - Nível ${esc(r.level || "Bronze")}</div>
       <div class="cine-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="cine-value">${fmtMoney(r.total)}</div>
+      <div class="cine-value" ${fitMoneyStyle(r.total, m.cls === "first" ? 36 : 30, 24)}>${fmtMoney(r.total)}</div>
       <div class="cine-meta">${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")} · ${fmtPct(r.goalPct)} da meta${r.testCount ? ` · <span class="badge badge-test">🧪 teste</span>` : ""}</div>
       <div class="cine-disc" aria-hidden="true"></div></article>`;
   }).join("")}</div>`;
@@ -1472,7 +1489,7 @@ function viewPainel() {
     <div class="cine-main">
       <div class="cine-numbers">
         <div class="cine-label">${icon("meta")} Vendido aprovado no mês</div>
-        <div class="cine-value">${fmtMoney(db.approvedTotal)}</div>
+        <div class="cine-value" ${fitMoneyStyle(db.approvedTotal, 72, 6, true)}>${fmtMoney(db.approvedTotal)}</div>
         <div class="cine-goal-line">Meta da empresa: <strong>${fmtMoney(db.goal)}</strong> · <strong>${fmtPct(db.goalPct)}</strong> alcançado${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</div>
         <div class="cine-progress" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da meta da empresa: ${fmtPct(db.goalPct)} de ${fmtMoney(db.goal)}"><span style="width:${pct(db.goalPct)}%"></span></div>
         <p class="cine-missing">${goalLine}</p>
@@ -1578,7 +1595,7 @@ function viewGamificacao() {
       <div class="podium-name">Lugar aberto</div>
       <div class="podium-team">Aguardando o próximo campeão</div>
       <div class="podium-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="podium-value">${fmtMoney(0)}</div>
+      <div class="podium-value" ${fitMoneyStyle(0, m.cls === "first" ? 48 : 41, 30)}>${fmtMoney(0)}</div>
       <div class="podium-disc" aria-hidden="true"></div>
     </div>`;
   const podiumCard = (r, m) => {
@@ -1597,7 +1614,7 @@ function viewGamificacao() {
       <div class="podium-name">${esc(r.name)}</div>
       <div class="podium-team">${team ? esc(team.name) : "Sem equipe"} - Nível ${esc(r.level || "Bronze")}</div>
       <div class="podium-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="podium-value">${fmtMoney(r.total)}</div>
+      <div class="podium-value" ${fitMoneyStyle(r.total, m.cls === "first" ? 48 : 41, 30)}>${fmtMoney(r.total)}</div>
       ${badges ? `<div class="podium-badges">${badges}</div>` : ""}
       <div class="podium-details">
         <span>${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")}</span>

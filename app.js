@@ -52,7 +52,7 @@ const TAB_SUB = {
   levantamento: "Levantamento de necessidade: o que o cliente quer, quanto pode e quem decide.",
   vendas: "Fechamento ganho e vendas registradas, aguardando conferência do administrativo ou já aprovadas.",
   administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
-  comissoes: "Comissão de cada venda aprovada, pela grade da administradora, segmento e código, com parcelas de recebimento previstas, recebidas e pagas.",
+  comissoes: "Comissão de cada venda aprovada, pela grade única da administradora e código — vale para todos os segmentos — com parcelas de recebimento previstas, recebidas e pagas.",
   bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
   equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio."
 };
@@ -3694,11 +3694,6 @@ const INSTALLMENT_STATUS = {
   paga: ["Paga ao vendedor", "badge-ok"],
   cancelada: ["Cancelada", "badge-bad"]
 };
-const COMMISSION_GROUPS = {
-  autos_motos: "Autos / Motos",
-  imovel_pesados: "Imóvel / Pesados",
-  outros: "Outros segmentos (rural e demais)"
-};
 const COMMISSION_BASE_LABEL = { total: "Carta total", liquida: "Carta líquida" };
 const fmtPercent = (v) => v == null ? "—"
   : (Number(v) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 }) + "%";
@@ -3726,26 +3721,22 @@ function commissionTeamId(c) {
   const seller = sellerById(c.sellerId);
   return seller ? seller.teamId : null;
 }
-const commissionGroupOf = (c) => c.segmentGroup
-  || (c.segment === "veiculos" ? "autos_motos"
-    : (c.segment === "imoveis" || c.segment === "pesados") ? "imovel_pesados" : "outros");
 function commissionConfigHtml() {
   const settings = D().commissionSettings || {};
   const adms = D().administradoras || [];
   if (!adms.length) return "";
-  return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora, segmento e código</h2>
+  return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora e código <span class="badge badge-ok">Grade única · todos os segmentos</span></h2>
   <p class="muted" style="margin:-4px 2px 14px">${isGestor()
-    ? "Cada código é um cronograma de parcelas de recebimento: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>). A <strong>Promove</strong> já vem com a grade do representante: <strong>4,50% sobre a carta total contratada</strong> em todos os códigos, mudando só o ritmo — código 1 pinga por mais parcelas, código 7 antecipa quase tudo. Promove paga <strong>semanalmente</strong>. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor é editável: na Promove, batendo <strong>R$ 350.000,00 vendido no mês</strong> o vendedor ganha <strong>R$ 2.100,00 no total</strong> — a faixa já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). Faixas acima da inicial ficam em branco, editáveis. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
-    : "Grade cadastrada pelo gestor. Em branco = ainda sem grade para aquele segmento/código."}</p>
+    ? "<strong>Sua comissão, do seu jeito:</strong> uma grade só por administradora, válida para <strong>imóvel, autos, pesados e demais segmentos</strong> — sem grade separada por segmento. Cada código 1–7 é um cronograma de parcelas de recebimento <strong>totalmente editável</strong>: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>) e o <strong>total do código recalcula na hora</strong>. Nada travado: a <strong>Promove</strong> já vem com a grade do representante (<strong>4,50% sobre a carta total contratada</strong>, código 1 pingando por mais parcelas e código 7 antecipando quase tudo, pagamento <strong>semanal</strong>), mas é só o ponto de partida — outro representante cadastra a comissão dele, <strong>3%, 5%</strong> ou o que for. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor também é editável: na Promove, batendo <strong>R$ 350.000,00 vendido no mês</strong> o vendedor ganha <strong>R$ 2.100,00 no total</strong> — a faixa já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). Faixas acima da inicial ficam em branco, editáveis. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
+    : "Grade única cadastrada pelo gestor, válida para todos os segmentos. Em branco = ainda sem grade para aquele código."}</p>
   <div class="grid grid-2">${adms.map((adm) => {
     const cfg = settings[adm.id] || { base: "total", rates: {}, schedules: {} };
     const schedules = cfg.schedules || {};
-    const configured = Object.keys(COMMISSION_GROUPS).reduce((total, group) =>
-      total + [1, 2, 3, 4, 5, 6, 7].filter((code) =>
-        schedules[group] && (schedules[group][code] || []).length).length, 0);
+    const configured = [1, 2, 3, 4, 5, 6, 7].filter((code) =>
+      (schedules[code] || []).length).length;
     return `<section class="card commission-config" data-commission-adm="${esc(adm.id)}">
       <div class="record-head"><div class="who"><strong>${esc(adm.name)}</strong>
-        <small>${configured ? plural(configured, "cronograma cadastrado", "cronogramas cadastrados") : "Nenhuma grade cadastrada ainda"}</small></div>
+        <small>Grade única · imóvel, autos, pesados e demais · ${configured ? plural(configured, "código cadastrado", "códigos cadastrados") : "nenhuma grade cadastrada ainda"}</small></div>
         ${configured ? `<span class="badge badge-ok">Grade ativa</span>` : `<span class="badge badge-warn">⚠ Cadastrar grade</span>`}</div>
       <div class="field" style="margin-top:14px"><label for="com-base-${esc(adm.id)}">Base de cálculo</label>
         <select id="com-base-${esc(adm.id)}" data-commission-base ${isGestor() ? "" : "disabled"}>
@@ -3772,19 +3763,19 @@ function commissionConfigHtml() {
         <div class="field"><label for="com-award-tiers-${esc(adm.id)}">Faixas de premiação (vendido no mês = valor TOTAL a ganhar, uma por linha)</label>
           <textarea id="com-award-tiers-${esc(adm.id)}" data-award-tiers rows="3" placeholder="Ex.: 350.000,00 = 2.100,00">${esc((cfg.award && cfg.award.tiers || []).map((t) => maskMoneyValue(String(Math.round(t.minSold * 100))) + " = " + maskMoneyValue(String(Math.round(t.amount * 100)))).join("\n"))}</textarea></div>
       </div>
-      ${Object.entries(COMMISSION_GROUPS).map(([group, groupLabel]) => `
-      <h4 class="commission-group-title">${esc(groupLabel)}</h4>
-      <div class="commission-rates" role="group" aria-label="Cronogramas dos códigos 1 a 7 de ${esc(adm.name)}, ${esc(groupLabel)}">
+      <h4 class="commission-group-title">Grade única — códigos 1 a 7 <small class="muted">(percentuais por parcela, editáveis; total recalcula ao digitar)</small></h4>
+      <div class="commission-rates" role="group" aria-label="Grade única de comissão de ${esc(adm.name)}, códigos 1 a 7, válida para todos os segmentos">
         ${[1, 2, 3, 4, 5, 6, 7].map((code) => {
-          const list = (schedules[group] && schedules[group][code]) || [];
+          const list = schedules[code] || [];
           return `<div class="field commission-rate">
-          <label for="com-rate-${esc(adm.id)}-${group}-${code}">Código ${code} · parcelas (%)${list.length ? ` · total ${fmtPercent(scheduleSum(list))}` : ""}</label>
-          <input id="com-rate-${esc(adm.id)}-${group}-${code}" data-schedule-group="${group}" data-rate-code="${code}" inputmode="decimal"
-            value="${esc(scheduleInputValue(list))}" placeholder="—"
-            ${isGestor() ? "" : "disabled"} aria-label="Cronograma do Código ${code} de ${esc(adm.name)}, ${esc(groupLabel)}">
+          <label for="com-rate-${esc(adm.id)}-${code}">Código ${code} <span class="commission-rate-total" data-schedule-total aria-live="polite">${list.length ? fmtPercent(scheduleSum(list)) : "—"}</span></label>
+          <input id="com-rate-${esc(adm.id)}-${code}" data-rate-code="${code}" inputmode="decimal"
+            value="${esc(scheduleInputValue(list))}" placeholder="Ex.: 3,00; 0,10; 0,20"
+            ${isGestor() ? "" : "disabled"} aria-label="Cronograma do Código ${code} de ${esc(adm.name)} (grade única, todos os segmentos)">
+          <small class="commission-rate-hint" data-schedule-hint>${list.length ? `${plural(list.length, "parcela", "parcelas")} · 1ª de ${fmtPercent(list[0])}` : "Em branco = sem grade neste código"}</small>
         </div>`;
         }).join("")}
-      </div>`).join("")}
+      </div>
       ${isGestor() ? `<div class="record-actions"><span class="spacer"></span>
         <button class="btn btn-gold btn-sm" data-action="commission-settings-save" data-id="${esc(adm.id)}">Salvar grade</button></div>` : ""}
     </section>`;
@@ -3795,7 +3786,7 @@ function commissionInstallmentsHtml(c) {
   if (!list.length) return "";
   const received = list.filter((i) => i.status === "recebida" || i.status === "paga").length;
   return `<div class="commission-installments">
-    <p class="small muted" style="margin:11px 0 6px"><strong>Parcelas de recebimento</strong> · ${received} de ${list.length} recebida(s) · ${esc(COMMISSION_GROUPS[commissionGroupOf(c)] || "")}</p>
+    <p class="small muted" style="margin:11px 0 6px"><strong>Parcelas de recebimento</strong> · ${received} de ${list.length} recebida(s) · ${esc(SEGMENTS[c.segment] || c.segment || "")}</p>
     ${list.map((inst) => {
       const [label, cls] = INSTALLMENT_STATUS[inst.status] || [inst.status, "badge-gray"];
       return `<div class="installment-row">
@@ -3823,7 +3814,7 @@ function commissionCardHtml(c) {
       <span class="money-big" title="Comissão total">${c.amount == null ? "Sem valor" : fmtMoney(c.amount)}</span></div>
     <div class="record-meta">
       <span class="badge ${statusCls}">${esc(statusLabel)}</span>
-      <span class="badge badge-dark">${esc(c.administradoraName || (admById(c.administradoraId) || {}).name || "Administradora")} · Grupo ${esc(c.group || "—")} · Cota ${esc(c.quota || "—")}${c.code ? " · " + esc(saleCodeLabel(c.code)) : ""} · ${esc(COMMISSION_GROUPS[commissionGroupOf(c)] || "")}</span>
+      <span class="badge badge-dark">${esc(c.administradoraName || (admById(c.administradoraId) || {}).name || "Administradora")} · Grupo ${esc(c.group || "—")} · Cota ${esc(c.quota || "—")}${c.code ? " · " + esc(saleCodeLabel(c.code)) : ""} · ${esc(SEGMENTS[c.segment] || c.segment || "")}</span>
       ${!c.code ? `<span class="badge badge-warn">⚠ Venda sem código</span>` : ""}
       ${noValue && c.code ? `<span class="badge badge-warn">⚠ Sem grade cadastrada</span>` : ""}
     </div>
@@ -3842,7 +3833,7 @@ function commissionCardHtml(c) {
     ${isGestor() && (c.isAdjustment || c.manualAmount) && c.adjustmentReason
       ? `<p class="small muted" style="margin:11px 0 0"><strong>${c.isAdjustment ? "Lançamento de diferença" : "Valor ajustado pelo gestor"}:</strong> ${esc(c.adjustmentReason)}</p>` : ""}
     ${noValue ? `<p class="small muted" style="margin:11px 0 0">${c.code
-      ? (isGestor() ? "Cadastre a grade deste segmento/código acima e as parcelas aparecem aqui." : "O gestor ainda não cadastrou a grade deste segmento/código.")
+      ? (isGestor() ? "Cadastre a grade deste código acima e as parcelas aparecem aqui." : "O gestor ainda não cadastrou a grade deste código.")
       : "A venda foi aprovada sem código. Edite a venda, informe o código e aprove de novo para calcular."}</p>` : ""}
     ${isGestor() && c.status !== "cancelada" ? `<div class="record-actions"><span class="spacer"></span>
       <button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(c.id)}">Ajustar valor</button>
@@ -3939,9 +3930,8 @@ function viewComissoes() {
   const admSemPercentual = isGestor()
     ? (d.administradoras || []).filter((adm) => {
         const cfg = settings[adm.id];
-        return !cfg || !Object.keys(COMMISSION_GROUPS).some((group) =>
-          [1, 2, 3, 4, 5, 6, 7].some((code) =>
-            cfg.schedules && cfg.schedules[group] && (cfg.schedules[group][code] || []).length));
+        return !cfg || ![1, 2, 3, 4, 5, 6, 7].some((code) =>
+          cfg.schedules && (cfg.schedules[code] || []).length);
       }) : [];
   const ranking = (() => {
     const map = new Map();
@@ -3959,10 +3949,10 @@ function viewComissoes() {
   const hasFilters = S.comSeller || S.comTeam || S.comAdm || S.comCode || S.comStatus || S.comPeriod !== "semana";
   return `
   <h2 class="section-title" style="margin-top:2px">Comissões da equipe <span class="badge badge-royal">${esc(scopeLabel)}</span></h2>
-  <p class="muted" style="margin:0 2px 16px">A comissão nasce quando o <strong>administrativo aprova a venda</strong>, pela grade da administradora, do segmento e do código, com as parcelas de recebimento previstas conforme a periodicidade. Na Promove, paga <strong>semanalmente</strong> e são <strong>4,50% sobre a carta total contratada</strong>. Venda devolvida cancela a comissão com o motivo. Venda de teste não gera comissão.</p>
+  <p class="muted" style="margin:0 2px 16px">A comissão nasce quando o <strong>administrativo aprova a venda</strong>, pela grade única da administradora e do código (vale para todos os segmentos), com as parcelas de recebimento previstas conforme a periodicidade. Na Promove, paga <strong>semanalmente</strong> e são <strong>4,50% sobre a carta total contratada</strong>. Venda devolvida cancela a comissão com o motivo. Venda de teste não gera comissão.</p>
   ${admSemPercentual.length ? `<div class="alert-amber" role="alert">${icon("alerta")}
     <div><strong>Falta cadastrar a grade de ${esc(admSemPercentual.map((a) => a.name).join(", "))}</strong>
-    <p>Sem grade, a comissão nasce sem valor. Cadastre a grade por segmento e código logo abaixo.</p>
+    <p>Sem grade, a comissão nasce sem valor. Cadastre a grade única por código logo abaixo.</p>
     ${isGestor() ? `<button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="commission-goto-rates">Cadastrar grade</button>` : ""}</div></div>` : ""}
   <div class="grid grid-4 indicators-grid" aria-label="Resumo de comissões de ${esc(scopeLabel)}">
     <div class="kpi indicator-kpi"><div class="kpi-label">${icon("relogio")} A receber no período</div>
@@ -4236,7 +4226,7 @@ function downloadBorderoCsv() {
     for (const r of g.rows) {
       lines.push([r.sellerName, r.clientName + (r.isAdjustment ? " (ajuste de diferença)" : ""),
         r.group, r.quota, r.code ? "Código " + r.code : "",
-        COMMISSION_GROUPS[r.segmentGroup] || "", `${r.installment} de ${r.installmentCount}`,
+        SEGMENTS[r.segment] || r.segment || "", `${r.installment} de ${r.installmentCount}`,
         rowDueLabel(r), r.anticipated ? "Sim: " + (r.anticipationReason || "") : "",
         csvMoney(r.cardTotal),
         COMMISSION_BASE_LABEL[r.baseType] || "Carta total", csvMoney(r.baseValue),
@@ -4460,7 +4450,7 @@ function viewBordero() {
     || !S.payrollData || S.payrollKey !== S.payrollMonth;
   const semValorAviso = data && data.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
     <div><strong>${plural(data.semValorCount, "comissão sem grade ficou", "comissões sem grade ficaram")} fora do borderô</strong>
-    <p>Cadastre a grade do segmento/código na aba Comissões e ela entra no próximo borderô: ${esc(data.semValor.map((r) => `${r.clientName} (${r.sellerName}${r.code ? ", Código " + r.code : ", sem código"})`).join("; "))}.</p></div></div>` : "";
+    <p>Cadastre a grade do código na aba Comissões e ela entra no próximo borderô: ${esc(data.semValor.map((r) => `${r.clientName} (${r.sellerName}${r.code ? ", Código " + r.code : ", sem código"})`).join("; "))}.</p></div></div>` : "";
   return `
   <h2 class="section-title" style="margin-top:2px">Borderô <span class="badge badge-royal">Só o gestor</span></h2>
   <p class="muted" style="margin:0 2px 16px">Borderô para a empresa pagar você como representante e folha de pagamento dos vendedores.
@@ -4527,7 +4517,7 @@ function viewBordero() {
     ${loading ? `<p class="muted">Carregando a folha…</p>` : folha ? `
       ${folha.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
         <div><strong>${plural(folha.semValorCount, "comissão sem grade", "comissões sem grade")} fora da folha</strong>
-        <p>Cadastre a grade do segmento/código na aba Comissões para ela entrar no pagamento.</p></div></div>` : ""}
+        <p>Cadastre a grade do código na aba Comissões para ela entrar no pagamento.</p></div></div>` : ""}
       ${(folha.awards || []).map((a) => `<div class="alert-amber" role="status" style="margin-bottom:12px"><div>
         <strong>${esc(a.administradoraName)} · vendido em ${esc(monthLabel(a.awardMonth || folha.awardMonth || S.month))}: ${fmtMoney(a.sold)}</strong>
         <p>${a.minSold == null ? "Sem meta de premiação cadastrada."
@@ -5097,16 +5087,14 @@ function bindScreen() {
           if (!card) break;
           const schedules = {};
           let invalid = null;
-          $$("[data-schedule-group]", card).forEach((input) => {
-            const group = input.dataset.scheduleGroup;
+          $$("[data-rate-code]", card).forEach((input) => {
             const code = input.dataset.rateCode;
             const list = parseSchedule(input.value);
             if (list.some((v) => Number.isNaN(v) || v < 0 || v > 100)
               || scheduleSum(list) > 100 || list.length > 36) {
-              invalid = `Código ${code} (${COMMISSION_GROUPS[group]})`;
+              invalid = `Código ${code}`;
             } else {
-              if (!schedules[group]) schedules[group] = {};
-              schedules[group][code] = list;
+              schedules[code] = list;
             }
           });
           if (invalid) {
@@ -5306,6 +5294,25 @@ function bindScreen() {
     const sel = $(selector, app);
     if (sel) sel.addEventListener("change", () => { S[key] = sel.value; renderApp(); });
   }
+  /* Grade única editável: total do código recalcula ao digitar. */
+  $$("[data-rate-code]", app).forEach((input) => {
+    input.addEventListener("input", () => {
+      const box = input.closest(".commission-rate");
+      const totalEl = box && $("[data-schedule-total]", box);
+      const hintEl = box && $("[data-schedule-hint]", box);
+      const list = parseSchedule(input.value);
+      const invalid = list.some((v) => Number.isNaN(v) || v < 0 || v > 100)
+        || scheduleSum(list) > 100 || list.length > 36;
+      input.classList.toggle("input-invalid", invalid);
+      if (totalEl) totalEl.textContent = invalid ? "⚠ conferir"
+        : list.length ? fmtPercent(scheduleSum(list)) : "—";
+      if (hintEl) hintEl.textContent = invalid
+        ? "Percentuais separados por ponto e vírgula, somando até 100%"
+        : list.length
+          ? `${plural(list.length, "parcela", "parcelas")} · 1ª de ${fmtPercent(list[0])}`
+          : "Em branco = sem grade neste código";
+    });
+  });
   const comPeriodScope = $("#com-period-scope", app);
   if (comPeriodScope) comPeriodScope.addEventListener("change", () => {
     S.comPeriod = comPeriodScope.value; renderApp();

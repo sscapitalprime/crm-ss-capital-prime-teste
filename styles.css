@@ -2645,19 +2645,28 @@ body.tv-open{overflow:hidden}
 }
 
 /* ============================================================
-   COMISSÕES — grade por administradora + segmento + código 1–7
+   COMISSÕES — grade ÚNICA por administradora + código 1–7
+   (todos os segmentos, totalmente editável)
    (cronograma de parcelas), cartões do período, filtros,
    ranking e lista por venda com parcelas de recebimento.
    Reaproveita kpi/card/record/rank; aqui só o que é próprio.
    ============================================================ */
 .commission-config{min-width:0}
 .commission-group-title{margin:16px 0 0;font-size:14px}
-.commission-rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin-top:14px}
-.commission-rate{margin:0;min-width:0}
-.commission-rate label{font-size:12.5px}
+.commission-rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px;margin-top:12px}
+.commission-rate{margin:0;min-width:0;padding:10px 11px;border:1px solid var(--line);
+  border-radius:13px;background:linear-gradient(160deg,var(--card),transparent 130%);
+  box-shadow:inset 0 1px 0 rgba(212,175,55,.18)}
+.commission-rate label{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:12.5px;font-weight:700;letter-spacing:.02em}
+.commission-rate-total{flex:0 0 auto;padding:2px 9px;border-radius:999px;font-size:13px;
+  font-weight:800;color:#1a1405;background:linear-gradient(135deg,#f3d27a,#c9962e);
+  box-shadow:0 2px 8px rgba(201,150,46,.35);font-variant-numeric:lining-nums tabular-nums}
 .commission-rate input{width:100%;min-width:0;text-align:center;font-weight:700;
   font-variant-numeric:lining-nums tabular-nums}
-.commission-rate input::placeholder{color:var(--muted);font-weight:400}
+.commission-rate input::placeholder{color:var(--muted);font-weight:400;font-size:12px}
+.commission-rate input.input-invalid{border-color:#c0392b;box-shadow:0 0 0 2px rgba(192,57,43,.25)}
+.commission-rate-hint{display:block;margin-top:6px;color:var(--muted);font-size:11.5px;text-align:center}
 .commission-filters .select-pill{min-height:44px}
 .commission-ranking{margin-top:4px}
 .commission-installments{display:grid;gap:0}
@@ -2667,7 +2676,7 @@ body.tv-open{overflow:hidden}
 .installment-row .who small{display:block;color:var(--muted)}
 .installment-actions{display:flex;gap:8px;flex-wrap:wrap}
 @media (max-width:760px){
-  .commission-rates{grid-template-columns:repeat(auto-fit,minmax(82px,1fr))}
+  .commission-rates{grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}
   .commission-filters .select-pill{flex:1 1 150px}
   .installment-actions{flex:1 1 100%}
   .installment-actions .btn{flex:1 1 140px;min-height:44px}

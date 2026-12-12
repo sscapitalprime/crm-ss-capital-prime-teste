@@ -165,10 +165,13 @@ function emptyDb() {
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
     celebrations: [], celebrationSeq: 0,
-    /* Comissões: grade por administradora + segmento + código 1–7, com
-     * cronograma de parcelas de recebimento. A grade da Promove (4,50%
-     * sobre a carta total contratada, confirmada pelo Flavio) vem
-     * cadastrada e editável; outras administradoras começam em branco. */
+    /* Comissões: grade ÚNICA por administradora + código 1–7 (vale para
+     * imóvel, autos, pesados e demais segmentos), com cronograma de
+     * parcelas de recebimento totalmente editável — cada representante
+     * tem a sua comissão (3%, 5%...), nada travado em 4,50%. A grade da
+     * Promove (4,50% sobre a carta total, confirmada pelo Flavio) vem
+     * cadastrada como ponto de partida editável; outras administradoras
+     * começam em branco. */
     commissions: [], commissionSettings: {}, payrollPayments: [],
   };
 }
@@ -797,12 +800,17 @@ function assertNoDuplicateSale(sale) {
 
 // --------------------------------------------------------------- comissões
 /**
- * Módulo de Comissões — grade por administradora + segmento + código.
- * - Promove: grade confirmada pelo Flavio em 2026-12-12 (planilha do
- *   representante): 4,50% sobre a CARTA TOTAL CONTRATADA em todos os
- *   códigos; o que muda é o cronograma de recebimento por segmento
- *   (Autos/Motos x Imóvel/Pesados) — código 1 pinga por mais parcelas,
- *   código 7 antecipa quase tudo na 1ª. Grade editável pelo gestor.
+ * Módulo de Comissões — grade ÚNICA por administradora + código 1–7.
+ * - A primeira grade vale para TODOS os segmentos (imóvel, autos,
+ *   pesados, rural e demais) — correção do Flavio em 2026-12-12 ao ver
+ *   a tela com grades separadas. Não há grade por segmento.
+ * - Promove: grade confirmada pelo Flavio (planilha do representante):
+ *   4,50% sobre a CARTA TOTAL CONTRATADA em todos os códigos, com o
+ *   cronograma da primeira grade (Autos/Motos) — código 1 pinga por
+ *   mais parcelas, código 7 antecipa quase tudo na 1ª.
+ * - TOTALMENTE EDITÁVEL: percentuais por código/parcela livres, total
+ *   recalcula sozinho, sem travar em 4,50% — ao vender o CRM, cada
+ *   representante cadastra a comissão dele (3%, 5%...).
  * - Outras administradoras: grade própria editável, começando em branco
  *   (nenhum percentual inventado); sem grade, comissão nasce sem valor.
  * - Periodicidade por administradora, editável: Promove paga
@@ -863,36 +871,29 @@ function normalizeAward(raw, adm) {
     tiers,
   };
 }
-const COMMISSION_GROUPS = ['autos_motos', 'imovel_pesados', 'outros'];
+/* Grupos antigos da grade por segmento — só para migrar banco salvo
+ * no formato anterior para a grade única (a primeira grade vence). */
+const LEGACY_COMMISSION_GROUPS = ['autos_motos', 'imovel_pesados', 'outros'];
 const round2 = (v) => Math.round(numOr(v, 0) * 100) / 100;
 const round4 = (v) => Math.round(numOr(v, 0) * 10000) / 10000;
 
-/* Grade Promove do representante (aba "VIP SL" da planilha do Flavio):
- * percentuais por parcela de comissão; cada código soma 4,50%. */
+/* Grade Promove do representante (aba "VIP SL" da planilha do Flavio),
+ * grade ÚNICA para todos os segmentos: percentuais por parcela de
+ * comissão do cronograma da primeira grade; cada código soma 4,50%.
+ * É só o ponto de partida editável — o gestor pode trocar qualquer
+ * percentual e o total recalcula (outro representante pode usar
+ * 3%, 5% ou o que for a comissão dele). */
 const PROMOVE_GRADE = {
-  autos_motos: {
-    1: [0.5, 0.2, 0.2, 0.55, 0.65, 0.6, 0.6, 0.6, 0.6],
-    2: [2, 0.2, 0.3, 0.4, 0.4, 0.4, 0.4, 0.4],
-    3: [2.5, 0.2, 0.2, 0.3, 0.4, 0.5, 0.4],
-    4: [3, 0.1, 0.2, 0.3, 0.5, 0.4],
-    5: [3.5, 0.1, 0.2, 0.3, 0.4],
-    6: [4, 0.2, 0.3],
-    7: [4.2, 0.1, 0.2],
-  },
-  imovel_pesados: {
-    1: [0.5, 0.1, 0.1, 0.1, 0.2, 0.2, 0.25, 0.3, 0.3, 0.35, 0.35, 0.35, 0.4, 0.4, 0.3, 0.3],
-    2: [2, 0.1, 0.1, 0.1, 0.15, 0.1, 0.15, 0.15, 0.2, 0.3, 0.45, 0.45, 0.25],
-    3: [2.5, 0.1, 0.2, 0.2, 0.2, 0.2, 0.2, 0.3, 0.35, 0.25],
-    4: [3, 0.1, 0.2, 0.2, 0.2, 0.2, 0.35, 0.25],
-    5: [3.5, 0.1, 0.2, 0.1, 0.2, 0.2, 0.2],
-    6: [4, 0.1, 0.1, 0.1, 0.1, 0.1],
-    7: [4.2, 0.1, 0.1, 0.05, 0.05],
-  },
-  outros: { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] },
+  1: [0.5, 0.2, 0.2, 0.55, 0.65, 0.6, 0.6, 0.6, 0.6],
+  2: [2, 0.2, 0.3, 0.4, 0.4, 0.4, 0.4, 0.4],
+  3: [2.5, 0.2, 0.2, 0.3, 0.4, 0.5, 0.4],
+  4: [3, 0.1, 0.2, 0.3, 0.5, 0.4],
+  5: [3.5, 0.1, 0.2, 0.3, 0.4],
+  6: [4, 0.2, 0.3],
+  7: [4.2, 0.1, 0.2],
 };
-const blankSchedules = () => Object.fromEntries(COMMISSION_GROUPS.map((g) => [
-  g, Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((c) => [c, []])),
-]));
+const blankSchedules = () => Object.fromEntries(
+  [1, 2, 3, 4, 5, 6, 7].map((c) => [c, []]));
 const cloneSchedules = (src) => JSON.parse(JSON.stringify(src));
 const isPromoveAdm = (adm) => !!adm && /promove/i.test(str(adm.name));
 function commissionDueDate(baseDate, idx, periodicity) {
@@ -904,12 +905,6 @@ function commissionDueDate(baseDate, idx, periodicity) {
   const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
   target.setUTCDate(Math.min(d, lastDay));
   return target.toISOString().slice(0, 10);
-}
-/** Segmento da venda -> grupo da grade. Rural/outros: grade própria. */
-function commissionGroupForSegment(segment) {
-  if (segment === 'veiculos') return 'autos_motos';
-  if (segment === 'imoveis' || segment === 'pesados') return 'imovel_pesados';
-  return 'outros';
 }
 function normalizeScheduleList(raw) {
   if (!Array.isArray(raw)) return [];
@@ -923,19 +918,31 @@ function normalizeScheduleList(raw) {
   if (out.reduce((t, v) => t + v, 0) > 100.0001) return [];
   return out;
 }
+/** Grade única {1..7:[percentuais]}. Aceita também o formato antigo
+ *  por segmento {autos_motos|imovel_pesados|outros:{1..7:[...]}}:
+ *  a PRIMEIRA grade (Autos/Motos) vale para todos; código vazio nela
+ *  aproveita o cronograma salvo no grupo seguinte, para não perder
+ *  grade que o gestor já tinha editado. */
 function normalizeSchedules(raw) {
   const out = blankSchedules();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const group of COMMISSION_GROUPS) {
-    const g = raw[group];
-    if (!g || typeof g !== 'object' || Array.isArray(g)) continue;
-    for (let code = 1; code <= 7; code++) out[group][code] = normalizeScheduleList(g[code]);
+  for (let code = 1; code <= 7; code++) {
+    if (raw[code] !== undefined) {
+      out[code] = normalizeScheduleList(raw[code]);
+      continue;
+    }
+    for (const group of LEGACY_COMMISSION_GROUPS) {
+      const g = raw[group];
+      if (!g || typeof g !== 'object' || Array.isArray(g)) continue;
+      const list = normalizeScheduleList(g[code]);
+      if (list.length) { out[code] = list; break; }
+    }
   }
   return out;
 }
 const scheduleSum = (list) => round4((list || []).reduce((t, v) => t + (Number(v) || 0), 0));
-const schedulesHaveAny = (schedules) => COMMISSION_GROUPS.some((g) =>
-  [1, 2, 3, 4, 5, 6, 7].some((c) => schedules[g][c].length > 0));
+const schedulesHaveAny = (schedules) =>
+  [1, 2, 3, 4, 5, 6, 7].some((c) => (schedules[c] || []).length > 0);
 
 /** Configuração sã mesmo vinda de banco antigo/adulterado. Promove sem
  *  grade salva recebe a grade confirmada; grade salva (mesmo vazia, se
@@ -962,18 +969,15 @@ function normalizeCommissionSettings(raw) {
         ? safe.rates : {};
       for (let code = 1; code <= 7; code++) {
         const n = num(rawRates[code]);
-        if (n !== null && n > 0 && n <= 100) {
-          for (const group of COMMISSION_GROUPS) schedules[group][code] = [round4(n)];
-        }
+        if (n !== null && n > 0 && n <= 100) schedules[code] = [round4(n)];
       }
     }
-    /* rates = total por código (compatibilidade/tela): primeiro grupo
-     * com grade; na Promove todos somam 4,50%. */
+    /* rates = total por código da grade única (compatibilidade/tela);
+     * recalcula dos percentuais editados, sem travar em 4,50%. */
     const rates = {};
     for (let code = 1; code <= 7; code++) {
-      const sums = COMMISSION_GROUPS.map((g) => scheduleSum(schedules[g][code]))
-        .filter((v) => v > 0);
-      rates[code] = sums.length ? sums[0] : null;
+      const sum = scheduleSum(schedules[code]);
+      rates[code] = sum > 0 ? sum : null;
     }
     out[admId] = {
       base: COMMISSION_BASES.includes(safe.base) ? safe.base : 'total',
@@ -995,24 +999,23 @@ function commissionConfigFor(administradoraId) {
     schedules: blankSchedules(),
   };
 }
-/** Percentual total/cronograma/valor da comissão de uma venda. Sem
- *  código ou sem grade para o segmento: percent/amount null. */
+/** Percentual total/cronograma/valor da comissão de uma venda, pela
+ *  grade única da administradora (qualquer segmento). Sem código ou
+ *  sem grade cadastrada: percent/amount null. */
 function commissionCalc(sale) {
   const cfg = commissionConfigFor(sale.administradoraId);
   const cardTotal = round2(sale.value);
   const cardNet = sale.netCredit !== null && sale.netCredit !== undefined
     ? round2(sale.netCredit) : autoNetCredit(sale);
   const baseValue = cfg.base === 'liquida' ? cardNet : cardTotal;
-  const segmentGroup = commissionGroupForSegment(sale.segment);
-  const schedule = sale.code
-    ? (cfg.schedules[segmentGroup][sale.code] || []) : [];
+  const schedule = sale.code ? (cfg.schedules[sale.code] || []) : [];
   const percent = schedule.length ? scheduleSum(schedule) : null;
   const amount = percent !== null && baseValue !== null
     ? round2(baseValue * percent / 100) : null;
   return {
     baseType: cfg.base, periodicity: cfg.periodicity || 'mensal',
     baseValue, cardTotal, cardNet, percent, amount,
-    segmentGroup, schedule: [...schedule],
+    schedule: [...schedule],
   };
 }
 /** Repasse do vendedor: percentual da comissão total que vai para ele,
@@ -1169,7 +1172,7 @@ function applyCommissionCalc(commission, sale) {
   const frozenHead = allFrozen ? {
     percent: commission.percent, baseType: commission.baseType,
     baseValue: commission.baseValue, schedule: commission.schedule,
-    segmentGroup: commission.segmentGroup, periodicity: commission.periodicity,
+    periodicity: commission.periodicity,
   } : null;
   Object.assign(commission, commissionSnapshot(sale), calc);
   if (frozenHead) Object.assign(commission, frozenHead);
@@ -2933,10 +2936,13 @@ route('PUT', '/api/settings', (req, res, body) => {
 });
 
 // Comissões -----------------------------------------------------------------
-/** Grade por administradora: base + cronograma por segmento/código.
- *  Só o gestor cadastra. Aceita schedules (grade completa) ou rates
- *  antigas (percentual único vira parcela única em todos os segmentos).
- *  Salvar recalcula as parcelas previstas. */
+/** Grade ÚNICA por administradora: base + cronograma por código 1–7,
+ *  válido para todos os segmentos e totalmente editável (percentuais
+ *  livres por parcela; total recalcula, sem travar em 4,50% — cada
+ *  representante tem a sua comissão). Só o gestor cadastra. Aceita
+ *  schedules {1..7:[...]}, o formato antigo por segmento (a primeira
+ *  grade vence) ou rates antigas (percentual único vira parcela
+ *  única). Salvar recalcula as parcelas previstas. */
 route('PUT', '/api/commission-settings', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor cadastra a grade de comissão.');
@@ -2956,27 +2962,33 @@ route('PUT', '/api/commission-settings', (req, res, body) => {
     if (!body.schedules || typeof body.schedules !== 'object' || Array.isArray(body.schedules)) {
       throw bad('Grade de comissão inválida.');
     }
-    for (const group of COMMISSION_GROUPS) {
-      const g = body.schedules[group];
-      if (g === undefined) continue;
-      if (!g || typeof g !== 'object' || Array.isArray(g)) {
-        throw bad('Grade de comissão inválida.');
-      }
-      for (let code = 1; code <= 7; code++) {
-        if (g[code] === undefined) continue;
-        if (!Array.isArray(g[code]) || g[code].length > 36) {
-          throw bad(`Cronograma do Código ${code} inválido (máximo 36 parcelas).`);
+    /* Formato novo {1..7:[...]} ou antigo por segmento: no antigo, a
+       primeira grade com cronograma no código é a que vale. */
+    const incoming = {};
+    for (let code = 1; code <= 7; code++) {
+      if (body.schedules[code] !== undefined) { incoming[code] = body.schedules[code]; continue; }
+      for (const group of LEGACY_COMMISSION_GROUPS) {
+        const g = body.schedules[group];
+        if (g && typeof g === 'object' && !Array.isArray(g)
+          && Array.isArray(g[code]) && g[code].length) {
+          incoming[code] = g[code]; break;
         }
-        const list = g[code].map((v) => {
-          const value = numField(v, `Percentual do Código ${code}`, { max: 100 });
-          return value === null ? 0 : round4(value);
-        });
-        while (list.length && list[list.length - 1] === 0) list.pop();
-        if (scheduleSum(list) > 100) {
-          throw bad(`Cronograma do Código ${code} soma mais de 100%. Confira os percentuais.`);
-        }
-        schedules[group][code] = list;
       }
+    }
+    for (let code = 1; code <= 7; code++) {
+      if (incoming[code] === undefined) continue;
+      if (!Array.isArray(incoming[code]) || incoming[code].length > 36) {
+        throw bad(`Cronograma do Código ${code} inválido (máximo 36 parcelas).`);
+      }
+      const list = incoming[code].map((v) => {
+        const value = numField(v, `Percentual do Código ${code}`, { max: 100 });
+        return value === null ? 0 : round4(value);
+      });
+      while (list.length && list[list.length - 1] === 0) list.pop();
+      if (scheduleSum(list) > 100) {
+        throw bad(`Cronograma do Código ${code} soma mais de 100%. Confira os percentuais.`);
+      }
+      schedules[code] = list;
     }
   } else if (body.rates !== undefined) {
     const rawRates = body.rates && typeof body.rates === 'object' && !Array.isArray(body.rates)
@@ -2984,8 +2996,7 @@ route('PUT', '/api/commission-settings', (req, res, body) => {
     for (let code = 1; code <= 7; code++) {
       if (rawRates[code] === undefined) continue;
       const value = numField(rawRates[code], `Percentual do Código ${code}`, { max: 100 });
-      const list = value === null || value === 0 ? [] : [round4(value)];
-      for (const group of COMMISSION_GROUPS) schedules[group][code] = [...list];
+      schedules[code] = value === null || value === 0 ? [] : [round4(value)];
     }
   }
   let award = current.award;
@@ -3080,7 +3091,7 @@ route('POST', '/api/commissions/:id/receive', (req, res, body, params) => {
   }
   if (commission.amount === null || commission.amount === undefined) {
     throw new HttpError(409,
-      'Esta comissão ainda não tem valor. Cadastre a grade do segmento/código '
+      'Esta comissão ainda não tem valor. Cadastre a grade do código '
       + '(e confira o código da venda) antes de marcar como recebida.');
   }
   const targets = commissionInstallmentTargets(commission, body, 'prevista', 'prevista para receber');
@@ -3110,7 +3121,7 @@ route('POST', '/api/commissions/:id/pay', (req, res, body, params) => {
   }
   if (commission.amount === null || commission.amount === undefined) {
     throw new HttpError(409,
-      'Esta comissão ainda não tem valor. Cadastre a grade do segmento/código '
+      'Esta comissão ainda não tem valor. Cadastre a grade do código '
       + '(e confira o código da venda) antes de pagar ao vendedor.');
   }
   let targets;
@@ -3245,7 +3256,7 @@ function borderoRow(c, inst) {
     administradoraId: c.administradoraId,
     administradoraName: c.administradoraName || '',
     group: c.group || '', quota: c.quota || '', code: c.code || null,
-    segment: c.segment, segmentGroup: c.segmentGroup || commissionGroupForSegment(c.segment),
+    segment: c.segment,
     cardTotal: c.cardTotal, cardNet: c.cardNet,
     baseType: c.baseType, baseValue: c.baseValue,
     percent: inst.percent, totalPercent: c.percent,

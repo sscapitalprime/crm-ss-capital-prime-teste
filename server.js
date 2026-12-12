@@ -33,6 +33,10 @@ const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 // marcador existir a API responde 503; remoção é manual, após recuperar o banco.
 const DB_BLOCK_FILE = path.join(DATA_DIR, 'db.BLOQUEADO.txt');
 const SESSION_DAYS = 30;
+/* Modo TV (sala de reunião): a sessão desliza enquanto a TV está ligada
+   (keepalive autenticado), mas com teto absoluto desde a criação —
+   login esquecido na TV não vira acesso eterno. */
+const SESSION_MAX_DAYS = 90;
 const MAX_BODY_BYTES = Math.max(1024, Number(process.env.CRM_MAX_BODY_BYTES) || 10 * 1024 * 1024);
 const MAX_VALUE = 999999999; // teto são para crédito/metas/valores (R$)
 const LOGIN_MAX_FAILURES = Math.max(1, Number(process.env.CRM_LOGIN_MAX_FAILURES) || 10);
@@ -329,14 +333,37 @@ function publicUser(user, { omitPhoto = false } = {}) {
   if (rest.photo === undefined) rest.photo = null;
   return rest;
 }
+function sessionCookie(req, token, maxAgeSeconds) {
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  return `crm_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
+}
 function createSession(res, req, userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   db.sessions = db.sessions.filter((s) => s.expiresAt > Date.now());
-  db.sessions.push({ tokenHash: tokenHash(token), userId, expiresAt: Date.now() + SESSION_DAYS * 864e5 });
+  const now = Date.now();
+  db.sessions.push({
+    tokenHash: tokenHash(token), userId,
+    createdAt: now, expiresAt: now + SESSION_DAYS * 864e5,
+  });
   saveDb();
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-  res.setHeader('Set-Cookie',
-    `crm_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`);
+  res.setHeader('Set-Cookie', sessionCookie(req, token, SESSION_DAYS * 86400));
+}
+/* Renova a sessão atual (Modo TV ligado): desliza o vencimento sem
+   passar do teto absoluto de SESSION_MAX_DAYS desde a criação.
+   Sessão antiga sem createdAt ganha o teto a partir de agora. */
+function renewSession(res, req) {
+  const token = sessionToken(req);
+  if (!token) return null;
+  const session = db.sessions.find((x) => x.tokenHash === tokenHash(token));
+  if (!session || session.expiresAt <= Date.now()) return null;
+  const now = Date.now();
+  if (!Number.isFinite(session.createdAt)) session.createdAt = now;
+  const cap = session.createdAt + SESSION_MAX_DAYS * 864e5;
+  session.expiresAt = Math.min(now + SESSION_DAYS * 864e5, cap);
+  saveDb();
+  const maxAge = Math.max(0, Math.floor((session.expiresAt - now) / 1000));
+  res.setHeader('Set-Cookie', sessionCookie(req, token, maxAge));
+  return session;
 }
 function sessionToken(req) {
   const cookie = req.headers.cookie || '';
@@ -1184,6 +1211,15 @@ route('POST', '/api/logout', (req, res) => {
   return { ok: true };
 });
 route('GET', '/api/me', (req) => ({ user: publicUser(requireUser(req)) }));
+/* Keepalive do Modo TV: qualquer papel logado pode manter a própria
+   sessão viva enquanto a TV da sala está ligada (teto absoluto no
+   renewSession). Não devolve dado nenhum além do vencimento. */
+route('POST', '/api/tv/keepalive', (req, res) => {
+  requireUser(req);
+  const session = renewSession(res, req);
+  if (!session) throw new HttpError(401, 'Sessão expirada. Faça login novamente.');
+  return { ok: true, expiresAt: session.expiresAt };
+});
 route('PUT', '/api/me/photo', (req, res, body) => {
   const user = requireUser(req);
   // Cada um troca só a própria foto; gestor troca a de vendedor pela Equipe.

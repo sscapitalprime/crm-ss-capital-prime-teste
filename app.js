@@ -1403,6 +1403,7 @@ function renderApp() {
       <div class="session-actions">
         <button class="btn btn-ghost btn-sm" data-action="change-my-photo">${userPhoto(u) ? "Trocar foto" : "Adicionar foto"}</button>
         ${userPhoto(u) ? `<button class="btn btn-ghost btn-sm" data-action="remove-my-photo">Remover foto</button>` : ""}
+        <button class="btn btn-ghost btn-sm" data-action="enter-tv" title="Tela cheia para a TV da sala: dashboard, Top 3 e Corrida da Meta alternando sozinhos">📺 Modo TV</button>
         <button class="btn btn-ghost btn-sm" data-action="change-password">Minha senha</button>
         <button class="btn btn-gold btn-sm" data-action="logout">Sair</button>
         <input id="my-photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Escolher sua foto">
@@ -1429,6 +1430,7 @@ function renderApp() {
     </div>
   </div>`;
   bindScreen();
+  if (tvMode) renderTvSlide(); /* dados novos (festa ao vivo) refletem na TV */
   preloadCelebrationSounds(); /* logado: deixa aplausos/fogos prontos p/ comemorar */
   const activeTab = $(".tab.active");
   if (activeTab && window.innerWidth <= 760) activeTab.scrollIntoView({ inline: "center", block: "nearest" });
@@ -1513,7 +1515,7 @@ function raceLaneHtml(r, i, kind) {
     <div class="race-status">${status}</div>
   </div>`;
 }
-function corridaMetaHtml() {
+function corridaMetaHtml(opts) {
   const d = D(), db = d.dashboard;
   const sellers = raceOrder(d.ranking || []);
   const teams = raceOrder(d.teamRanking || []);
@@ -1522,7 +1524,8 @@ function corridaMetaHtml() {
   const daysLeft = isCurrentMonth
     ? new Date(Number(S.month.slice(0, 4)), Number(S.month.slice(5, 7)), 0).getDate() - Number(todaySP().slice(8, 10)) + 1
     : null;
-  const shownSellers = sellers.slice(0, 10), shownTeams = teams.slice(0, 8);
+  const laneLimit = opts && opts.limit ? opts.limit : null;
+  const shownSellers = sellers.slice(0, laneLimit || 10), shownTeams = teams.slice(0, laneLimit || 8);
   return `<section class="race" aria-label="Corrida da Meta">
     <div class="race-beams" aria-hidden="true"></div>
     <header class="race-head">
@@ -1651,11 +1654,11 @@ function activityRankingsHtml() {
 /* ============================================================
    PAINEL
    ============================================================ */
-function viewPainel() {
+/* Dashboard cinematográfico (Painel e Modo TV reaproveitam o mesmo). */
+function cineDashboardHtml(opts) {
   const d = D(), db = d.dashboard;
   const fu = d.followUps || { overdue: [], today: [], next7: [], noDate: [] };
   const fuPending = fu.overdue.length + fu.today.length;
-  const funnelMax = Math.max(1, ...(db.funnel || []).map((f) => f.count));
   const goalMissing = Math.max(0, (db.goal || 0) - (db.approvedTotal || 0));
   const isCurrentMonth = S.month === todaySP().slice(0, 7);
   const daysLeft = isCurrentMonth
@@ -1684,7 +1687,7 @@ function viewPainel() {
     <div class="cine-main">
       <div class="cine-numbers">
         <div class="cine-label">${icon("meta")} Vendido aprovado no mês</div>
-        <div class="cine-value" ${fitMoneyStyle(db.approvedTotal, 72, 6, true)}>${fmtMoney(db.approvedTotal)}</div>
+        <div class="cine-value" ${fitMoneyStyle(db.approvedTotal, opts && opts.tv ? 132 : 72, 6, true)}>${fmtMoney(db.approvedTotal)}</div>
         <div class="cine-goal-line">Meta da empresa: <strong>${fmtMoney(db.goal)}</strong> · <strong>${fmtPct(db.goalPct)}</strong> alcançado${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</div>
         <div class="cine-progress" role="progressbar" aria-valuenow="${Math.round(pct(db.goalPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso da meta da empresa: ${fmtPct(db.goalPct)} de ${fmtMoney(db.goal)}"><span style="width:${pct(db.goalPct)}%"></span></div>
         <p class="cine-missing">${goalLine}</p>
@@ -1706,6 +1709,15 @@ function viewPainel() {
       <div class="poster-brand poster-brand-foot"><strong>SS Capital Prime</strong><span>Consórcios</span></div>
     </div>
   </section>
+`;
+}
+function viewPainel() {
+  const d = D(), db = d.dashboard;
+  const fu = d.followUps || { overdue: [], today: [], next7: [], noDate: [] };
+  const fuPending = fu.overdue.length + fu.today.length;
+  const funnelMax = Math.max(1, ...(db.funnel || []).map((f) => f.count));
+  return `
+  ${cineDashboardHtml()}
   ${corridaMetaHtml()}
   ${indicatorsHtml()}
   <div class="grid grid-3" style="margin-top:16px">
@@ -1761,10 +1773,10 @@ function rankRowHtml(r, i) {
 /* ============================================================
    GAMIFICAÇÃO — cartaz premium TOP 3 DO CICLO
    ============================================================ */
-function viewGamificacao() {
+/* Cartaz Top 3 do Ciclo (Gamificação e Modo TV reaproveitam o mesmo). */
+function top3PosterHtml(opts) {
   const d = D();
   const ranking = d.ranking || [];
-  const top5 = ranking.slice(0, 5);
   const totalApproved = ranking.reduce((s, r) => s + (r.total || 0), 0);
   const totalQuotas = ranking.reduce((s, r) => s + (r.quotas || 0), 0);
   const hasSales = totalApproved > 0;
@@ -1783,7 +1795,7 @@ function viewGamificacao() {
       <div class="podium-name">Lugar aberto</div>
       <div class="podium-team">Aguardando o próximo campeão</div>
       <div class="podium-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="podium-value" ${fitMoneyStyle(0, m.cls === "first" ? 48 : 41, 30)}>${fmtMoney(0)}</div>
+      <div class="podium-value" ${fitMoneyStyle(0, opts && opts.tv ? (m.cls === "first" ? 66 : 56) : (m.cls === "first" ? 48 : 41), 30)}>${fmtMoney(0)}</div>
       <div class="podium-disc" aria-hidden="true"></div>
     </div>`;
   const podiumCard = (r, m) => {
@@ -1802,7 +1814,7 @@ function viewGamificacao() {
       <div class="podium-name">${esc(r.name)}</div>
       <div class="podium-team">${team ? esc(team.name) : "Sem equipe"} - Nível ${esc(r.level || "Bronze")}</div>
       <div class="podium-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
-      <div class="podium-value" ${fitMoneyStyle(r.total, m.cls === "first" ? 48 : 41, 30)}>${fmtMoney(r.total)}</div>
+      <div class="podium-value" ${fitMoneyStyle(r.total, opts && opts.tv ? (m.cls === "first" ? 66 : 56) : (m.cls === "first" ? 48 : 41), 30)}>${fmtMoney(r.total)}</div>
       ${badges ? `<div class="podium-badges">${badges}</div>` : ""}
       <div class="podium-details">
         <span>${plural(r.count, "venda", "vendas")} · ${plural(r.quotas, "cota", "cotas")}</span>
@@ -1836,17 +1848,9 @@ function viewGamificacao() {
            ${ranking.length ? ctaTab("equipe", "Ver a equipe") : ""}
          </div>
        </div>`;
-  const teamLeaderTotal = (d.teamRanking || [])[0] ? d.teamRanking[0].total : 0;
-  const testSales = (d.sales || []).filter((s) => s.isTest);
   const confetti = Array.from({ length: 26 }, (_, i) =>
     `<span style="--x:${(i * 37) % 100}%;--d:${(i % 9) * 0.7}s;--t:${5.5 + (i % 5)}s;--r:${(i * 53) % 360}deg"></span>`).join("");
   return `
-  ${isGestor() ? `<div class="toolbar test-sale-bar">
-      <span class="badge badge-test">🧪 Só para o gestor</span>
-      <span class="muted small" style="flex:1 1 260px">Quer ver o pódio e a comemoração funcionando sem fechar venda de verdade? Registre uma venda de teste: ela entra na Gamificação na hora, marcada como teste, e você exclui depois na aba Vendas.</span>
-      <button class="btn btn-test" data-action="new-test-sale">🧪 Registrar venda de teste</button>
-    </div>` : ""}
-  ${testSales.length ? `<div class="test-sale-warning" role="alert">⚠ Há ${plural(testSales.length, "venda de teste contando", "vendas de teste contando")} neste ranking. É só teste da Gamificação — exclua na aba Vendas quando terminar, para não confundir com resultado real.</div>` : ""}
   <section class="poster" aria-label="Cartaz Top 3 do Ciclo">
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
@@ -1867,6 +1871,22 @@ function viewGamificacao() {
       <div class="poster-brand poster-brand-foot"><strong>SS Capital Prime</strong><span>Consórcios</span></div>
     </div>
   </section>
+`;
+}
+function viewGamificacao() {
+  const d = D();
+  const ranking = d.ranking || [];
+  const top5 = ranking.slice(0, 5);
+  const teamLeaderTotal = (d.teamRanking || [])[0] ? d.teamRanking[0].total : 0;
+  const testSales = (d.sales || []).filter((s) => s.isTest);
+  return `
+  ${isGestor() ? `<div class="toolbar test-sale-bar">
+      <span class="badge badge-test">🧪 Só para o gestor</span>
+      <span class="muted small" style="flex:1 1 260px">Quer ver o pódio e a comemoração funcionando sem fechar venda de verdade? Registre uma venda de teste: ela entra na Gamificação na hora, marcada como teste, e você exclui depois na aba Vendas.</span>
+      <button class="btn btn-test" data-action="new-test-sale">🧪 Registrar venda de teste</button>
+    </div>` : ""}
+  ${testSales.length ? `<div class="test-sale-warning" role="alert">⚠ Há ${plural(testSales.length, "venda de teste contando", "vendas de teste contando")} neste ranking. É só teste da Gamificação — exclua na aba Vendas quando terminar, para não confundir com resultado real.</div>` : ""}
+  ${top3PosterHtml()}
   <div class="grid grid-2" style="margin-top:18px">
     <section class="card"><h3>Top 5 do mês</h3><p class="hint">Pelo valor de vendas aprovadas pelo administrativo. Níveis: Prata a partir de R$ 500.000,00 · Ouro a partir de R$ 1.500.000,00 · Diamante a partir de R$ 3.000.000,00.</p>
       ${top5.length ? top5.map((r, i) => rankRowHtml(r, i)).join("")
@@ -1887,6 +1907,205 @@ function viewGamificacao() {
     </section>
   </div>
   ${activityRankingsHtml()}`;
+}
+
+
+/* ============================================================
+   MODO TV — sala de reunião
+   Tela cheia sem menu/barra, letras gigantes, alternando a cada
+   15 s: Dashboard do Ciclo → Top 3 do Ciclo → Corrida da Meta.
+   Overlay fora do #app: a comemoração ao vivo (z-index maior)
+   estoura por cima, com som se o aparelho já desbloqueou áudio.
+   Dados atualizam sozinhos (festa ao vivo + recarga a cada 60 s
+   com keepalive de sessão); Esc, botão Sair ou sair da tela
+   cheia encerram. Sem dado de cliente: só resultado da equipe.
+   ============================================================ */
+/* [tv-mode:start] */
+const TV_SLIDES = [
+  { id: "dashboard", label: "Dashboard do Ciclo" },
+  { id: "top3", label: "Top 3 do Ciclo" },
+  { id: "corrida", label: "Corrida da Meta" }
+];
+const TV_ROTATE_MS = 15000;
+const TV_REFRESH_MS = 60000;
+function tvNextSlideIndex(current, total) {
+  const n = Number(total) || 0;
+  if (n <= 0) return 0;
+  return ((Number(current) || 0) + 1) % n;
+}
+/* [tv-mode:end] */
+let tvMode = false;
+let tvSlide = 0;
+let tvRotateTimer = null;
+let tvRefreshTimer = null;
+let tvClockTimer = null;
+let tvWakeLock = null;
+let tvFullscreen = false;
+let tvReturnFocus = null;
+
+function tvSlideHtml() {
+  const id = TV_SLIDES[tvSlide].id;
+  if (id === "top3") return top3PosterHtml({ tv: true });
+  if (id === "corrida") return corridaMetaHtml({ limit: 5 });
+  return cineDashboardHtml({ tv: true });
+}
+function tvClockText() {
+  return new Date().toLocaleTimeString("pt-BR",
+    { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+}
+function renderTvSlide() {
+  const rootEl = document.querySelector(".tv-mode");
+  if (!rootEl) return;
+  const stage = rootEl.querySelector(".tv-stage");
+  if (stage) {
+    stage.innerHTML = tvSlideHtml();
+    stage.setAttribute("aria-label", TV_SLIDES[tvSlide].label);
+  }
+  $$(".tv-dot", rootEl).forEach((dot, i) => {
+    dot.classList.toggle("active", i === tvSlide);
+    dot.setAttribute("aria-current", i === tvSlide ? "true" : "false");
+  });
+  const clock = rootEl.querySelector(".tv-clock");
+  if (clock) clock.textContent = tvClockText();
+  const month = rootEl.querySelector(".tv-month");
+  if (month) month.textContent = monthLabel(S.month);
+}
+function tvAdvance(step) {
+  tvSlide = step < 0
+    ? (tvSlide - 1 + TV_SLIDES.length) % TV_SLIDES.length
+    : tvNextSlideIndex(tvSlide, TV_SLIDES.length);
+  renderTvSlide();
+  tvArmRotation();
+}
+function tvArmRotation() {
+  if (tvRotateTimer) clearTimeout(tvRotateTimer);
+  if (!tvMode) return;
+  tvRotateTimer = setTimeout(() => {
+    /* Festa na tela: segura o slide até a comemoração fechar. */
+    if (document.querySelector(".celebration-overlay")) { tvArmRotation(); return; }
+    tvAdvance(1);
+  }, TV_ROTATE_MS);
+}
+async function tvRefreshData() {
+  if (!tvMode || !S.user) return;
+  try {
+    await post("/api/tv/keepalive", {}); /* sessão viva enquanto a TV está ligada */
+    const current = todaySP().slice(0, 7);
+    if (S.month !== current) S.month = current; /* virou o mês: TV acompanha */
+    await loadState();
+    renderTvSlide();
+  } catch (e) {
+    if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
+    /* sem rede por um instante: mantém o último slide e tenta no próximo ciclo */
+  }
+}
+async function tvRequestWakeLock() {
+  try {
+    if (navigator.wakeLock && !tvWakeLock)
+      tvWakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) { /* TV/navegador sem wake lock: segue sem */ }
+}
+function tvReleaseWakeLock() {
+  if (tvWakeLock) {
+    try { tvWakeLock.release(); } catch (e) { /* já liberou */ }
+    tvWakeLock = null;
+  }
+}
+function onTvKeydown(e) {
+  if (!tvMode) return;
+  if (document.querySelector(".celebration-overlay")) return; /* Esc fecha a festa primeiro */
+  if (e.key === "Escape") { e.preventDefault(); exitTvMode(); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); tvAdvance(1); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); tvAdvance(-1); }
+}
+function onTvFullscreenChange() {
+  /* Esc na tela cheia do navegador: sai do Modo TV junto. */
+  if (tvMode && tvFullscreen && !document.fullscreenElement) exitTvMode();
+}
+function onTvVisibility() {
+  if (tvMode && document.visibilityState === "visible") tvRequestWakeLock();
+}
+async function enterTvMode() {
+  if (tvMode || !S.user || !S.data) return;
+  unlockCelebrationSound(); /* clique de entrada destrava aplausos/fogos */
+  S.month = todaySP().slice(0, 7); /* TV é resultado ao vivo do mês atual */
+  await loadState();
+  tvMode = true;
+  tvSlide = 0;
+  tvReturnFocus = document.activeElement;
+  const overlay = document.createElement("div");
+  overlay.className = "tv-mode";
+  overlay.setAttribute("role", "region");
+  overlay.setAttribute("aria-label", "Modo TV da sala de reunião");
+  overlay.innerHTML = `
+    <header class="tv-head">
+      <div class="tv-brand">
+        <img class="tv-ss" src="${brandLogoUrl()}" alt="" width="308" height="175" decoding="async">
+        <div class="tv-brand-words"><strong>CAPITAL PRIME</strong><span>Soluções em Consórcio</span></div>
+      </div>
+      <div class="tv-head-right">
+        <span class="tv-live"><span class="tv-live-dot" aria-hidden="true"></span> AO VIVO</span>
+        <span class="tv-month">${esc(monthLabel(S.month))}</span>
+        <span class="tv-clock">${esc(tvClockText())}</span>
+        <button type="button" class="tv-exit" data-tv-exit title="Sair do Modo TV (Esc)">✕ Sair</button>
+      </div>
+    </header>
+    <main class="tv-stage" aria-live="off"></main>
+    <footer class="tv-foot">
+      <button type="button" class="tv-nav" data-tv-prev aria-label="Tela anterior">‹</button>
+      <div class="tv-dots" role="group" aria-label="Telas do Modo TV">
+        ${TV_SLIDES.map((slide, i) => `<button type="button" class="tv-dot" data-tv-slide="${i}" aria-label="${esc(slide.label)}"><span>${esc(slide.label)}</span></button>`).join("")}
+      </div>
+      <button type="button" class="tv-nav" data-tv-next aria-label="Próxima tela">›</button>
+      <span class="tv-hint">Troca sozinho a cada 15 segundos · Esc para sair</span>
+    </footer>`;
+  document.body.appendChild(overlay);
+  document.body.classList.add("tv-open");
+  overlay.querySelector("[data-tv-exit]").addEventListener("click", exitTvMode);
+  overlay.querySelector("[data-tv-prev]").addEventListener("click", () => tvAdvance(-1));
+  overlay.querySelector("[data-tv-next]").addEventListener("click", () => tvAdvance(1));
+  $$("[data-tv-slide]", overlay).forEach((dot) =>
+    dot.addEventListener("click", () => { tvSlide = Number(dot.dataset.tvSlide) || 0; renderTvSlide(); tvArmRotation(); }));
+  document.addEventListener("keydown", onTvKeydown, true);
+  document.addEventListener("fullscreenchange", onTvFullscreenChange);
+  document.addEventListener("visibilitychange", onTvVisibility);
+  renderTvSlide();
+  tvArmRotation();
+  tvRefreshTimer = setInterval(tvRefreshData, TV_REFRESH_MS);
+  tvClockTimer = setInterval(() => {
+    const clock = document.querySelector(".tv-clock");
+    if (clock) clock.textContent = tvClockText();
+  }, 20000);
+  tvRequestWakeLock();
+  try {
+    if (overlay.requestFullscreen) {
+      await overlay.requestFullscreen();
+      tvFullscreen = !!document.fullscreenElement;
+    }
+  } catch (e) { tvFullscreen = false; /* sem tela cheia do navegador: overlay já cobre tudo */ }
+  const exitBtn = overlay.querySelector("[data-tv-exit]");
+  if (exitBtn) exitBtn.focus({ preventScroll: true });
+}
+function exitTvMode() {
+  if (!tvMode) return;
+  tvMode = false;
+  if (tvRotateTimer) { clearTimeout(tvRotateTimer); tvRotateTimer = null; }
+  if (tvRefreshTimer) { clearInterval(tvRefreshTimer); tvRefreshTimer = null; }
+  if (tvClockTimer) { clearInterval(tvClockTimer); tvClockTimer = null; }
+  document.removeEventListener("keydown", onTvKeydown, true);
+  document.removeEventListener("fullscreenchange", onTvFullscreenChange);
+  document.removeEventListener("visibilitychange", onTvVisibility);
+  tvReleaseWakeLock();
+  const overlay = document.querySelector(".tv-mode");
+  if (overlay) overlay.remove();
+  document.body.classList.remove("tv-open");
+  if (tvFullscreen && document.fullscreenElement) {
+    tvFullscreen = false;
+    try { document.exitFullscreen(); } catch (e) { /* já saiu */ }
+  } else tvFullscreen = false;
+  if (tvReturnFocus && tvReturnFocus.isConnected && typeof tvReturnFocus.focus === "function")
+    tvReturnFocus.focus({ preventScroll: true });
+  tvReturnFocus = null;
 }
 
 /* ============================================================
@@ -3591,6 +3810,7 @@ function bindScreen() {
           break;
         }
         case "top": window.scrollTo({ top: 0, behavior: "smooth" }); break;
+        case "enter-tv": await enterTvMode(); break;
         case "reload-page": location.reload(); break;
         case "toggle-theme": {
           const dark = !isDarkTheme();
@@ -3618,6 +3838,7 @@ function bindScreen() {
         case "month-prev": S.month = shiftMonth(S.month, -1); await refresh(true); break;
         case "month-next": S.month = shiftMonth(S.month, 1); await refresh(true); break;
         case "logout":
+          exitTvMode();
           disconnectLive();
           await post("/api/logout", {});
           S.user = null; S.data = null; S.tab = "painel";
@@ -3725,7 +3946,7 @@ function bindScreen() {
       }
     } catch (e) {
       toast(e.message, true);
-      if (e.status === 401) { S.user = null; renderAuth(false); }
+      if (e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
     }
   };
   /* Troca de etapa direto no cartão do lead (a trava do fechado_ganho vale aqui também). */

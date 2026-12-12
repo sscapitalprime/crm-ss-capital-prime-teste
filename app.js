@@ -20,9 +20,9 @@ const TABS = [
   ["administrativo", "Administrativo"], ["diaadia", "Dia a dia"], ["equipe", "Equipe"]
 ];
 const TAB_SUB = {
-  painel: "O resultado do mês em um só lugar: meta, funil, retornos e movimento recente.",
-  gamificacao: "Ranking de vendedores e equipes pelo valor aprovado no mês.",
-  graficos: "Resultado aprovado por vendedor, equipe e segmento, com a evolução dos últimos 6 meses.",
+  painel: "O resultado do mês em um só lugar: meta, Corrida da Meta, indicadores de produção, funil e retornos.",
+  gamificacao: "Ranking de vendedores e equipes pelo valor aprovado, mais agendamentos, visitas e conversão.",
+  graficos: "Indicadores de produção, leads por semana, produção por mês e resultado por vendedor, equipe e segmento.",
   leads: "Todos os clientes e interessados, da captação ao fechamento.",
   retornos: "Central de lembretes de retorno: quem precisa de contato e quando.",
   levantamento: "Levantamento de necessidade: o que o cliente quer, quanto pode e quem decide.",
@@ -1224,7 +1224,24 @@ function renderApp() {
   const d = D(), u = S.user;
   const pendingPre = (d.dashboard && d.dashboard.preCheckPending) || [];
   const tabLabel = (TABS.find((t) => t[0] === S.tab) || TABS[0])[1];
-  $("#app").innerHTML = `<div class="wrap">
+  /* Menu lateral no notebook (recolhível, preferência do aparelho);
+     no celular a mesma navegação vira a barra fixa embaixo. */
+  const sidebarCollapsed = prefGet("ss-sidebar") === "collapsed";
+  $("#app").innerHTML = `<div class="wrap app-wrap${sidebarCollapsed ? " sidebar-collapsed" : ""}">
+    <aside class="sidebar" aria-label="Menu do CRM">
+      <div class="sidebar-brand">
+        <img class="sidebar-ss" src="${brandLogoUrl()}" alt="" width="308" height="175" decoding="async">
+        <div class="sidebar-brand-words"><strong>CAPITAL PRIME</strong><span>Soluções em Consórcio</span></div>
+        <button type="button" class="sidebar-toggle" data-action="toggle-sidebar"
+          aria-expanded="${!sidebarCollapsed}" aria-label="${sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}"
+          title="${sidebarCollapsed ? "Expandir menu" : "Recolher menu"}">${sidebarCollapsed ? "›" : "‹"}</button>
+      </div>
+      <nav class="tabs" aria-label="Abas do CRM">
+        ${TABS.map(([id, label]) => `<button class="tab ${S.tab === id ? "active" : ""}" data-action="tab" data-tab="${id}"${S.tab === id ? ' aria-current="page"' : ""} title="${esc(label)}">${icon(id)}<span>${esc(label)}</span></button>`).join("")}
+      </nav>
+      <div class="sidebar-foot"><strong>SS Capital Prime</strong><span>Juntos por grandes conquistas!</span></div>
+    </aside>
+    <div class="app-main">
     ${bannerHtml(u)}
     <section class="session" aria-label="Sessão">
       <div class="session-photo">${avatarHtml({ name: u.name, photo: userPhoto(u) }, "session-avatar")}</div>
@@ -1249,9 +1266,6 @@ function renderApp() {
       </div>
       <p class="screen-sub">${esc(TAB_SUB[S.tab] || "")}</p>
     </div>
-    <nav class="tabs" aria-label="Abas do CRM">
-      ${TABS.map(([id, label]) => `<button class="tab ${S.tab === id ? "active" : ""}" data-action="tab" data-tab="${id}"${S.tab === id ? ' aria-current="page"' : ""}>${icon(id)}<span>${esc(label)}</span></button>`).join("")}
-    </nav>
     ${pendingPre.length ? `<div class="alert-amber" role="alert">${icon("alerta")}
       <div><strong>Pré-checagem pendente em ${plural(pendingPre.length, "venda", "vendas")}</strong>
       <p>A venda pode ser aprovada sem o áudio da pré-checagem, mas este alerta continua até ele ser fixado — a pré-checagem costuma ser feita de 2 a 4 dias após o contrato assinado.</p>
@@ -1261,6 +1275,7 @@ function renderApp() {
       <strong>SS Capital Prime</strong> • Juntos por grandes conquistas!<br>
       <button class="btn btn-ghost btn-sm" data-action="top">↑ Voltar ao topo</button>
     </footer>
+    </div>
   </div>`;
   bindScreen();
   preloadCelebrationSounds(); /* logado: deixa aplausos/fogos prontos p/ comemorar */
@@ -1417,6 +1432,71 @@ function cineLeaderHtml() {
   </div>`;
 }
 
+/* Indicadores de produção (modelados do Áurea): leads captados no mês,
+   vendas reais aprovadas no mês, conversão e ticket médio. Venda de teste
+   não entra — indicador de gestão é resultado real. */
+function indicatorsHtml() {
+  const ind = (D().dashboard && D().dashboard.indicators) || {};
+  const conv = ind.conversionPct == null ? "—" : fmtPct(ind.conversionPct);
+  return `<section aria-label="Indicadores de produção de ${esc(monthLabel(S.month))}">
+    <h2 class="section-title">Indicadores de produção</h2>
+    <div class="grid grid-4 indicators-grid">
+      <div class="kpi indicator-kpi"><div class="kpi-label">${icon("leads")} Leads no mês</div>
+        <div class="kpi-value">${fmtNum(ind.leadsInMonth)}</div>
+        <div class="kpi-sub">captados em ${esc(monthLabel(S.month))} · ${plural(ind.leadsTotal, "lead", "leads")} na base</div></div>
+      <div class="kpi indicator-kpi"><div class="kpi-label">${icon("vendas")} Vendas no mês</div>
+        <div class="kpi-value">${fmtNum(ind.salesInMonth)}</div>
+        <div class="kpi-sub">reais aprovadas pelo administrativo · ${fmtMoney(ind.salesTotalInMonth)}</div></div>
+      <div class="kpi indicator-kpi"><div class="kpi-label">${icon("meta")} Taxa de conversão</div>
+        <div class="kpi-value">${conv}</div>
+        <div class="kpi-sub">vendas aprovadas ÷ leads captados no mês</div></div>
+      <div class="kpi indicator-kpi"><div class="kpi-label">${icon("cota")} Ticket médio</div>
+        <div class="kpi-value indicator-money">${fmtMoney(ind.ticketAverage)}</div>
+        <div class="kpi-sub">valor médio por venda real aprovada no mês</div></div>
+    </div>
+  </section>`;
+}
+/* Rankings de atividade: premia esforço além de venda. Agendamento =
+   reunião registrada no Dia a dia; conversão por vendedor no mês. */
+function activityRankCard(title, hint, rows, valueOf, detailOf, emptyText) {
+  const shown = (rows || []).slice(0, 5);
+  const max = Math.max(1, ...shown.map((r) => valueOf(r).num || 0));
+  return `<section class="card activity-rank"><h3>${esc(title)}</h3><p class="hint">${esc(hint)}</p>
+    ${shown.length && shown.some((r) => valueOf(r).num > 0) ? shown.map((r, i) => {
+      const seller = sellerById(r.sellerId);
+      const team = r.teamId ? teamById(r.teamId) : null;
+      const v = valueOf(r);
+      return `<div class="rank-row activity-row ${i === 0 && v.num > 0 ? "leader" : ""}">
+        <span class="rank-pos p${i + 1}">${i + 1}º</span>
+        ${avatarHtml(seller || { name: r.name }, "rank-avatar")}
+        <div class="rank-who"><strong>${esc(r.name)}</strong>
+          <small>${team ? esc(team.name) + " · " : "Sem equipe · "}${esc(detailOf(r))}</small>
+          ${v.num > 0 ? `<div class="rank-bar gold" role="img" aria-label="${esc(r.name)}: ${esc(v.label)}"><div style="width:${(v.num / max) * 100}%"></div></div>` : ""}</div>
+        <div class="rank-val"><strong>${esc(v.label)}</strong></div>
+      </div>`;
+    }).join("") : emptyState(title, emptyText, "diaadia", canWrite() ? ctaAction("new-activity", "+ Registrar atividade") : ctaTab("diaadia", "Ver o Dia a dia"))}
+  </section>`;
+}
+function activityRankingsHtml() {
+  const ar = D().activityRankings || { appointments: [], visits: [], conversion: [] };
+  return `<h2 class="section-title">Rankings de atividade</h2>
+  <p class="muted" style="margin:-4px 2px 14px">Esforço também premia: agendamentos, visitas e conversão de cada vendedor em ${esc(monthLabel(S.month))}, além do ranking de vendas.</p>
+  <div class="grid grid-3 activity-ranks">
+    ${activityRankCard("Agendamentos", "Reuniões registradas no Dia a dia no mês.", ar.appointments,
+      (r) => ({ num: r.appointments, label: plural(r.appointments, "reunião", "reuniões") }),
+      (r) => `${plural(r.visits, "visita", "visitas")} · ${plural(r.activities, "atividade", "atividades")} no mês`,
+      "Registre reuniões no Dia a dia e o ranking de agendamentos ganha vida.")}
+    ${activityRankCard("Visitas", "Visitas registradas no Dia a dia no mês.", ar.visits,
+      (r) => ({ num: r.visits, label: plural(r.visits, "visita", "visitas") }),
+      (r) => `${plural(r.appointments, "reunião", "reuniões")} · ${plural(r.activities, "atividade", "atividades")} no mês`,
+      "Registre visitas no Dia a dia e o ranking de visitas ganha vida.")}
+    ${activityRankCard("Conversão", "Vendas reais aprovadas ÷ leads captados do vendedor no mês.", ar.conversion,
+      (r) => ({ num: r.conversionPct || 0, label: r.conversionPct == null ? "—" : fmtPct(r.conversionPct) }),
+      (r) => `${plural(r.sales, "venda", "vendas")} · ${plural(r.leads, "lead", "leads")} no mês`,
+      "Com leads captados e vendas aprovadas no mês, a conversão de cada vendedor aparece aqui.")}
+  </div>`;
+}
+
 /* ============================================================
    PAINEL
    ============================================================ */
@@ -1476,6 +1556,7 @@ function viewPainel() {
     </div>
   </section>
   ${corridaMetaHtml()}
+  ${indicatorsHtml()}
   <div class="grid grid-3" style="margin-top:16px">
     <div class="kpi"><div class="kpi-label">${icon("cota")} Cotas aprovadas</div>
       <div class="kpi-value">${fmtNum(db.quotas)}</div>
@@ -1653,7 +1734,8 @@ function viewGamificacao() {
           <div class="rank-val"><strong>${fmtMoney(t.total)}</strong><small>meta ${fmtMoney(t.goal)}</small></div></div>`;
       }).join("") : emptyState("Sem equipes ainda", isGestor() ? "Crie equipes, vincule os vendedores e a disputa entre equipes começa." : "O gestor ainda não criou equipes.", "equipe", isGestor() ? ctaAction("new-team", "+ Nova equipe", "btn-royal") : ctaTab("equipe", "Ver a equipe"))}
     </section>
-  </div>`;
+  </div>
+  ${activityRankingsHtml()}`;
 }
 
 /* ============================================================
@@ -1672,28 +1754,40 @@ function barChart(rows, gold) {
   }).join("");
 }
 function viewGraficos() {
-  const c = D().charts || { bySeller: [], byTeam: [], bySegment: [], evolution: [] };
+  const c = D().charts || { bySeller: [], byTeam: [], bySegment: [], evolution: [], leadsWeekly: [] };
   const evo = c.evolution || [];
-  const allZero = [c.bySeller, c.byTeam, c.bySegment, evo].every((rows) => !(rows || []).some((r) => r.total > 0));
-  if (allZero)
-    return emptyState("Nenhuma venda aprovada ainda", "Quando o administrativo aprovar a primeira venda, os gráficos por vendedor, equipe e segmento e a evolução dos últimos 6 meses aparecem aqui.", "graficos", canWrite() ? ctaAction("new-sale", "Fechamento ganho") : ctaTab("vendas", "Ver as vendas"));
+  const weekly = c.leadsWeekly || [];
+  const weeklyMax = Math.max(1, ...weekly.map((w) => w.count || 0));
+  const weekLabel = (iso) => {
+    const [, m, day] = String(iso).split("-");
+    return `${day}/${m}`;
+  };
   const evoMax = Math.max(1, ...evo.map((e) => e.total));
   const evoSum = evo.reduce((acc, e) => acc + (e.total || 0), 0);
-  return `<div class="grid grid-2">
+  return `${indicatorsHtml()}
+  <div class="grid grid-2" style="margin-top:16px">
+    <section class="card"><h3>Leads por semana</h3><p class="hint">Leads captados nas últimas 8 semanas, de segunda a domingo.</p>
+      ${weekly.some((w) => w.count > 0) ? `<div class="evo weekly-evo">${weekly.map((w, i) => `<div class="evo-col">
+          <span class="evo-val" title="Semana de ${fmtDate(w.start)} a ${fmtDate(w.end)}: ${plural(w.count, "lead", "leads")}">${w.count ? fmtNum(w.count) : ""}</span>
+          <div class="evo-bar ${i === weekly.length - 1 ? "current" : ""}" role="img" aria-label="Semana de ${fmtDate(w.start)} a ${fmtDate(w.end)}: ${plural(w.count, "lead captado", "leads captados")}" style="height:${Math.max(2, ((w.count || 0) / weeklyMax) * 118)}px" title="Semana de ${fmtDate(w.start)} a ${fmtDate(w.end)}: ${plural(w.count, "lead", "leads")}"></div>
+          <span class="evo-label">${weekLabel(w.start)}</span>
+        </div>`).join("")}</div>`
+      : emptyState("Nenhum lead nas últimas 8 semanas", canWrite() ? "Cadastre um lead e a evolução semanal começa aqui." : "Quando leads forem captados, a evolução semanal aparece aqui.", "leads", canWrite() ? ctaAction("new-lead", "+ Novo lead") : ctaTab("leads", "Ver os leads"))}
+    </section>
+    <section class="card"><h3>Produção por mês</h3><p class="hint">Total aprovado nos últimos 6 meses. A barra dourada é o mês selecionado.</p>
+      ${evo.some((e) => e.total > 0) ? `<div class="evo">${evo.map((e) => `<div class="evo-col">
+          <span class="evo-val" title="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)} · ${plural(e.count, "venda real", "vendas reais")} · ticket médio ${fmtMoney(e.ticketAverage)}">${e.total ? fmtMoneyShort(e.total) : ""}</span>
+          <div class="evo-bar ${e.month === S.month ? "current" : ""}" role="img" aria-label="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)}, ${plural(e.count, "venda real", "vendas reais")}, ticket médio ${fmtMoney(e.ticketAverage)}${evoSum > 0 ? `, ${fmtPct((e.total / evoSum) * 100)} do período` : ""}" style="height:${Math.max(2, (e.total / evoMax) * 118)}px" title="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)} · ${plural(e.count, "venda real", "vendas reais")} · ticket médio ${fmtMoney(e.ticketAverage)}"></div>
+          <span class="evo-label">${esc(new Date(e.month + "-15T12:00:00").toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""))}</span>
+        </div>`).join("")}</div>`
+      : emptyState("Sem produção ainda", "A produção mensal aparece conforme as vendas aprovadas forem se acumulando.", "graficos", canWrite() ? ctaAction("new-sale", "Fechamento ganho") : ctaTab("vendas", "Ver as vendas"))}
+    </section>
     <section class="card"><h3>Vendido por vendedor</h3><p class="hint">Vendas aprovadas em ${esc(monthLabel(S.month))}.</p>
       ${barChart(c.bySeller)}</section>
     <section class="card"><h3>Vendido por equipe</h3><p class="hint">Total aprovado de cada equipe no mês.</p>
       ${barChart(c.byTeam, true)}</section>
     <section class="card"><h3>Vendas por segmento</h3><p class="hint">Veículos, imóveis, pesados, crédito rural e outros.</p>
       ${barChart((c.bySegment || []).map((s) => ({ name: SEGMENTS[s.segment] || s.segment, total: s.total, count: s.count })))}</section>
-    <section class="card"><h3>Evolução dos últimos 6 meses</h3><p class="hint">Total aprovado mês a mês. A barra dourada é o mês selecionado.</p>
-      ${evo.some((e) => e.total > 0) ? `<div class="evo">${evo.map((e) => `<div class="evo-col">
-          <span class="evo-val" title="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)}">${e.total ? fmtMoneyShort(e.total) : ""}</span>
-          <div class="evo-bar ${e.month === S.month ? "current" : ""}" role="img" aria-label="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)}${evoSum > 0 ? `, ${fmtPct((e.total / evoSum) * 100)} do período` : ""}" style="height:${Math.max(2, (e.total / evoMax) * 118)}px" title="${esc(monthLabel(e.month))}: ${fmtMoney(e.total)}${evoSum > 0 ? ` · ${fmtPct((e.total / evoSum) * 100)} do período` : ""}"></div>
-          <span class="evo-label">${esc(new Date(e.month + "-15T12:00:00").toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""))}</span>
-        </div>`).join("")}</div>`
-      : emptyState("Sem histórico ainda", "A evolução aparece conforme as vendas aprovadas forem se acumulando mês a mês.", "graficos", canWrite() ? ctaAction("new-sale", "Fechamento ganho") : ctaTab("vendas", "Ver as vendas"))}
-    </section>
   </div>`;
 }
 
@@ -3229,6 +3323,12 @@ function bindScreen() {
     try {
       switch (action) {
         case "tab": S.tab = el.dataset.tab; renderApp(); window.scrollTo({ top: 0 }); break;
+        case "toggle-sidebar": {
+          const collapsed = prefGet("ss-sidebar") !== "collapsed";
+          prefSet("ss-sidebar", collapsed ? "collapsed" : "expanded");
+          renderApp();
+          break;
+        }
         case "top": window.scrollTo({ top: 0, behavior: "smooth" }); break;
         case "reload-page": location.reload(); break;
         case "toggle-theme": {

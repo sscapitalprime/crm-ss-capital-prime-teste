@@ -655,6 +655,25 @@ function assertNoDuplicateSale(sale) {
 const levelOf = (total) => (total >= 3000000 ? 'Diamante'
   : total >= 1500000 ? 'Ouro' : total >= 500000 ? 'Prata' : 'Bronze');
 const pct = (part, goal) => (goal > 0 ? Math.round((part / goal) * 1000) / 10 : 0);
+/* Data (YYYY-MM-DD) de um instante ISO no fuso de São Paulo; data pura
+   (YYYY-MM-DD) volta como está. Indicadores usam a data real de captação. */
+function dateInSP(value) {
+  const text = str(value);
+  if (!text) return '';
+  if (isDateStr(text)) return text;
+  const d = new Date(text);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(d);
+}
+const monthInSP = (value) => dateInSP(value).slice(0, 7);
+/* Segunda-feira da semana de uma data YYYY-MM-DD. */
+function weekStartMonday(dateStr) {
+  const d = new Date(`${dateStr}T12:00:00Z`);
+  const dow = d.getUTCDay(); // 0=domingo … 6=sábado
+  return addDays(dateStr, dow === 0 ? -6 : 1 - dow);
+}
 
 function approvedIn(month) {
   return db.sales.filter((s) => s.status === 'aprovada' && s.date && s.date.startsWith(month));
@@ -691,6 +710,84 @@ function buildState(user, month) {
   const preCheckPending = sales
     .filter((s) => s.preCheckPending && s.status !== 'devolvida')
     .map((s) => s.id);
+
+  /* Indicadores de produção (modelados do Áurea, sem copiar): empresa toda,
+     como dashboard/ranking. Venda de teste NÃO entra em conversão/ticket —
+     indicador de gestão tem que ser resultado real. Conversão do mês =
+     vendas reais aprovadas no mês ÷ leads captados no mês. */
+  const approvedReal = approved.filter((s) => !s.isTest);
+  const approvedRealTotal = approvedReal.reduce((sum, s) => sum + numOr(s.value, 0), 0);
+  const leadsInMonth = db.leads.filter((l) => monthInSP(l.createdAt) === month);
+  const indicators = {
+    leadsInMonth: leadsInMonth.length,
+    leadsTotal: db.leads.length,
+    salesInMonth: approvedReal.length,
+    salesTotalInMonth: approvedRealTotal,
+    conversionPct: leadsInMonth.length
+      ? Math.round((approvedReal.length / leadsInMonth.length) * 1000) / 10 : null,
+    ticketAverage: approvedReal.length
+      ? Math.round((approvedRealTotal / approvedReal.length) * 100) / 100 : 0,
+  };
+  /* Evolução de leads por semana: últimas 8 semanas (segunda a domingo)
+     até hoje, ou até o fim do mês selecionado quando ele não é o atual. */
+  const leadsWeekly = (() => {
+    const today = todaySP();
+    const monthEnd = addDays(`${shiftMonth(month, 1)}-01`, -1);
+    const reference = month === today.slice(0, 7) ? today : monthEnd;
+    const lastStart = weekStartMonday(reference);
+    return Array.from({ length: 8 }, (_, i) => {
+      const start = addDays(lastStart, (i - 7) * 7);
+      const end = addDays(start, 6);
+      return {
+        start, end,
+        count: db.leads.filter((l) => {
+          const day = dateInSP(l.createdAt);
+          return day >= start && day <= end;
+        }).length,
+      };
+    });
+  })();
+  /* Rankings de atividade do mês por vendedor: agendamentos = reuniões
+     registradas no Dia a dia; visitas = visitas; conversão = vendas reais
+     aprovadas ÷ leads captados do vendedor no mês. Sem CPF, sem dado
+     pessoal — só nome, equipe e contagens. */
+  const activityRankings = (() => {
+    const actsInMonth = db.activities.filter((a) => str(a.date).startsWith(month));
+    const rows = db.sellers
+      .filter((seller) => seller.active
+        || actsInMonth.some((a) => a.sellerId === seller.id)
+        || leadsInMonth.some((l) => l.sellerId === seller.id)
+        || approvedReal.some((s) => s.sellerId === seller.id))
+      .map((seller) => {
+        const mineActs = actsInMonth.filter((a) => a.sellerId === seller.id);
+        const sellerLeads = leadsInMonth.filter((l) => l.sellerId === seller.id).length;
+        const sellerSales = approvedReal.filter((s) => s.sellerId === seller.id).length;
+        return {
+          sellerId: seller.id, name: seller.name, teamId: seller.teamId,
+          appointments: mineActs.filter((a) => a.type === 'reuniao').length,
+          visits: mineActs.filter((a) => a.type === 'visita').length,
+          calls: mineActs.filter((a) => a.type === 'ligacao').length,
+          whatsapps: mineActs.filter((a) => a.type === 'whatsapp').length,
+          activities: mineActs.length,
+          leads: sellerLeads, sales: sellerSales,
+          conversionPct: sellerLeads
+            ? Math.round((sellerSales / sellerLeads) * 1000) / 10 : null,
+        };
+      });
+    const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR');
+    return {
+      appointments: rows.slice().sort((a, b) =>
+        b.appointments - a.appointments || b.visits - a.visits
+        || b.activities - a.activities || byName(a, b)),
+      visits: rows.slice().sort((a, b) =>
+        b.visits - a.visits || b.appointments - a.appointments
+        || b.activities - a.activities || byName(a, b)),
+      conversion: rows.slice().sort((a, b) =>
+        (b.conversionPct == null ? -1 : b.conversionPct)
+          - (a.conversionPct == null ? -1 : a.conversionPct)
+        || b.sales - a.sales || b.leads - a.leads || byName(a, b)),
+    };
+  })();
 
   const funnel = STAGES.map((stage) => {
     const inStage = leads.filter((l) => l.stage === stage);
@@ -761,8 +858,17 @@ function buildState(user, month) {
     }),
     evolution: Array.from({ length: 6 }, (_, i) => {
       const m = shiftMonth(month, i - 5);
-      return { month: m, total: approvedIn(m).reduce((sum, s) => sum + numOr(s.value, 0), 0) };
+      const real = approvedIn(m).filter((s) => !s.isTest);
+      return {
+        month: m,
+        total: approvedIn(m).reduce((sum, s) => sum + numOr(s.value, 0), 0),
+        count: real.length,
+        ticketAverage: real.length
+          ? Math.round((real.reduce((sum, s) => sum + numOr(s.value, 0), 0) / real.length) * 100) / 100
+          : 0,
+      };
     }),
+    leadsWeekly,
   };
 
   const today = todaySP();
@@ -794,8 +900,9 @@ function buildState(user, month) {
       testTotal: approved.filter((s) => s.isTest).reduce((sum, s) => sum + numOr(s.value, 0), 0),
       goal, goalPct: pct(approvedTotal, goal),
       pendingCount: pending.length, preCheckPending, funnel, recent,
+      indicators,
     },
-    ranking, teamRanking, charts, followUps,
+    ranking, teamRanking, activityRankings, charts, followUps,
     reviewQueue: pending.map((s) => s.id),
   };
 }

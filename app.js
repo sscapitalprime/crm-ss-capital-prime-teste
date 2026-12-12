@@ -3735,7 +3735,7 @@ function commissionConfigHtml() {
   if (!adms.length) return "";
   return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora, segmento e código</h2>
   <p class="muted" style="margin:-4px 2px 14px">${isGestor()
-    ? "Cada código é um cronograma de parcelas de recebimento: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>). A <strong>Promove</strong> já vem com a grade do representante: <strong>4,50% sobre a carta total contratada</strong> em todos os códigos, mudando só o ritmo — código 1 pinga por mais parcelas, código 7 antecipa quase tudo. Promove paga <strong>semanalmente</strong>. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor é editável: na Promove, a partir de <strong>R$ 350.000,00 vendido no mês</strong> começa a premiação; abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00), sem somar os dois salvo regra em contrário. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
+    ? "Cada código é um cronograma de parcelas de recebimento: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>). A <strong>Promove</strong> já vem com a grade do representante: <strong>4,50% sobre a carta total contratada</strong> em todos os códigos, mudando só o ritmo — código 1 pinga por mais parcelas, código 7 antecipa quase tudo. Promove paga <strong>semanalmente</strong>. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor é editável: na Promove, batendo <strong>R$ 350.000,00 vendido no mês</strong> o vendedor ganha <strong>R$ 2.100,00 no total</strong> — a faixa já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). Faixas acima da inicial ficam em branco, editáveis. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
     : "Grade cadastrada pelo gestor. Em branco = ainda sem grade para aquele segmento/código."}</p>
   <div class="grid grid-2">${adms.map((adm) => {
     const cfg = settings[adm.id] || { base: "total", rates: {}, schedules: {} };
@@ -3764,16 +3764,13 @@ function commissionConfigHtml() {
         <div class="field"><label for="com-award-wage-${esc(adm.id)}">Salário mínimo se não bater a meta</label>
           <input id="com-award-wage-${esc(adm.id)}" data-award-wage inputmode="decimal" placeholder="—"
             value="${esc(cfg.award && cfg.award.minimumWage != null ? maskMoneyValue(String(Math.round(cfg.award.minimumWage * 100))) : "")}"></div>
-        <div class="field"><label for="com-award-mode-${esc(adm.id)}">Regra de pagamento ao vendedor</label>
-          <select id="com-award-mode-${esc(adm.id)}" data-award-mode>
-            <option value="premiacao_ou_salario" ${!cfg.award || cfg.award.payMode !== "premiacao_mais_salario" ? "selected" : ""}>Premiação OU salário mínimo (não soma)</option>
-            <option value="premiacao_mais_salario" ${cfg.award && cfg.award.payMode === "premiacao_mais_salario" ? "selected" : ""}>Premiação + salário mínimo</option>
-          </select></div>
+        <div class="field"><label>Como a faixa paga</label>
+          <p class="hint" style="margin:6px 0 0">A faixa é o <strong>valor total</strong> a ganhar: salário mínimo + premiação (a diferença). Não soma o total com o salário de novo.</p></div>
         <div class="field"><label for="com-award-linear-${esc(adm.id)}">Gratificação linear (%) — sobre vendido nas lineares</label>
           <input id="com-award-linear-${esc(adm.id)}" data-award-linear inputmode="decimal" placeholder="0,1"
             value="${esc(cfg.award && cfg.award.linearBonusPercent != null ? percentInputValue(cfg.award.linearBonusPercent) : "")}"></div>
-        <div class="field"><label for="com-award-tiers-${esc(adm.id)}">Faixas de premiação (vendido = premiação, uma por linha)</label>
-          <textarea id="com-award-tiers-${esc(adm.id)}" data-award-tiers rows="3" placeholder="Ex.: 350.000,00 = 1.000,00">${esc((cfg.award && cfg.award.tiers || []).map((t) => maskMoneyValue(String(Math.round(t.minSold * 100))) + " = " + maskMoneyValue(String(Math.round(t.amount * 100)))).join("\n"))}</textarea></div>
+        <div class="field"><label for="com-award-tiers-${esc(adm.id)}">Faixas de premiação (vendido no mês = valor TOTAL a ganhar, uma por linha)</label>
+          <textarea id="com-award-tiers-${esc(adm.id)}" data-award-tiers rows="3" placeholder="Ex.: 350.000,00 = 2.100,00">${esc((cfg.award && cfg.award.tiers || []).map((t) => maskMoneyValue(String(Math.round(t.minSold * 100))) + " = " + maskMoneyValue(String(Math.round(t.amount * 100)))).join("\n"))}</textarea></div>
       </div>
       ${Object.entries(COMMISSION_GROUPS).map(([group, groupLabel]) => `
       <h4 class="commission-group-title">${esc(groupLabel)}</h4>
@@ -4191,7 +4188,14 @@ function printFolha() {
     [["Vendedor", folha.seller.name],
      ["Período das parcelas", borderoPeriodLabel(S.payPeriod, S.payWeek)],
      ["Mês da meta (premiação/salário)", monthLabel(folha.awardMonth || S.month)],
-     ["Premiação / salário a pagar", fmtMoney(folha.totals.remuneration || 0)],
+     ["Salário mínimo + premiação + gratificação linear", fmtMoney(folha.totals.remuneration || 0)],
+     ...(folha.awards || []).flatMap((a) => a.hitGoal && a.tierAmount != null
+       ? [[a.administradoraName + " · salário mínimo", fmtMoney(a.salaryComponent || 0)],
+          [a.administradoraName + " · premiação (total da faixa " + fmtMoney(a.tierAmount) + " − salário)", fmtMoney(a.bonusAmount || 0)]]
+       : a.minimumWage != null && !a.hitGoal
+         ? [[a.administradoraName + " · salário mínimo", fmtMoney(a.minimumWage)]] : []),
+     ...(folha.linearBonus && folha.linearBonus.amount
+       ? [["Gratificação linear", fmtMoney(folha.linearBonus.amount)]] : []),
      ...(folha.awards || []).map((a) => [a.administradoraName + " vendido no mês da meta",
        fmtMoney(a.sold) + (a.minSold == null ? "" : a.hitGoal ? " · meta batida" : " · meta não batida")])],
     body, "", "Assinatura do vendedor"));
@@ -4313,7 +4317,8 @@ function adjustCommissionModal(commission) {
 const payrollKindLabel = (row) => {
   const promove = row && row.promove;
   if (!promove) return "Salário / premiação";
-  if (promove.remunerationKind === "premiacao_mais_salario") return "Premiação + salário mínimo";
+  if (promove.remunerationKind === "salario_mais_premiacao") return "Salário mínimo + premiação";
+  if (promove.remunerationKind === "premiacao_mais_salario") return "Salário mínimo + premiação";
   if (promove.remunerationKind === "premiacao") return "Premiação";
   if (promove.remunerationKind === "premiacao_sem_faixa") return "Premiação sem faixa cadastrada";
   if (promove.remunerationKind === "salario_minimo") return "Salário mínimo";
@@ -4327,8 +4332,12 @@ function printMonthlyPayrollReceipt(sellerId) {
       <td>${esc(a.administradoraName)}</td>
       <td class="num">${fmtMoney(a.sold)}</td>
       <td>${a.minSold == null ? "Sem meta cadastrada" : a.hitGoal
-        ? `Meta mensal de ${fmtMoney(a.minSold)} batida` : `Meta mensal de ${fmtMoney(a.minSold)} não batida`}</td>
-      <td class="num"><strong>${fmtMoney(a.remunerationAmount || 0)}</strong></td></tr>`).join("");
+        ? `Meta mensal de ${fmtMoney(a.minSold)} batida · total da faixa ${fmtMoney(a.tierAmount || 0)}` : `Meta mensal de ${fmtMoney(a.minSold)} não batida · só salário mínimo`}</td>
+      <td class="num"><strong>${fmtMoney(a.remunerationAmount || 0)}</strong></td></tr>
+    ${a.hitGoal && a.tierAmount != null ? `<tr><td colspan="3">&nbsp;&nbsp;Salário mínimo</td>
+      <td class="num">${fmtMoney(a.salaryComponent || 0)}</td></tr>
+    <tr><td colspan="3">&nbsp;&nbsp;Premiação (diferença do total da faixa)</td>
+      <td class="num">${fmtMoney(a.bonusAmount || 0)}</td></tr>` : ""}`).join("");
   const body = `<table class="print-bordero-table"><thead><tr>
       <th>Administradora</th><th class="num">Vendido no mês</th><th>Meta mensal</th>
       <th class="num">Salário / premiação</th>
@@ -4384,7 +4393,7 @@ function monthlyPayrollHtml() {
   return `<section class="card bordero-card" aria-label="Folha mensal do dia 1º">
     <h3>Folha mensal — pagamento no dia 1º</h3>
     <p class="hint">Fecha o mês anterior: meta de R$ 350.000,00 na Promove é <strong>por mês</strong>.
-      Quem bate recebe premiação; abaixo, só o salário mínimo. Batendo a meta mensal, soma a gratificação linear de 0,1%.
+      Quem bate ganha R$ 2.100,00 no total (salário mínimo de R$ 1.621,00 + premiação de R$ 479,00); abaixo, só o salário mínimo. Batendo a meta mensal, soma a gratificação linear de 0,1%.
       O borderô da Promove continua semanal.</p>
     <div class="toolbar commission-filters" aria-label="Mês de fechamento da folha mensal">
       <input class="select-pill" type="month" id="payroll-month" value="${esc(S.payrollMonth)}" aria-label="Mês de fechamento da folha mensal">
@@ -4405,7 +4414,7 @@ function monthlyPayrollHtml() {
       ${payroll.rows.length ? `<div class="folha-rows">${payroll.rows.map((r) => `
         <div class="folha-row"><div class="who"><strong>${esc(r.sellerName)}</strong>
           <small>${r.promove ? `Promove no mês: ${fmtMoney(r.promove.sold)} · ${r.promove.hitGoal ? "meta mensal batida" : "faltam " + fmtMoney(r.promove.missingToGoal || 0) + " p/ a meta mensal"}` : "Sem Promove cadastrada"}
-            · ${esc(payrollKindLabel(r))}: ${fmtMoney(r.awardTotal)}
+            · ${esc(payrollKindLabel(r))}: ${fmtMoney(r.awardTotal)}${r.promove && r.promove.hitGoal && r.promove.tierAmount != null ? ` (salário ${fmtMoney(r.promove.salaryComponent || 0)} + premiação ${fmtMoney(r.promove.bonusAmount || 0)})` : ""}
             · gratificação linear: ${fmtMoney(r.linearBonus.amount)}
             · ${r.status === "paga" ? "paga em " + fmtDate(r.paidAt) : "a pagar no dia 1º"}
             ${r.changedAfterPayment ? " · valores atuais diferem da baixa registrada" : ""}</small></div>
@@ -4427,7 +4436,7 @@ function repasseHtml() {
   if (!sellers.length) return "";
   return `<section class="card bordero-card" aria-label="Repasse por vendedor">
     <h3>Referência interna por vendedor</h3>
-    <p class="hint">Percentual de referência da comissão por vendedor (o pagamento ao vendedor é premiação ou salário mínimo, acima). Em branco = 100%.
+    <p class="hint">Percentual de referência da comissão por vendedor (o pagamento ao vendedor é salário mínimo + premiação, acima). Em branco = 100%.
       Salvar recalcula as comissões ainda não pagas, sem mexer em ajuste manual nem em comissão já paga.</p>
     <div class="repasse-list">${sellers.map((seller) => `
       <div class="repasse-row">
@@ -4505,7 +4514,7 @@ function viewBordero() {
   ${monthlyPayrollHtml()}
   <section class="card bordero-card" aria-label="Folha de pagamento por vendedor">
     <h3>Folha de pagamento por vendedor</h3>
-    <p class="hint">A meta de premiação é mensal: o vendedor recebe premiação ao bater a meta do mês ou só o salário mínimo abaixo dela. As parcelas de comissão seguem o período selecionado (semana na Promove) e ficam como referência do que a empresa recebeu.</p>
+    <p class="hint">A meta de premiação é mensal: batendo a meta do mês, o vendedor ganha o total da faixa (salário mínimo + premiação, a diferença); abaixo dela, só o salário mínimo. As parcelas de comissão seguem o período selecionado (semana na Promove) e ficam como referência do que a empresa recebeu.</p>
     <div class="toolbar commission-filters" aria-label="Folha: vendedor e período">
       ${d.sellers.length ? `<select class="select-pill" id="pay-seller" aria-label="Vendedor da folha">${sellerOptions(folhaSellerId(), "Selecione o vendedor")}</select>` : ""}
       <select class="select-pill" id="pay-period-scope" aria-label="Período da folha">
@@ -4522,7 +4531,9 @@ function viewBordero() {
       ${(folha.awards || []).map((a) => `<div class="alert-amber" role="status" style="margin-bottom:12px"><div>
         <strong>${esc(a.administradoraName)} · vendido em ${esc(monthLabel(a.awardMonth || folha.awardMonth || S.month))}: ${fmtMoney(a.sold)}</strong>
         <p>${a.minSold == null ? "Sem meta de premiação cadastrada."
-          : a.hitGoal ? `Meta mensal de ${fmtMoney(a.minSold)} batida. Premiação: ${a.awardAmount == null ? "cadastre a faixa de premiação na aba Comissões" : fmtMoney(a.awardAmount)}${a.payMode === "premiacao_mais_salario" ? " + salário mínimo " + fmtMoney(a.minimumWage || 0) : " (sem somar salário mínimo)"}.`
+          : a.hitGoal ? (a.tierAmount == null
+            ? `Meta mensal de ${fmtMoney(a.minSold)} batida. Cadastre a faixa de premiação na aba Comissões.`
+            : `Meta mensal de ${fmtMoney(a.minSold)} batida. Total da faixa: ${fmtMoney(a.tierAmount)} = salário mínimo ${fmtMoney(a.salaryComponent || 0)} + premiação ${fmtMoney(a.bonusAmount || 0)} (diferença, sem somar o total com o salário de novo).`)
           : `Meta mensal de ${fmtMoney(a.minSold)} não batida — faltam ${fmtMoney(a.missingToGoal)}. Recebe só o salário mínimo: ${a.minimumWage == null ? "cadastre o valor" : fmtMoney(a.minimumWage)}.`}
         <strong>A pagar ao vendedor: ${a.remunerationAmount == null ? "—" : fmtMoney(a.remunerationAmount)}</strong></p></div></div>`).join("")}
       ${folha.linearBonus ? `<div class="alert-amber" role="status" style="margin-bottom:12px"><div>
@@ -4531,7 +4542,7 @@ function viewBordero() {
           ? `${fmtPercent(folha.linearBonus.percent || 0)} sobre ${fmtMoney(folha.linearBonus.sold)} vendido nas administradoras lineares (sem adesão), somada à premiação por ter batido a meta mensal da Promove.`
           : `Sem gratificação linear: só entra batendo a meta mensal principal da Promove. Vendido nas lineares no mês da meta: ${fmtMoney(folha.linearBonus.sold)}.`}</p></div></div>` : ""}
       <div class="bordero-totals">
-        <div><span>A pagar ao vendedor (premiação ou salário + gratificação linear)</span><strong>${fmtMoney(folha.totals.remuneration || 0)}</strong></div>
+        <div><span>A pagar ao vendedor (salário mínimo + premiação + gratificação linear)</span><strong>${fmtMoney(folha.totals.remuneration || 0)}</strong></div>
         <div><span>Parcelas de comissão recebidas (referência)</span><strong>${fmtMoney(folha.totals.aPagar)}</strong></div>
         <div><span>Já pago no período</span><strong>${fmtMoney(folha.totals.pagas)}</strong></div>
         <div><span>Ainda a receber da administradora</span><strong>${fmtMoney(folha.totals.aReceber)}</strong></div>
@@ -5116,7 +5127,7 @@ function bindScreen() {
                 ? { minSold: parseMoney(parts[0]), amount: parseMoney(parts[1]) } : null;
             });
           if (tiers.some((t) => !t || !(t.minSold >= 0) || !(t.amount >= 0))) {
-            toast("Faixas de premiação inválidas. Use uma por linha: vendido = premiação.", true);
+            toast("Faixas de premiação inválidas. Use uma por linha: vendido no mês = valor total a ganhar.", true);
             break;
           }
           el.disabled = true;

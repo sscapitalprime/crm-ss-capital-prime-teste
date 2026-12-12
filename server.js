@@ -821,10 +821,13 @@ const COMMISSION_BASES = ['total', 'liquida'];
 const COMMISSION_PERIODICITIES = ['semanal', 'mensal'];
 const AWARD_PAY_MODES = ['premiacao_ou_salario', 'premiacao_mais_salario'];
 /** Premiação do vendedor (ensino do Flavio): empresa paga premiação,
- *  não repasse direto. Promove: a partir de R$ 350.000 vendido NO MÊS
- *  CALENDÁRIO começa a ganhar premiação (faixas/valores editáveis, em
- *  branco); abaixo da meta mensal recebe só o salário mínimo (hoje
- *  R$ 1.621, editável). Padrão: premiação OU salário, sem somar.
+ *  não repasse direto. Promove: batendo R$ 350.000 vendido NO MÊS
+ *  CALENDÁRIO, o vendedor ganha R$ 2.100 NO TOTAL — a faixa é o
+ *  valor total, não um extra: premiação = total da faixa menos o
+ *  salário mínimo (hoje R$ 1.621, editável), ou seja, R$ 479 além
+ *  do salário. Nunca somar o total da faixa com o salário de novo.
+ *  Faixa inicial cadastrada e editável; faixas acima, editáveis em
+ *  branco. Abaixo da meta mensal recebe só o salário mínimo.
  *  O borderô da Promove continua semanal; só a apuração da meta,
  *  do salário e da gratificação linear é mensal. */
 function normalizeAward(raw, adm) {
@@ -838,6 +841,12 @@ function normalizeAward(raw, adm) {
     tiers.push({ minSold: round2(minSold), amount: round2(amount) });
   }
   tiers.sort((a, b) => a.minSold - b.minSold);
+  /* Faixa inicial da Promove cadastrada (editável): 350 mil no mês
+     = R$ 2.100 no total. Sem faixa salva, ela entra sozinha, igual
+     à meta e ao salário padrão; faixas acima ficam em branco. */
+  if (!tiers.length && isPromoveAdm(adm)) {
+    tiers.push({ minSold: 350000, amount: 2100 });
+  }
   const minSold = num(safe.minSold);
   const minimumWage = num(safe.minimumWage);
   const linearBonusPercent = num(safe.linearBonusPercent);
@@ -3003,9 +3012,9 @@ route('PUT', '/api/commission-settings', (req, res, body) => {
       tiers = body.award.tiers.map((t) => {
         if (!t || typeof t !== 'object') throw bad('Faixa de premiação inválida.');
         const tierMin = numField(t.minSold, 'Vendido mínimo da faixa');
-        const tierAmount = numField(t.amount, 'Valor da premiação');
+        const tierAmount = numField(t.amount, 'Valor total da faixa');
         if (tierMin === null || tierAmount === null) {
-          throw bad('Cada faixa precisa de vendido mínimo e valor da premiação.');
+          throw bad('Cada faixa precisa de vendido mínimo e valor total a ganhar.');
         }
         return { minSold: round2(tierMin), amount: round2(tierAmount) };
       }).sort((a, b) => a.minSold - b.minSold);
@@ -3406,28 +3415,42 @@ function sellerAwardForMonth(sellerId, awardMonth) {
     const hitGoal = award.minSold !== null && sold >= award.minSold;
     const tier = hitGoal
       ? [...award.tiers].filter((t) => sold >= t.minSold).pop() || null : null;
-    const awardAmount = tier ? tier.amount : null;
+    /* A faixa é o TOTAL a ganhar (ex.: R$ 2.100): dentro dela já
+       está o salário mínimo; a premiação é só a diferença
+       (2.100 - 1.621 = 479). Nunca somar faixa + salário de novo,
+       qualquer que seja o payMode antigo salvo. */
+    const tierAmount = tier ? tier.amount : null;
     const salaryAmount = award.minimumWage;
+    let salaryComponent = null;
+    let bonusAmount = null;
     let remunerationAmount = null;
     let remunerationKind = 'sem_regra';
-    if (hitGoal && awardAmount !== null) {
-      remunerationKind = award.payMode === 'premiacao_mais_salario'
-        ? 'premiacao_mais_salario' : 'premiacao';
-      remunerationAmount = round2(awardAmount
-        + (award.payMode === 'premiacao_mais_salario' ? (salaryAmount || 0) : 0));
+    if (hitGoal && tierAmount !== null) {
+      salaryComponent = round2(Math.min(salaryAmount || 0, tierAmount));
+      bonusAmount = round2(Math.max(0, tierAmount - (salaryAmount || 0)));
+      remunerationKind = salaryComponent > 0
+        ? 'salario_mais_premiacao' : 'premiacao';
+      /* Salário mínimo garantido: se um dia ele passar do total da
+         faixa, a premiação zera e o total não cai abaixo dele. */
+      remunerationAmount = round2(Math.max(tierAmount, salaryAmount || 0));
+      salaryComponent = round2(remunerationAmount - bonusAmount);
     } else if (!hitGoal && salaryAmount !== null) {
       remunerationKind = 'salario_minimo';
+      salaryComponent = salaryAmount;
+      bonusAmount = 0;
       remunerationAmount = salaryAmount;
     } else if (hitGoal) {
       remunerationKind = 'premiacao_sem_faixa';
     }
+    const awardAmount = bonusAmount;
     return {
       administradoraId: adm.id, administradoraName: adm.name,
       periodicity: cfg.periodicity, awardMonth, awardPeriodType: 'mes', sold,
       minSold: award.minSold, hitGoal,
       missingToGoal: award.minSold === null ? null
         : round2(Math.max(0, award.minSold - sold)),
-      tier, awardAmount, minimumWage: salaryAmount,
+      tier, tierAmount, awardAmount, bonusAmount, salaryComponent,
+      minimumWage: salaryAmount,
       payMode: award.payMode, linearBonusPercent: award.linearBonusPercent, remunerationKind, remunerationAmount,
     };
   }).filter((row) => row.sold > 0 || row.minSold !== null || row.minimumWage !== null);

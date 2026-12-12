@@ -69,6 +69,7 @@ const S = {
   comSeller: "", comTeam: "", comAdm: "", comCode: "", comStatus: "", comPeriod: "semana", comWeek: todaySP(),
   borSeller: "", borTeam: "", borAdm: "", borCode: "", borStatus: "", borPeriod: "semana", borWeek: todaySP(),
   paySeller: "", payPeriod: "semana", payWeek: todaySP(), borderoData: null, folhaData: null, borderoKey: "", folhaKey: "",
+  payrollMonth: shiftMonth(todaySP().slice(0, 7), -1), payrollData: null, payrollKey: "",
   loading: false
 };
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -3734,7 +3735,7 @@ function commissionConfigHtml() {
   if (!adms.length) return "";
   return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora, segmento e código</h2>
   <p class="muted" style="margin:-4px 2px 14px">${isGestor()
-    ? "Cada código é um cronograma de parcelas de recebimento: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>). A <strong>Promove</strong> já vem com a grade do representante: <strong>4,50% sobre a carta total contratada</strong> em todos os códigos, mudando só o ritmo — código 1 pinga por mais parcelas, código 7 antecipa quase tudo. Promove paga <strong>semanalmente</strong>. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor é editável: na Promove, a partir de <strong>R$ 350.000,00 vendido</strong> começa a premiação; abaixo, só o salário mínimo editável (hoje R$ 1.621,00), sem somar os dois salvo regra em contrário. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
+    ? "Cada código é um cronograma de parcelas de recebimento: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>). A <strong>Promove</strong> já vem com a grade do representante: <strong>4,50% sobre a carta total contratada</strong> em todos os códigos, mudando só o ritmo — código 1 pinga por mais parcelas, código 7 antecipa quase tudo. Promove paga <strong>semanalmente</strong>. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor é editável: na Promove, a partir de <strong>R$ 350.000,00 vendido no mês</strong> começa a premiação; abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00), sem somar os dois salvo regra em contrário. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam."
     : "Grade cadastrada pelo gestor. Em branco = ainda sem grade para aquele segmento/código."}</p>
   <div class="grid grid-2">${adms.map((adm) => {
     const cfg = settings[adm.id] || { base: "total", rates: {}, schedules: {} };
@@ -3757,7 +3758,7 @@ function commissionConfigHtml() {
           <option value="mensal" ${cfg.periodicity !== "semanal" ? "selected" : ""}>Mensal</option>
         </select></div>
       <div class="form-grid" style="margin-top:10px">
-        <div class="field"><label for="com-award-min-${esc(adm.id)}">Meta mínima p/ premiação (vendido)</label>
+        <div class="field"><label for="com-award-min-${esc(adm.id)}">Meta mínima mensal p/ premiação (vendido no mês)</label>
           <input id="com-award-min-${esc(adm.id)}" data-award-min inputmode="decimal" placeholder="—"
             value="${esc(cfg.award && cfg.award.minSold != null ? maskMoneyValue(String(Math.round(cfg.award.minSold * 100))) : "")}"></div>
         <div class="field"><label for="com-award-wage-${esc(adm.id)}">Salário mínimo se não bater a meta</label>
@@ -4070,22 +4071,24 @@ function folhaQueryString() {
 let borderoLoading = false;
 function ensureBorderoData() {
   if (!isGestor() || borderoLoading) return;
-  const bKey = borderoQueryString(), fKey = folhaQueryString();
-  if (S.borderoKey === bKey && S.folhaKey === fKey && S.borderoData && S.folhaData) return;
+  const bKey = borderoQueryString(), fKey = folhaQueryString(), pKey = S.payrollMonth;
+  if (S.borderoKey === bKey && S.folhaKey === fKey && S.payrollKey === pKey
+    && S.borderoData && S.folhaData && S.payrollData) return;
   borderoLoading = true;
   Promise.all([
     api("/api/bordero?" + bKey),
-    folhaSellerId() ? api("/api/bordero/folha?" + fKey) : Promise.resolve(null)
-  ]).then(([bordero, folha]) => {
-    S.borderoData = bordero; S.folhaData = folha;
-    S.borderoKey = bKey; S.folhaKey = fKey; S.borderoError = "";
+    folhaSellerId() ? api("/api/bordero/folha?" + fKey) : Promise.resolve(null),
+    api("/api/bordero/folha-mensal?month=" + encodeURIComponent(pKey))
+  ]).then(([bordero, folha, payroll]) => {
+    S.borderoData = bordero; S.folhaData = folha; S.payrollData = payroll;
+    S.borderoKey = bKey; S.folhaKey = fKey; S.payrollKey = pKey; S.borderoError = "";
   }).catch((e) => { S.borderoError = e.message; })
     .finally(() => {
       borderoLoading = false;
       if (S.tab === "bordero" && isGestor()) renderApp();
     });
 }
-function invalidateBordero() { S.borderoKey = ""; S.folhaKey = ""; }
+function invalidateBordero() { S.borderoKey = ""; S.folhaKey = ""; S.payrollKey = ""; }
 
 /* Impressão A4 preto/dourado (mesma base da ficha cadastral). */
 function doPrintSheet(html) {
@@ -4186,9 +4189,10 @@ function printFolha() {
   doPrintSheet(printSheetShell(paying ? "Folha de Pagamento — Recibo de Comissões" : "Recibo de Comissões Pagas",
     "Emitido em " + fmtDateTime(new Date().toISOString()),
     [["Vendedor", folha.seller.name],
-     ["Período", borderoPeriodLabel(S.payPeriod, S.payWeek)],
+     ["Período das parcelas", borderoPeriodLabel(S.payPeriod, S.payWeek)],
+     ["Mês da meta (premiação/salário)", monthLabel(folha.awardMonth || S.month)],
      ["Premiação / salário a pagar", fmtMoney(folha.totals.remuneration || 0)],
-     ...(folha.awards || []).map((a) => [a.administradoraName + " vendido no período",
+     ...(folha.awards || []).map((a) => [a.administradoraName + " vendido no mês da meta",
        fmtMoney(a.sold) + (a.minSold == null ? "" : a.hitGoal ? " · meta batida" : " · meta não batida")])],
     body, "", "Assinatura do vendedor"));
 }
@@ -4306,6 +4310,118 @@ function adjustCommissionModal(commission) {
     paid ? "Diferença lançada a receber, sem mexer na comissão já paga." : "Comissão ajustada com motivo registrado.");
 }
 
+const payrollKindLabel = (row) => {
+  const promove = row && row.promove;
+  if (!promove) return "Salário / premiação";
+  if (promove.remunerationKind === "premiacao_mais_salario") return "Premiação + salário mínimo";
+  if (promove.remunerationKind === "premiacao") return "Premiação";
+  if (promove.remunerationKind === "premiacao_sem_faixa") return "Premiação sem faixa cadastrada";
+  if (promove.remunerationKind === "salario_minimo") return "Salário mínimo";
+  return "Sem regra cadastrada";
+};
+function printMonthlyPayrollReceipt(sellerId) {
+  const payroll = S.payrollData;
+  const row = payroll && (payroll.rows || []).find((r) => r.sellerId === sellerId);
+  if (!row) { toast("Selecione um colaborador da folha mensal.", true); return; }
+  const awardRows = (row.awards || []).map((a) => `<tr>
+      <td>${esc(a.administradoraName)}</td>
+      <td class="num">${fmtMoney(a.sold)}</td>
+      <td>${a.minSold == null ? "Sem meta cadastrada" : a.hitGoal
+        ? `Meta mensal de ${fmtMoney(a.minSold)} batida` : `Meta mensal de ${fmtMoney(a.minSold)} não batida`}</td>
+      <td class="num"><strong>${fmtMoney(a.remunerationAmount || 0)}</strong></td></tr>`).join("");
+  const body = `<table class="print-bordero-table"><thead><tr>
+      <th>Administradora</th><th class="num">Vendido no mês</th><th>Meta mensal</th>
+      <th class="num">Salário / premiação</th>
+    </tr></thead><tbody>${awardRows}
+    <tr><td>Gratificação linear (sem adesão)</td>
+      <td class="num">${fmtMoney(row.linearBonus.sold)}</td>
+      <td>${row.linearBonus.eligible ? fmtPercent(row.linearBonus.percent || 0) + " por bater a meta mensal da Promove" : "Não entra sem bater a meta mensal da Promove"}</td>
+      <td class="num"><strong>${fmtMoney(row.linearBonus.amount)}</strong></td></tr>
+    <tr class="print-total"><td colspan="3">TOTAL ${row.status === "paga" ? "PAGO" : "A PAGAR"} · ${esc(row.sellerName)}</td>
+      <td class="num">${fmtMoney(row.total)}</td></tr></tbody></table>
+    <p class="print-note">${row.status === "paga"
+      ? `Declaro que recebi da SS Capital Prime o valor de ${fmtMoney(row.total)}, referente à folha de ${monthLabel(payroll.month)}, paga em ${fmtDate(row.paidAt)}.`
+      : `Folha de ${monthLabel(payroll.month)} a pagar em ${fmtDate(payroll.dueDate)} (dia 1º), tendo caixa.`}</p>`;
+  doPrintSheet(printSheetShell("Recibo da Folha Mensal",
+    "Fechamento de " + monthLabel(payroll.month) + " · Emitido em " + fmtDateTime(new Date().toISOString()),
+    [["Colaborador", row.sellerName],
+     ["Mês de fechamento", monthLabel(payroll.month)],
+     ["Pagamento previsto", fmtDate(payroll.dueDate) + " (dia 1º)"],
+     ["Situação", row.status === "paga" ? "Paga em " + fmtDate(row.paidAt) : "A pagar"],
+     ["Total", fmtMoney(row.total)]],
+    body, "", "Assinatura do colaborador"));
+}
+function payMonthlyPayrollModal(sellerId) {
+  const payroll = S.payrollData;
+  if (!payroll) return;
+  const row = sellerId ? (payroll.rows || []).find((r) => r.sellerId === sellerId) : null;
+  const targets = row ? [row] : (payroll.rows || []).filter((r) => r.status !== "paga");
+  if (!targets.length) { toast("A folha mensal já está toda paga.", true); return; }
+  const total = targets.reduce((t, r) => t + (Number(r.total) || 0), 0);
+  const root = openModal(row ? "Marcar folha do colaborador como paga" : "Marcar folha mensal como paga",
+    `${row ? row.sellerName : plural(targets.length, "colaborador", "colaboradores")} · fechamento de ${monthLabel(payroll.month)} · total ${fmtMoney(total)}.`,
+    `<form id="payroll-pay-form" novalidate><div class="form-grid">
+      ${field("Data do pagamento", dateIn("payroll-pay-date", todaySP()),
+        { id: "payroll-pay-date", required: true, full: true, help: "A baixa guarda os valores pagos nesta data." })}
+    </div><div id="form-error" style="margin-top:16px"></div>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
+    <button type="submit" class="btn btn-gold">Confirmar pagamento</button></div></form>`);
+  $("[data-cancel]", root).addEventListener("click", requestCloseModal);
+  wireForm("payroll-pay-form", (form) => ({ date: val(form, "payroll-pay-date") }),
+    async (data) => {
+      const r = await post("/api/bordero/folha-mensal/pagar", {
+        month: payroll.month, sellerId: row ? row.sellerId : "", date: data.date
+      });
+      S.payrollData = r.payroll; S.payrollKey = S.payrollMonth;
+      invalidateBordero();
+      return r;
+    },
+    row ? `Folha de ${row.sellerName} marcada como paga.` : "Folha mensal marcada como paga.");
+}
+function monthlyPayrollHtml() {
+  const payroll = S.payrollData;
+  const loading = !payroll || S.payrollKey !== S.payrollMonth;
+  return `<section class="card bordero-card" aria-label="Folha mensal do dia 1º">
+    <h3>Folha mensal — pagamento no dia 1º</h3>
+    <p class="hint">Fecha o mês anterior: meta de R$ 350.000,00 na Promove é <strong>por mês</strong>.
+      Quem bate recebe premiação; abaixo, só o salário mínimo. Batendo a meta mensal, soma a gratificação linear de 0,1%.
+      O borderô da Promove continua semanal.</p>
+    <div class="toolbar commission-filters" aria-label="Mês de fechamento da folha mensal">
+      <input class="select-pill" type="month" id="payroll-month" value="${esc(S.payrollMonth)}" aria-label="Mês de fechamento da folha mensal">
+      <span class="muted">Pagamento previsto: <strong>${payroll ? esc(fmtDate(payroll.dueDate)) : "dia 1º do mês seguinte"}</strong>, tendo caixa.</span>
+    </div>
+    ${loading ? `<p class="muted">Carregando a folha mensal…</p>` : payroll ? `
+      <div class="alert-amber" role="status" style="margin-bottom:12px"><div>
+        <strong>Caixa necessário para o dia 1º: ${fmtMoney(payroll.totals.caixaNecessario)}</strong>
+        <p>Fechamento de ${esc(monthLabel(payroll.month))} · total geral ${fmtMoney(payroll.totals.totalGeral)} ·
+          já pago ${fmtMoney(payroll.totals.totalPago)} · ${plural(payroll.totals.unpaidCount, "colaborador a pagar", "colaboradores a pagar")}.</p>
+      </div></div>
+      <div class="bordero-totals">
+        <div><span>Total geral da folha</span><strong>${fmtMoney(payroll.totals.totalGeral)}</strong></div>
+        <div><span>Caixa necessário (a pagar)</span><strong>${fmtMoney(payroll.totals.caixaNecessario)}</strong></div>
+        <div><span>Já pago</span><strong>${fmtMoney(payroll.totals.totalPago)}</strong></div>
+        <div><span>Colaboradores</span><strong>${fmtNum(payroll.totals.paidCount)} pagos · ${fmtNum(payroll.totals.unpaidCount)} a pagar</strong></div>
+      </div>
+      ${payroll.rows.length ? `<div class="folha-rows">${payroll.rows.map((r) => `
+        <div class="folha-row"><div class="who"><strong>${esc(r.sellerName)}</strong>
+          <small>${r.promove ? `Promove no mês: ${fmtMoney(r.promove.sold)} · ${r.promove.hitGoal ? "meta mensal batida" : "faltam " + fmtMoney(r.promove.missingToGoal || 0) + " p/ a meta mensal"}` : "Sem Promove cadastrada"}
+            · ${esc(payrollKindLabel(r))}: ${fmtMoney(r.awardTotal)}
+            · gratificação linear: ${fmtMoney(r.linearBonus.amount)}
+            · ${r.status === "paga" ? "paga em " + fmtDate(r.paidAt) : "a pagar no dia 1º"}
+            ${r.changedAfterPayment ? " · valores atuais diferem da baixa registrada" : ""}</small></div>
+          <strong>${fmtMoney(r.total)}</strong>
+          <button class="btn btn-ghost btn-sm" data-action="payroll-print" data-id="${esc(r.sellerId)}">Recibo</button>
+          ${r.status === "paga"
+            ? `<button class="btn btn-ghost btn-sm" data-action="payroll-undo" data-id="${esc(r.sellerId)}">Desfazer baixa</button>`
+            : `<button class="btn btn-royal btn-sm" data-action="payroll-pay" data-id="${esc(r.sellerId)}">Marcar paga</button>`}
+        </div>`).join("")}</div>`
+        : `<p class="muted">Cadastre um vendedor na aba Equipe para montar a folha mensal.</p>`}
+      <div class="record-actions">
+        <button class="btn btn-gold btn-sm" data-action="payroll-pay-all" ${!payroll.totals.unpaidCount ? "disabled" : ""}>Marcar folha toda como paga</button>
+      </div>` : `<p class="muted">Não consegui carregar a folha mensal.</p>`}
+  </section>`;
+}
+
 function repasseHtml() {
   const sellers = D().sellers || [];
   if (!sellers.length) return "";
@@ -4331,7 +4447,8 @@ function viewBordero() {
   ensureBorderoData();
   const data = S.borderoData, folha = S.folhaData;
   const loading = !data || S.borderoKey !== borderoQueryString()
-    || (folhaSellerId() && S.folhaKey !== folhaQueryString());
+    || (folhaSellerId() && S.folhaKey !== folhaQueryString())
+    || !S.payrollData || S.payrollKey !== S.payrollMonth;
   const semValorAviso = data && data.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
     <div><strong>${plural(data.semValorCount, "comissão sem grade ficou", "comissões sem grade ficaram")} fora do borderô</strong>
     <p>Cadastre a grade do segmento/código na aba Comissões e ela entra no próximo borderô: ${esc(data.semValor.map((r) => `${r.clientName} (${r.sellerName}${r.code ? ", Código " + r.code : ", sem código"})`).join("; "))}.</p></div></div>` : "";
@@ -4385,9 +4502,10 @@ function viewBordero() {
       <button class="btn btn-ghost btn-sm" data-action="bordero-csv" ${!data || !data.rows.length ? "disabled" : ""}>Baixar planilha CSV</button>
     </div>
   </section>
+  ${monthlyPayrollHtml()}
   <section class="card bordero-card" aria-label="Folha de pagamento por vendedor">
     <h3>Folha de pagamento por vendedor</h3>
-    <p class="hint">O vendedor recebe premiação ao bater a meta ou só o salário mínimo abaixo dela. Parcelas de comissão recebidas ficam como referência do que a empresa recebeu.</p>
+    <p class="hint">A meta de premiação é mensal: o vendedor recebe premiação ao bater a meta do mês ou só o salário mínimo abaixo dela. As parcelas de comissão seguem o período selecionado (semana na Promove) e ficam como referência do que a empresa recebeu.</p>
     <div class="toolbar commission-filters" aria-label="Folha: vendedor e período">
       ${d.sellers.length ? `<select class="select-pill" id="pay-seller" aria-label="Vendedor da folha">${sellerOptions(folhaSellerId(), "Selecione o vendedor")}</select>` : ""}
       <select class="select-pill" id="pay-period-scope" aria-label="Período da folha">
@@ -4402,16 +4520,16 @@ function viewBordero() {
         <div><strong>${plural(folha.semValorCount, "comissão sem grade", "comissões sem grade")} fora da folha</strong>
         <p>Cadastre a grade do segmento/código na aba Comissões para ela entrar no pagamento.</p></div></div>` : ""}
       ${(folha.awards || []).map((a) => `<div class="alert-amber" role="status" style="margin-bottom:12px"><div>
-        <strong>${esc(a.administradoraName)} · vendido no período: ${fmtMoney(a.sold)}</strong>
+        <strong>${esc(a.administradoraName)} · vendido em ${esc(monthLabel(a.awardMonth || folha.awardMonth || S.month))}: ${fmtMoney(a.sold)}</strong>
         <p>${a.minSold == null ? "Sem meta de premiação cadastrada."
-          : a.hitGoal ? `Meta de ${fmtMoney(a.minSold)} batida. Premiação: ${a.awardAmount == null ? "cadastre a faixa de premiação na aba Comissões" : fmtMoney(a.awardAmount)}${a.payMode === "premiacao_mais_salario" ? " + salário mínimo " + fmtMoney(a.minimumWage || 0) : " (sem somar salário mínimo)"}.`
-          : `Meta de ${fmtMoney(a.minSold)} não batida — faltam ${fmtMoney(a.missingToGoal)}. Recebe só o salário mínimo: ${a.minimumWage == null ? "cadastre o valor" : fmtMoney(a.minimumWage)}.`}
+          : a.hitGoal ? `Meta mensal de ${fmtMoney(a.minSold)} batida. Premiação: ${a.awardAmount == null ? "cadastre a faixa de premiação na aba Comissões" : fmtMoney(a.awardAmount)}${a.payMode === "premiacao_mais_salario" ? " + salário mínimo " + fmtMoney(a.minimumWage || 0) : " (sem somar salário mínimo)"}.`
+          : `Meta mensal de ${fmtMoney(a.minSold)} não batida — faltam ${fmtMoney(a.missingToGoal)}. Recebe só o salário mínimo: ${a.minimumWage == null ? "cadastre o valor" : fmtMoney(a.minimumWage)}.`}
         <strong>A pagar ao vendedor: ${a.remunerationAmount == null ? "—" : fmtMoney(a.remunerationAmount)}</strong></p></div></div>`).join("")}
       ${folha.linearBonus ? `<div class="alert-amber" role="status" style="margin-bottom:12px"><div>
         <strong>Gratificação linear: ${fmtMoney(folha.linearBonus.amount)}</strong>
         <p>${folha.linearBonus.eligible
-          ? `${fmtPercent(folha.linearBonus.percent || 0)} sobre ${fmtMoney(folha.linearBonus.sold)} vendido nas administradoras lineares (sem adesão), somada à premiação por ter batido a meta da Promove.`
-          : `Sem gratificação linear: só entra batendo a meta principal da Promove. Vendido nas lineares no período: ${fmtMoney(folha.linearBonus.sold)}.`}</p></div></div>` : ""}
+          ? `${fmtPercent(folha.linearBonus.percent || 0)} sobre ${fmtMoney(folha.linearBonus.sold)} vendido nas administradoras lineares (sem adesão), somada à premiação por ter batido a meta mensal da Promove.`
+          : `Sem gratificação linear: só entra batendo a meta mensal principal da Promove. Vendido nas lineares no mês da meta: ${fmtMoney(folha.linearBonus.sold)}.`}</p></div></div>` : ""}
       <div class="bordero-totals">
         <div><span>A pagar ao vendedor (premiação ou salário + gratificação linear)</span><strong>${fmtMoney(folha.totals.remuneration || 0)}</strong></div>
         <div><span>Parcelas de comissão recebidas (referência)</span><strong>${fmtMoney(folha.totals.aPagar)}</strong></div>
@@ -4764,7 +4882,7 @@ function admFormModal(adm) {
     `<form id="adm-form" novalidate><div class="form-grid">
       ${field("Nome da administradora", textIn("adm-name", adm && adm.name, "Ex.: Promove Consórcio"), { id: "adm-name", required: true, full: true })}
       <div class="field full"><label class="check-card"><input type="checkbox" id="adm-linear" ${adm && adm.linear ? "checked" : ""}>
-        <span><strong>Linear (sem adesão)</strong><small>Entra na gratificação de 0,1% quando o vendedor bate a meta da Promove.</small></span></label></div>
+        <span><strong>Linear (sem adesão)</strong><small>Entra na gratificação de 0,1% do mês quando o vendedor bate a meta mensal da Promove.</small></span></label></div>
     </div><div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
     <button type="submit" class="btn btn-gold">${adm ? "Salvar" : "Cadastrar"}</button></div></form>`);
@@ -5044,6 +5162,22 @@ function bindScreen() {
         case "bordero-retry": S.borderoError = ""; invalidateBordero(); renderApp(); break;
         case "folha-print": printFolha(); break;
         case "folha-pay-all": payAllModal(); break;
+        case "payroll-print": printMonthlyPayrollReceipt(id); break;
+        case "payroll-pay": payMonthlyPayrollModal(id); break;
+        case "payroll-pay-all": payMonthlyPayrollModal(""); break;
+        case "payroll-undo": {
+          const row = S.payrollData && (S.payrollData.rows || []).find((r) => r.sellerId === id);
+          confirmModal("Desfazer baixa da folha mensal",
+            `Voltar a folha de ${row ? row.sellerName : "colaborador"} (${monthLabel(S.payrollMonth)}) para “a pagar”?`,
+            "Desfazer baixa", async () => {
+              const r = await post("/api/bordero/folha-mensal/desfazer",
+                { month: S.payrollMonth, sellerId: id });
+              S.payrollData = r.payroll; S.payrollKey = S.payrollMonth;
+              invalidateBordero(); await refresh(true);
+              toast("Baixa da folha mensal desfeita.");
+            });
+          break;
+        }
         case "commission-adjust": adjustCommissionModal(commissionById(id)); break;
         case "commission-share-save": {
           const input = document.getElementById("share-" + id);
@@ -5188,6 +5322,11 @@ function bindScreen() {
   });
   const payWeek = $("#pay-week", app);
   if (payWeek) payWeek.addEventListener("change", () => { S.payWeek = payWeek.value || todaySP(); renderApp(); });
+  const payrollMonth = $("#payroll-month", app);
+  if (payrollMonth) payrollMonth.addEventListener("change", () => {
+    if (/^\d{4}-\d{2}$/.test(payrollMonth.value)) S.payrollMonth = payrollMonth.value;
+    renderApp();
+  });
 }
 
 /* ---------- Partida ---------- */

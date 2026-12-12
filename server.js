@@ -169,7 +169,7 @@ function emptyDb() {
      * cronograma de parcelas de recebimento. A grade da Promove (4,50%
      * sobre a carta total contratada, confirmada pelo Flavio) vem
      * cadastrada e editável; outras administradoras começam em branco. */
-    commissions: [], commissionSettings: {},
+    commissions: [], commissionSettings: {}, payrollPayments: [],
   };
 }
 
@@ -262,7 +262,7 @@ function loadDb() {
     if (!db || typeof db !== 'object' || Array.isArray(db)) throw new Error('formato inesperado');
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
-      'commissions']) {
+      'commissions', 'payrollPayments']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Usuário inválido na lista = banco adulterado/corrompido: bloqueia
@@ -284,7 +284,7 @@ function loadDb() {
        igual banco corrompido, até recuperação manual. Banco realmente
        vazio (sem dados) continua abrindo o primeiro acesso. */
     const hasBusinessData = ['leads', 'sales', 'documents', 'sellers', 'teams',
-      'surveys', 'activities', 'commissions']
+      'surveys', 'activities', 'commissions', 'payrollPayments']
       .some((key) => Array.isArray(db[key]) && db[key].length > 0);
     if (hasBusinessData && (!Array.isArray(db.users) || db.users.length === 0)) {
       throw new Error('banco com dados mas sem usuários (setup não reabre)');
@@ -821,10 +821,12 @@ const COMMISSION_BASES = ['total', 'liquida'];
 const COMMISSION_PERIODICITIES = ['semanal', 'mensal'];
 const AWARD_PAY_MODES = ['premiacao_ou_salario', 'premiacao_mais_salario'];
 /** Premiação do vendedor (ensino do Flavio): empresa paga premiação,
- *  não repasse direto. Promove: a partir de R$ 350.000 vendido começa
- *  a ganhar premiação (faixas/valores editáveis, em branco); abaixo
- *  da meta recebe só o salário mínimo (hoje R$ 1.621, editável).
- *  Padrão: premiação OU salário, sem somar. */
+ *  não repasse direto. Promove: a partir de R$ 350.000 vendido NO MÊS
+ *  CALENDÁRIO começa a ganhar premiação (faixas/valores editáveis, em
+ *  branco); abaixo da meta mensal recebe só o salário mínimo (hoje
+ *  R$ 1.621, editável). Padrão: premiação OU salário, sem somar.
+ *  O borderô da Promove continua semanal; só a apuração da meta,
+ *  do salário e da gratificação linear é mensal. */
 function normalizeAward(raw, adm) {
   const safe = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const tiersRaw = Array.isArray(safe.tiers) ? safe.tiers : [];
@@ -3387,7 +3389,10 @@ route('GET', '/api/bordero', (req, res, body, params, query) => {
   };
 });
 
-function sellerAwardForPeriod(sellerId, f) {
+/** Apuração da premiação/salário: SEMPRE pelo mês calendário
+ *  selecionado (f.month), mesmo quando a folha/borderô está em
+ *  período semanal ou em todos os períodos. */
+function sellerAwardForMonth(sellerId, awardMonth) {
   const settings = normalizeCommissionSettings(db.commissionSettings);
   return db.administradoras.map((adm) => {
     const cfg = settings[adm.id] || commissionConfigFor(adm.id);
@@ -3396,7 +3401,7 @@ function sellerAwardForPeriod(sellerId, f) {
       .filter((sale) => sale.sellerId === sellerId
         && sale.administradoraId === adm.id
         && sale.status === 'aprovada' && !sale.isTest
-        && dateInBorderoPeriod(sale.date, f))
+        && String(sale.date || '').slice(0, 7) === awardMonth)
       .reduce((t, sale) => t + (Number(sale.value) || 0), 0));
     const hitGoal = award.minSold !== null && sold >= award.minSold;
     const tier = hitGoal
@@ -3418,7 +3423,7 @@ function sellerAwardForPeriod(sellerId, f) {
     }
     return {
       administradoraId: adm.id, administradoraName: adm.name,
-      periodicity: cfg.periodicity, sold,
+      periodicity: cfg.periodicity, awardMonth, awardPeriodType: 'mes', sold,
       minSold: award.minSold, hitGoal,
       missingToGoal: award.minSold === null ? null
         : round2(Math.max(0, award.minSold - sold)),
@@ -3427,6 +3432,149 @@ function sellerAwardForPeriod(sellerId, f) {
     };
   }).filter((row) => row.sold > 0 || row.minSold !== null || row.minimumWage !== null);
 }
+/** Remuneração mensal de um vendedor: premiação/salário por
+ *  administradora + gratificação linear, tudo pelo mês calendário. */
+function sellerMonthlyRemuneration(sellerId, awardMonth) {
+  const awards = sellerAwardForMonth(sellerId, awardMonth);
+  const promoveRow = awards.find((row) => isPromoveAdm(
+    db.administradoras.find((a) => a.id === row.administradoraId)));
+  const linearSold = round2(db.sales
+    .filter((sale) => sale.sellerId === sellerId && sale.status === 'aprovada'
+      && !sale.isTest && String(sale.date || '').slice(0, 7) === awardMonth
+      && db.administradoras.some((a) => a.id === sale.administradoraId && a.linear === true))
+    .reduce((t, sale) => t + (Number(sale.value) || 0), 0));
+  const linearEligible = !!(promoveRow && promoveRow.hitGoal);
+  const linearPercent = promoveRow ? promoveRow.linearBonusPercent : null;
+  const linearBonus = {
+    awardMonth, awardPeriodType: 'mes',
+    sold: linearSold, percent: linearPercent, eligible: linearEligible,
+    amount: linearEligible && linearPercent !== null
+      ? round2(linearSold * linearPercent / 100) : 0,
+  };
+  const awardTotal = round2(awards.reduce(
+    (t, row) => t + (Number(row.remunerationAmount) || 0), 0));
+  return {
+    awardMonth, awardPeriodType: 'mes', awards, promoveRow, linearBonus,
+    awardTotal, total: round2(awardTotal + linearBonus.amount),
+  };
+}
+
+/** Folha mensal do dia 1º: fecha o mês anterior (ou o mês escolhido),
+ *  lista cada colaborador e soma o caixa necessário. Só do gestor.
+ *  A baixa guarda fotografia dos valores pagos. */
+function monthlyPayroll(month) {
+  const dueDate = `${shiftMonth(month, 1)}-01`;
+  const payments = (db.payrollPayments || []).filter((p) => p && p.month === month);
+  const paymentBySeller = new Map(payments.map((p) => [p.sellerId, p]));
+  const sellerIds = new Set([
+    ...(db.sellers || []).filter((seller) => seller.active !== false).map((seller) => seller.id),
+    ...payments.map((p) => p.sellerId),
+  ]);
+  const rows = [...sellerIds].map((sellerId) => {
+    const seller = db.sellers.find((x) => x.id === sellerId);
+    const payment = paymentBySeller.get(sellerId) || null;
+    const calc = sellerMonthlyRemuneration(sellerId, month);
+    const currentTotal = calc.total;
+    const total = payment ? round2(payment.amount) : currentTotal;
+    return {
+      sellerId,
+      sellerName: seller ? seller.name : (payment && payment.sellerName) || 'Colaborador removido',
+      active: seller ? seller.active !== false : false,
+      awardMonth: month, dueDate,
+      awards: calc.awards, promove: calc.promoveRow || null,
+      linearBonus: calc.linearBonus,
+      awardTotal: calc.awardTotal,
+      currentTotal, total,
+      changedAfterPayment: !!payment && round2(payment.amount) !== currentTotal,
+      status: payment ? 'paga' : 'a_pagar',
+      paidAt: payment ? payment.paidAt : null,
+      paidBy: payment ? payment.paidBy : null,
+      paymentId: payment ? payment.id : null,
+    };
+  }).sort((a, b) => a.sellerName.localeCompare(b.sellerName, 'pt-BR'));
+  const totalGeral = round2(rows.reduce((t, r) => t + r.total, 0));
+  const totalPago = round2(rows.filter((r) => r.status === 'paga')
+    .reduce((t, r) => t + r.total, 0));
+  const totalAPagar = round2(totalGeral - totalPago);
+  return {
+    month, awardMonth: month, awardPeriodType: 'mes', dueDate,
+    rows,
+    totals: {
+      count: rows.length,
+      paidCount: rows.filter((r) => r.status === 'paga').length,
+      unpaidCount: rows.filter((r) => r.status !== 'paga').length,
+      totalGeral, totalPago, totalAPagar,
+      caixaNecessario: totalAPagar,
+    },
+  };
+}
+route('GET', '/api/bordero/folha-mensal', (req, res, body, params, query) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const monthRaw = str(query.get('month')).slice(0, 7);
+  const month = isMonthStr(monthRaw) ? monthRaw : shiftMonth(todaySP().slice(0, 7), -1);
+  return monthlyPayroll(month);
+});
+route('POST', '/api/bordero/folha-mensal/pagar', (req, res, body) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const month = str(body.month).slice(0, 7);
+  if (!isMonthStr(month)) throw bad('Informe o mês de fechamento da folha mensal.');
+  const paidAt = str(body.date) || todaySP();
+  if (!isDateStr(paidAt)) throw bad('Informe uma data de pagamento válida.');
+  if (paidAt > todaySP()) throw bad('A data do pagamento não pode ser futura.');
+  const sellerId = str(body.sellerId);
+  const payroll = monthlyPayroll(month);
+  const targets = payroll.rows.filter((row) => row.status !== 'paga'
+    && (!sellerId || row.sellerId === sellerId));
+  if (sellerId && !payroll.rows.some((row) => row.sellerId === sellerId)) {
+    throw bad('Selecione um colaborador válido para a folha mensal.');
+  }
+  if (!targets.length) {
+    throw new HttpError(409, sellerId
+      ? 'A folha mensal deste colaborador já está paga.'
+      : 'A folha mensal já está toda paga.');
+  }
+  if (!Array.isArray(db.payrollPayments)) db.payrollPayments = [];
+  const created = targets.map((row) => {
+    const payment = {
+      id: uid(), month, dueDate: payroll.dueDate,
+      sellerId: row.sellerId, sellerName: row.sellerName,
+      amount: row.currentTotal,
+      awardTotal: row.awardTotal,
+      linearBonusAmount: row.linearBonus.amount,
+      awards: row.awards, linearBonus: row.linearBonus,
+      paidAt, paidBy: user.id, createdAt: nowIso(),
+    };
+    db.payrollPayments.push(payment);
+    return payment;
+  });
+  saveDb();
+  return {
+    month, dueDate: payroll.dueDate, paidAt,
+    paid: created.length,
+    total: round2(created.reduce((t, p) => t + p.amount, 0)),
+    payroll: monthlyPayroll(month),
+  };
+});
+route('POST', '/api/bordero/folha-mensal/desfazer', (req, res, body) => {
+  const user = requireUser(req);
+  requireGestorBordero(user);
+  const month = str(body.month).slice(0, 7);
+  const sellerId = str(body.sellerId);
+  if (!isMonthStr(month) || !sellerId) {
+    throw bad('Informe o mês e o colaborador para desfazer a baixa.');
+  }
+  const before = (db.payrollPayments || []).length;
+  db.payrollPayments = (db.payrollPayments || []).filter(
+    (p) => !(p.month === month && p.sellerId === sellerId));
+  if (db.payrollPayments.length === before) {
+    throw new HttpError(409, 'Não há baixa desta folha mensal para desfazer.');
+  }
+  saveDb();
+  return { month, sellerId, payroll: monthlyPayroll(month) };
+});
+
 /** Folha/recibo de um vendedor no período, por parcela:
  *  a pagar = recebidas; pagas pelo mês do pagamento; a receber =
  *  previstas. Repasse já refletido no valor do vendedor. */
@@ -3445,25 +3593,16 @@ route('GET', '/api/bordero/folha', (req, res, body, params, query) => {
   const pagas = all.filter((r) => r.installmentStatus === 'paga');
   const aReceber = all.filter((r) => r.installmentStatus === 'prevista');
   const semValor = borderoSemValor({ ...f, sellerId, teamId: '', administradoraId: '', code: '', status: '' });
-  const awards = sellerAwardForPeriod(sellerId, f);
-  const promoveRow = awards.find((row) => isPromoveAdm(
-    db.administradoras.find((a) => a.id === row.administradoraId)));
-  const linearSold = round2(db.sales
-    .filter((sale) => sale.sellerId === sellerId && sale.status === 'aprovada'
-      && !sale.isTest && dateInBorderoPeriod(sale.date, f)
-      && db.administradoras.some((a) => a.id === sale.administradoraId && a.linear === true))
-    .reduce((t, sale) => t + (Number(sale.value) || 0), 0));
-  const linearEligible = !!(promoveRow && promoveRow.hitGoal);
-  const linearPercent = promoveRow ? promoveRow.linearBonusPercent : null;
-  const linearBonus = {
-    sold: linearSold, percent: linearPercent, eligible: linearEligible,
-    amount: linearEligible && linearPercent !== null
-      ? round2(linearSold * linearPercent / 100) : 0,
-  };
-  const remuneration = awards.reduce((t, row) => t + (Number(row.remunerationAmount) || 0), 0)
-    + linearBonus.amount;
+  /* Parcelas seguem o período da folha (semana na Promove); a meta
+     de premiação/salário/gratificação é do mês calendário. */
+  const awardMonth = f.month;
+  const monthly = sellerMonthlyRemuneration(sellerId, awardMonth);
+  const awards = monthly.awards;
+  const linearBonus = monthly.linearBonus;
+  const remuneration = monthly.total;
   return {
     filter: f,
+    awardMonth, awardPeriodType: 'mes',
     awards,
     linearBonus,
     seller: {

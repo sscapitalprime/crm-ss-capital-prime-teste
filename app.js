@@ -420,8 +420,12 @@ function brandLogoUrl() {
   const link = document.querySelector("link[data-brand-logo]");
   return (link && link.getAttribute("href")) || "logo-ss.png";
 }
+function bannerPhotoUrl() {
+  const link = document.querySelector('link[rel="preload"][as="image"]');
+  return (link && link.getAttribute("href")) || "banner-predio.jpg";
+}
 function bannerArtHtml() {
-  return `<div class="banner-photo" aria-hidden="true"><img src="banner-predio.jpg" alt="" decoding="async"></div>
+  return `<div class="banner-photo" aria-hidden="true"><img src="${esc(bannerPhotoUrl())}" alt="" decoding="async"></div>
   <svg class="banner-arc" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
     <defs>
       <linearGradient id="banner-arc-gold" x1="0" y1="1" x2="1" y2="0">
@@ -1563,6 +1567,9 @@ async function loadState() {
 }
 async function refresh(keepTab) {
   await loadState();
+  /* Estado novo pode mudar venda/comissão: borderô/folha em cache
+     caducam e são buscados de novo (pré-carga em idle reaquece). */
+  invalidateBordero();
   renderApp();
   if (!keepTab) window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -2469,6 +2476,9 @@ function exitTvMode() {
     tvFullscreen = false;
     try { document.exitFullscreen(); } catch (e) { /* já saiu */ }
   } else tvFullscreen = false;
+  /* A TV força o mês atual: redesenha o app p/ seletor e dados
+     voltarem sincronizados ao sair. */
+  if (S.user && S.data) renderApp();
   if (tvReturnFocus && tvReturnFocus.isConnected && typeof tvReturnFocus.focus === "function")
     tvReturnFocus.focus({ preventScroll: true });
   tvReturnFocus = null;
@@ -2685,12 +2695,19 @@ function wireForm(formId, collect, submit, successMsg) {
     const btnLabel = btn ? btn.innerHTML : "";
     if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = "Salvando…"; }
     if (errBox) errBox.innerHTML = "";
+    let submitted = false;
     try {
       await submit(collect(form));
+      submitted = true;
       closeModal();
       await refresh(true);
       toast(successMsg);
     } catch (e) {
+      if (submitted) {
+        toast(successMsg + " (A tela não recarregou; atualize a página para ver.)", true);
+        return;
+      }
+      if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); return; }
       if (errBox) {
         errBox.innerHTML = formErrorHtml(e);
         if (e && e.focusEl && e.focusEl.isConnected) {
@@ -2715,8 +2732,11 @@ function confirmModal(title, text, confirmLabel, onConfirm, opts) {
   $("#confirm-yes", root).addEventListener("click", async (e) => {
     const btn = e.currentTarget, label = btn.innerHTML;
     btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = "Aguarde…";
-    try { await onConfirm(); closeModal(); await refresh(true); }
+    let confirmed = false;
+    try { await onConfirm(); confirmed = true; closeModal(); await refresh(true); }
     catch (err) {
+      if (confirmed) { toast("Feito. A tela não recarregou; atualize a página para ver.", true); return; }
+      if (err && err.status === 401) { exitTvMode(); S.user = null; renderAuth(false); return; }
       $("#form-error", root).innerHTML = formErrorHtml(err);
       btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = label;
     }
@@ -3517,6 +3537,8 @@ function assemblyModal(sale) {
       $("#form-error", root).innerHTML = formErrorHtml(new Error("Informe a data da assembleia."));
       return;
     }
+    const submitBtn = $("[type=submit]", root);
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Confirmando…"; }
     try {
       await post("/api/sales/" + sale.id + "/assembly",
         { assemblyDate, assemblyConfirmed: true });
@@ -3525,6 +3547,7 @@ function assemblyModal(sale) {
       toast("Assembleia confirmada! Borderô pronto para enviar.");
     } catch (e) {
       $("#form-error", root).innerHTML = formErrorHtml(e);
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Confirmar assembleia ✓"; }
     }
   });
 }
@@ -4021,10 +4044,10 @@ function commissionConfigHtml() {
             value="${esc(percentInputValue(taxPercentOf(cfg)))}">
           <p class="hint" style="margin:6px 0 0">A administradora paga a comissão <strong>menos esse imposto</strong> (padrão <strong>6%</strong>). Borderô e simulação mostram bruta, desconto e <strong>líquida a receber</strong>. Apagar repõe 6%; <strong>0</strong> desliga o desconto. Não altera a premiação do vendedor.</p></div>
         <div class="field"><label for="com-award-min-${esc(adm.id)}">Meta mínima mensal p/ premiação (vendido no mês)</label>
-          <input id="com-award-min-${esc(adm.id)}" data-award-min inputmode="decimal" placeholder="—"
+          <input id="com-award-min-${esc(adm.id)}" data-award-min data-mask="money" inputmode="decimal" placeholder="—"
             value="${esc(cfg.award && cfg.award.minSold != null ? maskMoneyValue(String(Math.round(cfg.award.minSold * 100))) : "")}"></div>
         <div class="field"><label for="com-award-wage-${esc(adm.id)}">Salário mínimo se não bater a meta</label>
-          <input id="com-award-wage-${esc(adm.id)}" data-award-wage inputmode="decimal" placeholder="—"
+          <input id="com-award-wage-${esc(adm.id)}" data-award-wage data-mask="money" inputmode="decimal" placeholder="—"
             value="${esc(cfg.award && cfg.award.minimumWage != null ? maskMoneyValue(String(Math.round(cfg.award.minimumWage * 100))) : "")}"></div>
         <div class="field"><label for="com-award-percent-${esc(adm.id)}">Premiação ao bater a meta (% sobre o vendido no mês)</label>
           <input id="com-award-percent-${esc(adm.id)}" data-award-percent inputmode="decimal" placeholder="0,6"
@@ -4545,6 +4568,14 @@ function folhaQueryString() {
 }
 let borderoLoading = false;
 let borderoPrefetchTimer = null;
+let borderoFailedKey = "";
+let borderoFailedAt = 0;
+function borderoIsLoading() {
+  return borderoLoading || !S.borderoData
+    || S.borderoKey !== borderoQueryString()
+    || (folhaSellerId() && S.folhaKey !== folhaQueryString())
+    || !S.payrollData || S.payrollKey !== S.payrollMonth;
+}
 function scheduleBorderoPrefetch() {
   /* Gestor: aquece borderô/folha em segundo plano depois de renderizar,
      para a troca para a aba Borderô não esperar 3 chamadas ao servidor
@@ -4561,6 +4592,10 @@ function ensureBorderoData() {
   const bKey = borderoQueryString(), fKey = folhaQueryString(), pKey = S.payrollMonth;
   if (S.borderoKey === bKey && S.folhaKey === fKey && S.payrollKey === pKey
     && S.borderoData && S.folhaData && S.payrollData) return;
+  /* Falha recente com as mesmas chaves: não martela o servidor em
+     loop; o botão "Tentar de novo" limpa a trava. */
+  const failKey = bKey + "|" + fKey + "|" + pKey;
+  if (failKey === borderoFailedKey && Date.now() - borderoFailedAt < 20000) return;
   borderoLoading = true;
   Promise.all([
     api("/api/bordero?" + bKey),
@@ -4569,13 +4604,19 @@ function ensureBorderoData() {
   ]).then(([bordero, folha, payroll]) => {
     S.borderoData = bordero; S.folhaData = folha; S.payrollData = payroll;
     S.borderoKey = bKey; S.folhaKey = fKey; S.payrollKey = pKey; S.borderoError = "";
-  }).catch((e) => { S.borderoError = userErrorMessage(e); })
+  }).catch((e) => {
+    S.borderoError = userErrorMessage(e);
+    borderoFailedKey = failKey; borderoFailedAt = Date.now();
+  })
     .finally(() => {
       borderoLoading = false;
       if (S.tab === "bordero" && isGestor()) renderApp();
     });
 }
-function invalidateBordero() { S.borderoKey = ""; S.folhaKey = ""; S.payrollKey = ""; }
+function invalidateBordero() {
+  S.borderoKey = ""; S.folhaKey = ""; S.payrollKey = "";
+  borderoFailedKey = ""; borderoFailedAt = 0;
+}
 
 /* Impressão A4 preto/dourado (mesma base da ficha cadastral). */
 function doPrintSheet(html) {
@@ -4618,6 +4659,10 @@ const clienteCell = (r) => `${esc(r.clientName)}${r.isAdjustment
   ? `<br><small>Ajuste de diferença${r.adjustmentReason ? ": " + esc(r.adjustmentReason) : ""}</small>` : ""}`;
 
 function borderoSealGuard() {
+  if (borderoIsLoading()) {
+    toast("Aguarde o borderô carregar antes de gerar o documento.", true);
+    return false;
+  }
   const data = S.borderoData;
   if (!data || !data.rows.length) {
     toast("Nenhuma comissão com valor neste filtro para o borderô.", true);
@@ -4714,7 +4759,7 @@ function printFolha() {
 /* CSV pt-BR (ponto e vírgula, decimal com vírgula) p/ a empresa conferir. */
 const csvCell = (v) => {
   let text = String(v == null ? "" : v);
-  if (/^[=+@]/.test(text)) text = "'" + text;
+  if (/^\s*[=+@-]/.test(text)) text = "'" + text;
   return /[";\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 };
 const csvMoney = (v) => (Number(v) || 0).toLocaleString("pt-BR",
@@ -4786,6 +4831,7 @@ function downloadBorderoCsv() {
 }
 
 function payAllModal() {
+  if (borderoIsLoading()) { toast("Aguarde a folha carregar antes de pagar.", true); return; }
   const folha = S.folhaData;
   if (!folha || !folha.aPagar.length) { toast("Nenhuma comissão recebida aguardando pagamento nesta folha.", true); return; }
   const root = openModal("Marcar todas como pagas",
@@ -5088,8 +5134,8 @@ function viewBordero() {
           <span>${plural(g.rows.length, "parcela", "parcelas")} · ${plural(g.sales, "venda", "vendas")} · cartas ${fmtMoney(g.cardTotal)} · previstas líquidas ${fmtMoney(g.previstasNet || 0)} · recebidas líquidas ${fmtMoney(g.recebidasNet || 0)} · bruta ${fmtMoney(g.grossAmount != null ? g.grossAmount : g.amount)} − imposto ${fmtMoney(g.taxAmount || 0)} = líquida <strong>${fmtMoney(g.netAmount || 0)}</strong></span></div>`).join("")}
       </div>` : `<p class="muted">Nenhuma comissão com valor neste filtro. Aprove uma venda no administrativo selecionando o código: ela lança automática aqui no borderô da semana.</p>`}
     <div class="record-actions">
-      <button class="btn btn-gold btn-sm" data-action="bordero-print" ${!data || !data.rows.length || !data.seal ? "disabled" : ""}>Imprimir / PDF do borderô</button>
-      <button class="btn btn-ghost btn-sm" data-action="bordero-csv" ${!data || !data.rows.length || !data.seal ? "disabled" : ""}>Baixar planilha CSV</button>
+      <button class="btn btn-gold btn-sm" data-action="bordero-print" ${loading || !data || !data.rows.length || !data.seal ? "disabled" : ""}>Imprimir / PDF do borderô</button>
+      <button class="btn btn-ghost btn-sm" data-action="bordero-csv" ${loading || !data || !data.rows.length || !data.seal ? "disabled" : ""}>Baixar planilha CSV</button>
     </div>
   </section>
   ${monthlyPayrollHtml()}
@@ -5137,8 +5183,8 @@ function viewBordero() {
           <button class="btn btn-ghost btn-sm" data-action="commission-adjust" data-id="${esc(r.commissionId)}">Ajustar valor</button></div>`).join("")}
       </div>` : `<p class="muted">Nada a pagar para ${esc(folha.seller.name)} neste período${folha.pagas.length ? " — o recibo abaixo reimprime as comissões já pagas" : ""}.</p>`}
       <div class="record-actions">
-        <button class="btn btn-gold btn-sm" data-action="folha-print" ${!folha.aPagar.length && !folha.pagas.length ? "disabled" : ""}>Imprimir / PDF do recibo</button>
-        <button class="btn btn-royal btn-sm" data-action="folha-pay-all" ${!folha.aPagar.length ? "disabled" : ""}>Marcar todas como pagas</button>
+        <button class="btn btn-gold btn-sm" data-action="folha-print" ${loading || (!folha.aPagar.length && !folha.pagas.length) ? "disabled" : ""}>Imprimir / PDF do recibo</button>
+        <button class="btn btn-royal btn-sm" data-action="folha-pay-all" ${loading || !folha.aPagar.length ? "disabled" : ""}>Marcar todas como pagas</button>
       </div>` : `<p class="muted">Cadastre um vendedor na aba Equipe para montar a folha.</p>`}
   </section>
   ${repasseHtml()}`;
@@ -5650,6 +5696,9 @@ function bindScreen() {
           exitTvMode();
           disconnectLive(true);
           S.user = null; S.data = null; S.tab = "painel";
+          S.borderoData = null; S.folhaData = null; S.payrollData = null;
+          invalidateBordero(); S.borderoError = ""; S.borderoOverride = "";
+          seenCelebrations.clear(); celebrationQueue.length = 0; liveSeq = null;
           renderAuth(false); toast("Você saiu do CRM. Até logo!");
           break;
         case "change-password": changePasswordModal(); break;
@@ -5671,7 +5720,11 @@ function bindScreen() {
           renderApp();
           break;
         case "new-lead": leadFormModal(null); break;
-        case "edit-lead": leadFormModal(leadById(id)); break;
+        case "edit-lead": {
+          const lead = leadById(id);
+          if (!lead) { toast("Este cliente não está mais na lista. Atualize a página.", true); break; }
+          leadFormModal(lead); break;
+        }
         case "delete-lead": {
           const lead = leadById(id);
           confirmModal("Excluir lead", `Excluir ${lead ? lead.name : "este lead"} definitivamente? Essa ação não tem volta.`,
@@ -5693,7 +5746,11 @@ function bindScreen() {
           break;
         }
         case "new-survey": surveyFormModal(null, null); break;
-        case "edit-survey": surveyFormModal((D().surveys || []).find((s) => s.id === id), null); break;
+        case "edit-survey": {
+          const survey = (D().surveys || []).find((s) => s.id === id);
+          if (!survey) { toast("Este levantamento não está mais na lista. Atualize a página.", true); break; }
+          surveyFormModal(survey, null); break;
+        }
         case "delete-survey":
           confirmModal("Excluir levantamento", "Excluir este levantamento de necessidade definitivamente?",
             "Excluir", async () => { await del("/api/surveys/" + id); toast("Levantamento excluído."); }, { destructive: true });
@@ -5707,11 +5764,27 @@ function bindScreen() {
             "Excluir venda de teste", async () => { await del("/api/sales/" + id); toast("Venda de teste excluída. Ranking limpo!"); }, { destructive: true });
           break;
         }
-        case "edit-sale": saleFormModal(saleById(id), null); break;
-        case "resubmit-sale": saleFormModal(saleById(id), null); break;
-        case "review-sale": reviewModal(saleById(id)); break;
-        case "assembly-sale": assemblyModal(saleById(id)); break;
-        case "followup-done": followUpDoneModal(leadById(id)); break;
+        case "edit-sale":
+        case "resubmit-sale": {
+          const sale = saleById(id);
+          if (!sale) { toast("Esta venda não está mais na lista. Atualize a página.", true); break; }
+          saleFormModal(sale, null); break;
+        }
+        case "review-sale": {
+          const sale = saleById(id);
+          if (!sale) { toast("Esta venda não está mais na lista. Atualize a página.", true); break; }
+          reviewModal(sale); break;
+        }
+        case "assembly-sale": {
+          const sale = saleById(id);
+          if (!sale) { toast("Esta venda não está mais na lista. Atualize a página.", true); break; }
+          assemblyModal(sale); break;
+        }
+        case "followup-done": {
+          const lead = leadById(id);
+          if (!lead) { toast("Este cliente não está mais na lista. Atualize a página.", true); break; }
+          followUpDoneModal(lead); break;
+        }
         case "followup-postpone":
           el.disabled = true;
           await post("/api/leads/" + id + "/followup", { action: "postpone", days: Number(el.dataset.days) });
@@ -5725,9 +5798,17 @@ function bindScreen() {
             "Excluir", async () => { await del("/api/activities/" + id); toast("Atividade excluída."); }, { destructive: true });
           break;
         case "new-seller": sellerFormModal(null); break;
-        case "edit-seller": sellerFormModal(sellerById(id)); break;
+        case "edit-seller": {
+          const rec = sellerById(id);
+          if (!rec) { toast("Este cadastro não está mais na lista. Atualize a página.", true); break; }
+          sellerFormModal(rec); break;
+        }
         case "seller-profile": sellerProfileModal(sellerById(id)); break;
-        case "my-photo": myPhotoModal(sellerById(id)); break;
+        case "my-photo": {
+          const seller = sellerById(id);
+          if (!seller) { toast("Cadastro não encontrado. Atualize a página.", true); break; }
+          myPhotoModal(seller); break;
+        }
         case "deactivate-seller": {
           const seller = sellerById(id);
           const leadsCount = (D().leads || []).filter((l) => l.sellerId === id).length;
@@ -5740,7 +5821,11 @@ function bindScreen() {
           break;
         }
         case "new-team": teamFormModal(null); break;
-        case "edit-team": teamFormModal(teamById(id)); break;
+        case "edit-team": {
+          const rec = teamById(id);
+          if (!rec) { toast("Este cadastro não está mais na lista. Atualize a página.", true); break; }
+          teamFormModal(rec); break;
+        }
         case "delete-team": {
           const team = teamById(id);
           confirmModal("Excluir equipe", `Excluir a equipe ${team ? team.name : ""}? Os vendedores NÃO são apagados — só ficam sem equipe.`,
@@ -5748,9 +5833,17 @@ function bindScreen() {
           break;
         }
         case "new-user": userFormModal(null); break;
-        case "edit-user": userFormModal((D().users || []).find((u) => u.id === id)); break;
+        case "edit-user": {
+          const rec = (D().users || []).find((u) => u.id === id);
+          if (!rec) { toast("Este acesso não está mais na lista. Atualize a página.", true); break; }
+          userFormModal(rec); break;
+        }
         case "new-adm": admFormModal(null); break;
-        case "edit-adm": admFormModal(admById(id)); break;
+        case "edit-adm": {
+          const rec = admById(id);
+          if (!rec) { toast("Este cadastro não está mais na lista. Atualize a página.", true); break; }
+          admFormModal(rec); break;
+        }
         case "delete-adm": {
           const adm = admById(id);
           confirmModal("Excluir administradora", `Excluir ${adm ? adm.name : "esta administradora"} da lista?`,
@@ -5783,6 +5876,17 @@ function bindScreen() {
               schedules[code] = list;
             }
           });
+          const percentFields = [
+            [taxEl, "Imposto do CNPJ"], [awardPercentEl, "Premiação"],
+            [awardLinearEl, "Gratificação linear"]
+          ];
+          const badPercent = percentFields.find(([el]) => el && el.value.trim()
+            && (Number.isNaN(parsePercent(el.value))
+              || parsePercent(el.value) < 0 || parsePercent(el.value) > 100));
+          if (badPercent) {
+            toast(`${badPercent[1]} inválido. Use um percentual de 0 a 100, ex.: 6 ou 0,6. Nada foi salvo.`, true);
+            break;
+          }
           if (invalid) {
             toast(`Cronograma do ${invalid} inválido. Use percentuais separados por ponto e vírgula, somando até 100%, ex.: 3,00; 0,10; 0,20.`, true);
             break;
@@ -5997,6 +6101,12 @@ function bindScreen() {
     const sel = $(selector, app);
     if (sel) sel.addEventListener("change", () => { S[key] = sel.value; renderApp(); });
   }
+  /* Meta/salário da premiação com máscara de dinheiro (digitar
+     400000 vira 400.000,00, nunca R$ 4.000,00). */
+  $$("input[data-award-min], input[data-award-wage]", app).forEach((inp) => {
+    inp.addEventListener("input", () => { inp.value = maskMoneyValue(inp.value); });
+    inp.addEventListener("focus", () => inp.select());
+  });
   /* Grade única editável: total do código recalcula ao digitar. */
   $$("[data-rate-code]", app).forEach((input) => {
     input.addEventListener("input", () => {

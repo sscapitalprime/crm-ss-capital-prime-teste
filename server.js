@@ -377,7 +377,7 @@ function publicUser(user, { omitPhoto = false } = {}) {
 function sessionCookie(req, token, maxAgeSeconds) {
   /* Proxy pode mandar lista ("https, http"): vale o primeiro valor. */
   const proto = str(req.headers['x-forwarded-proto']).split(',')[0].trim().toLowerCase();
-  const secure = proto === 'https' ? '; Secure' : '';
+  const secure = (proto === 'https' || process.env.CRM_COOKIE_SECURE === '1') ? '; Secure' : '';
   return `crm_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
 }
 function createSession(res, req, userId) {
@@ -462,7 +462,9 @@ const docCategory = (key) => DOC_CATEGORIES.find((c) => c.key === key) || null;
 const documentsOfLead = (leadId) => (db.documents || []).filter((d) => d.leadId === leadId);
 const documentOf = (leadId, category) => documentsOfLead(leadId)
   .find((d) => d.category === category) || null;
-const hasPreCheckAudio = (leadId) => !!documentOf(leadId, 'pre_checagem');
+const documentFileExists = (doc) => !!(doc && doc.storedName
+  && fs.existsSync(path.join(UPLOADS_DIR, path.basename(doc.storedName))));
+const hasPreCheckAudio = (leadId) => documentFileExists(documentOf(leadId, 'pre_checagem'));
 /** Metadados seguros p/ o frontend: nunca expõe o nome guardado em disco. */
 function publicDocument(doc) {
   if (!doc) return null;
@@ -526,7 +528,7 @@ function closingMissing(lead, sale) {
   if (!isDateStr(sale.date)) missing.push('data da venda');
   if (!(num(sale.value) > 0)) missing.push('carta contratada (valor da venda)');
   for (const key of REQUIRED_DOC_KEYS) {
-    if (!documentOf(lead.id, key)) {
+    if (!documentFileExists(documentOf(lead.id, key))) {
       missing.push(`${docCategory(key).label.toLowerCase()} fixado`);
     }
   }
@@ -758,6 +760,9 @@ function applyAssembly(sale, body, user) {
     ? bool(body.assemblyConfirmed) : !!current.confirmedAt;
   if (wantsConfirm) {
     if (!date) throw bad('Informe a data da assembleia para confirmar que ela já passou.');
+    if (isDateStr(sale.date) && date < sale.date) {
+      throw bad('A data da assembleia não pode ser anterior à data da venda. Confira a data digitada.');
+    }
     if (date > todaySP()) {
       throw bad('A assembleia ainda não passou: a data informada é futura. '
         + 'Deixe como aguardando assembleia até ela acontecer.');
@@ -1152,7 +1157,7 @@ function buildInstallments(calc, sellerId, saleDate, existing, frozenTaxPercent)
       : taxForAmount(gross, frozen && frozenTaxPercent !== undefined
         ? frozenTaxPercent : calc.taxPercent);
     return {
-      n, percent,
+      n, percent: frozen && num(old.percent) !== null ? old.percent : percent,
       amount: gross, grossAmount: gross,
       taxPercent: frozen && num(old.taxPercent) !== null ? old.taxPercent
         : (frozen && frozenTaxPercent !== undefined
@@ -1162,9 +1167,13 @@ function buildInstallments(calc, sellerId, saleDate, existing, frozenTaxPercent)
         ? round2(old.netAmount) : round2(gross - taxAmount),
       sellerAmount: frozen ? old.sellerAmount
         : sellerAmountFor(round2(calc.baseValue * percent / 100), sellerId),
-      dueDate: old && old.anticipated && isDateStr(old.dueDate) ? old.dueDate
+      /* Recebida/paga congela também percentual e vencimento da época;
+         prevista segue a grade/periodicidade vigente. */
+      dueDate: frozen && isDateStr(old.dueDate) ? old.dueDate
+        : old && old.anticipated && isDateStr(old.dueDate) ? old.dueDate
         : commissionDueDate(saleDate, idx, calc.periodicity),
-      dueMonth: (old && old.anticipated && isDateStr(old.dueDate) ? old.dueDate
+      dueMonth: (frozen && isDateStr(old.dueDate) ? old.dueDate
+        : old && old.anticipated && isDateStr(old.dueDate) ? old.dueDate
         : commissionDueDate(saleDate, idx, calc.periodicity)).slice(0, 7),
       status: old ? old.status : 'prevista',
       receivedAt: old ? old.receivedAt || null : null,
@@ -1189,7 +1198,9 @@ function buildInstallments(calc, sellerId, saleDate, existing, frozenTaxPercent)
   if (adjustable.length) {
     const diff = round2(calc.amount - list.reduce((t, i) => t + (Number(i.amount) || 0), 0));
     const last = adjustable[adjustable.length - 1];
-    last.amount = round2(last.amount + diff);
+    /* Grade nova menor que o já recebido/pago: prevista nunca fica
+       negativa (o total passa a ser o congelado + previstas >= 0). */
+    last.amount = Math.max(0, round2(last.amount + diff));
     last.grossAmount = last.amount;
     /* Imposto das previstas fecha no total: a última prevista
        absorve o arredondamento; recebida/paga não se mexe. */
@@ -1208,7 +1219,7 @@ function buildInstallments(calc, sellerId, saleDate, existing, frozenTaxPercent)
     if (sellerTotal !== null) {
       const sDiff = round2(sellerTotal
         - list.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0));
-      last.sellerAmount = round2((Number(last.sellerAmount) || 0) + sDiff);
+      last.sellerAmount = Math.max(0, round2((Number(last.sellerAmount) || 0) + sDiff));
     }
   }
   return list;
@@ -2054,7 +2065,7 @@ route('POST', '/api/logout', (req, res) => {
     db.sessions = db.sessions.filter((s) => s.tokenHash !== tokenHash(token));
     saveDb();
   }
-  res.setHeader('Set-Cookie', 'crm_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+  res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
   return { ok: true };
 });
 route('GET', '/api/me', (req) => ({ user: publicUser(requireUser(req)) }));
@@ -2691,6 +2702,9 @@ route('POST', '/api/sales', (req, res, body) => {
   applySaleFields(sale, body, lead);
   assertClosingComplete(lead, sale); // TRAVA: 422 + missing[]
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
+  if (lead.sellerId && sale.sellerId !== lead.sellerId) {
+    throw bad('O vendedor da venda precisa ser o dono do lead. Redistribua o lead antes, se for trocar o vendedor.');
+  }
   assertNoDuplicateSale(sale);
   db.sales.push(sale);
   lead.stage = 'fechado_ganho';
@@ -2706,6 +2720,10 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
   const sale = findOr404(db.sales, params.id, 'Venda');
   if (sale.isTest) throw new HttpError(409, 'Venda de teste não pode ser editada. Exclua a venda de teste e registre outra, se precisar.');
   assertOwns(user, sale.sellerId);
+  const saleBefore = JSON.stringify([sale.leadId, sale.sellerId, sale.value,
+    sale.segment, sale.date, sale.group, sale.quota, sale.administradoraId,
+    sale.code, sale.bidPercent, sale.bidValue, sale.netCredit, sale.entryValue,
+    sale.installmentOriginal, sale.installmentReduced]);
   let lead = findOr404(db.leads, sale.leadId, 'Lead');
   // Troca de lead: precisa existir; vendedor só para lead próprio.
   if (body.leadId !== undefined && str(body.leadId) !== sale.leadId) {
@@ -2733,8 +2751,16 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
   applySaleFields(sale, body, lead);
   assertClosingComplete(lead, sale);
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
+  if (lead.sellerId && sale.sellerId !== lead.sellerId) {
+    throw bad('O vendedor da venda precisa ser o dono do lead. Redistribua o lead antes, se for trocar o vendedor.');
+  }
   assertNoDuplicateSale(sale);
-  if (sale.status === 'aprovada') {
+  const saleChanged = saleBefore !== JSON.stringify([sale.leadId, sale.sellerId,
+    sale.value, sale.segment, sale.date, sale.group, sale.quota,
+    sale.administradoraId, sale.code, sale.bidPercent, sale.bidValue,
+    sale.netCredit, sale.entryValue, sale.installmentOriginal,
+    sale.installmentReduced]);
+  if (sale.status === 'aprovada' && saleChanged) {
     // Editou venda aprovada: volta para nova conferência do administrativo,
     // decisão e checklist zerados, pré-checagem pendente de novo.
     // A comissão dela é cancelada com motivo; nasce outra na reaprovação.
@@ -2807,7 +2833,7 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
     const missing = closingMissing(leadForCheck, sale);
     if (!checklist.docs) missing.push('documentação conferida');
     if (!checklist.payment) missing.push('pagamento conferido');
-    if (!documentOf(sale.leadId, 'comprovante_pagamento')) {
+    if (!documentFileExists(documentOf(sale.leadId, 'comprovante_pagamento'))) {
       missing.push('comprovante de pagamento fixado');
     }
     if (!checklist.receipt) missing.push('comprovante de pagamento conferido');
@@ -3021,7 +3047,7 @@ route('POST', '/api/sellers', (req, res, body) => {
     email: capStr(body.email, 254, 'E-mail').toLowerCase(),
     phone: capStr(body.phone, 32, 'Telefone'), teamId: str(body.teamId) || null,
     goal: numField(body.goal, 'Meta') ?? 0, photo: imageOrNull(body.photo, 'Foto') ?? null,
-    active: true, deactivatedAt: null,
+    active: true, deactivatedAt: null, createdAt: nowIso(),
   };
   if (!seller.name) throw bad('Informe o nome do vendedor.');
   if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
@@ -3030,6 +3056,11 @@ route('POST', '/api/sellers', (req, res, body) => {
   saveDb();
   return { status: 201, body: seller };
 });
+function publicSeller(seller, user) {
+  if (!seller || isGestor(user)) return seller;
+  const { email, phone, commissionSharePercent, ...rest } = seller;
+  return rest;
+}
 route('PUT', '/api/sellers/:id', (req, res, body, params) => {
   const user = requireUser(req);
   const seller = findOr404(db.sellers, params.id, 'Vendedor');
@@ -3039,7 +3070,7 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
     const photo = imageOrNull(body.photo, 'Foto');
     if (photo !== undefined) syncSellerUserPhoto(seller, photo);
     saveDb();
-    return seller;
+    return publicSeller(seller, user);
   }
   requireRole(user, ['gestor'], 'Só o gestor edita vendedores.');
   if (body.name !== undefined) seller.name = capStr(body.name, 160, 'Nome');
@@ -3196,6 +3227,10 @@ route('PUT', '/api/administradoras/:id', (req, res, body, params) => {
   if (body.name !== undefined) admin.name = capStr(body.name, 160, 'Nome da administradora');
   if (body.linear !== undefined) admin.linear = body.linear === true;
   if (!admin.name) throw bad('Informe o nome da administradora.');
+  if (db.administradoras.some((a) => a.id !== admin.id
+    && a.name.toLowerCase() === admin.name.toLowerCase())) {
+    throw new HttpError(409, 'Esta administradora já está cadastrada.');
+  }
   saveDb();
   return admin;
 });
@@ -3521,6 +3556,10 @@ route('POST', '/api/commissions/:id/undo', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor pode desfazer a marcação de uma comissão.');
   const commission = findOr404(db.commissions || [], params.id, 'Comissão');
+  if (commission.status === 'cancelada') {
+    throw new HttpError(409,
+      'Esta comissão foi cancelada; a marcação dela não pode ser desfeita. Reaprove a venda para gerar comissão nova.');
+  }
   withSellerShare(commission);
   const list = commission.installments || [];
   const undoOne = (inst) => {
@@ -3730,7 +3769,9 @@ function borderoFingerprint(f, rows, semValor) {
       r.totalPercent, r.grossAmount, r.taxPercent, r.taxAmount,
       r.netAmount, r.sellerAmount, r.installmentStatus, r.dueDate,
       r.anticipated ? 1 : 0, r.assemblyDate || '',
-      r.assemblyConfirmed ? 1 : 0]),
+      r.assemblyConfirmed ? 1 : 0, r.clientName || '', r.sellerName || '',
+      r.administradoraName || '', r.teamName || '',
+      r.anticipationReason || '', r.receivedAt || '', r.paidAt || '']),
     semValor: semValor.map((c) => c.id).sort(),
   };
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
@@ -3773,8 +3814,9 @@ function borderoChecklist(f, rows, semValor) {
   add('carta', 'Carta vendida e base de cálculo', semCarta.length === 0,
     semCarta.length ? `Carta/base zerada: ${names(semCarta)}.`
       : 'Carta total e base conferidas em todas.');
-  const semPercentual = rows.filter((r) => !(Number(r.percent) > 0)
-    || !(Number(r.totalPercent) > 0) || Number(r.totalPercent) > 100);
+  const semPercentual = rows.filter((r) => !r.isAdjustment
+    && (!(Number(r.percent) > 0) || !(Number(r.totalPercent) > 0)
+      || Number(r.totalPercent) > 100));
   add('percentual', 'Percentual da grade', semPercentual.length === 0,
     semPercentual.length ? `Percentual faltando/inválido: ${names(semPercentual)}. Cadastre a grade na aba Comissões.`
       : 'Percentual da parcela e total da grade presentes.');
@@ -4166,8 +4208,21 @@ function monthlyPayroll(month) {
   const dueDate = `${shiftMonth(month, 1)}-01`;
   const payments = (db.payrollPayments || []).filter((p) => p && p.month === month);
   const paymentBySeller = new Map(payments.map((p) => [p.sellerId, p]));
+  const soldInMonth = new Set((db.sales || [])
+    .filter((sale) => !sale.isTest && sale.status === 'aprovada'
+      && String(sale.date || '').slice(0, 7) === month)
+    .map((sale) => sale.sellerId));
   const sellerIds = new Set([
-    ...(db.sellers || []).filter((seller) => seller.active !== false).map((seller) => seller.id),
+    ...(db.sellers || []).filter((seller) => {
+      /* Desligado que vendeu no mês continua na folha (premiação é
+         dele); quem entrou depois do mês não ganha salário retroativo. */
+      const createdMonth = seller.createdAt
+        ? String(seller.createdAt).slice(0, 7) : '';
+      if (createdMonth && createdMonth > month
+        && !soldInMonth.has(seller.id)
+        && !paymentBySeller.has(seller.id)) return false;
+      return seller.active !== false || soldInMonth.has(seller.id);
+    }).map((seller) => seller.id),
     ...payments.map((p) => p.sellerId),
   ]);
   const rows = [...sellerIds].map((sellerId) => {
@@ -4242,6 +4297,9 @@ route('POST', '/api/bordero/folha-mensal/pagar', (req, res, body) => {
   requireGestorBordero(user);
   const month = str(body.month).slice(0, 7);
   if (!isMonthStr(month)) throw bad('Informe o mês de fechamento da folha mensal.');
+  if (month > todaySP().slice(0, 7)) {
+    throw bad('Não dá para pagar folha de mês futuro. Feche o mês quando ele acontecer.');
+  }
   const paidAt = str(body.date) || todaySP();
   if (!isDateStr(paidAt)) throw bad('Informe uma data de pagamento válida.');
   if (paidAt > todaySP()) throw bad('A data do pagamento não pode ser futura.');
@@ -4500,7 +4558,7 @@ route('POST', '/api/commissions/pay-all', (req, res, body) => {
   const user = requireUser(req);
   requireGestorBordero(user);
   const seller = findOr404(db.sellers, str(body.sellerId), 'Vendedor');
-  const ids = Array.isArray(body.ids) ? body.ids.map((x) => str(x)).filter(Boolean) : [];
+  const ids = [...new Set(Array.isArray(body.ids) ? body.ids.map((x) => str(x)).filter(Boolean) : [])];
   if (!ids.length) throw bad('Nenhuma comissão selecionada para pagar.');
   if (ids.length > 500) throw bad('Comissões demais de uma vez. Filtre um período menor.');
   const paidAt = commissionDate(body);
@@ -4521,7 +4579,11 @@ route('POST', '/api/commissions/pay-all', (req, res, body) => {
       throw new HttpError(409,
         'Só comissão recebida da administradora pode ser paga ao vendedor. Atualize a folha e tente de novo.');
     }
-    for (const inst of insts) targets.push({ commission: c, inst });
+    for (const inst of insts) {
+      if (!targets.some((t) => t.commission === c && t.inst === inst)) {
+        targets.push({ commission: c, inst });
+      }
+    }
   }
   for (const { inst } of targets) {
     if (inst.status !== 'recebida') {

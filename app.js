@@ -19,6 +19,22 @@ const SALE_STATUS = { aguardando: ["Aguardando o administrativo", "badge-warn"],
    na administradora sem errar. Vazio = venda antiga sem código (não trava). */
 const SALE_CODES = { 1: "Código 1", 2: "Código 2", 3: "Código 3", 4: "Código 4", 5: "Código 5", 6: "Código 6", 7: "Código 7" };
 const saleCodeLabel = (code) => (SALE_CODES[code] || "");
+/* Assembleia: venda aprovada lança automática no borderô da semana
+   como aguardando assembleia; pronta p/ enviar só após a data da
+   assembleia ser confirmada pelo administrativo/gestor. */
+const assemblyOfSale = (sale) => (sale && sale.assembly && typeof sale.assembly === "object"
+  ? sale.assembly : { date: "", confirmedAt: null });
+const assemblyConfirmedSale = (sale) => {
+  const a = assemblyOfSale(sale);
+  return !!(a.date && a.confirmedAt);
+};
+const assemblyBadgeHtml = (sale) => {
+  if (!sale || sale.isTest || sale.status !== "aprovada") return "";
+  const a = assemblyOfSale(sale);
+  return assemblyConfirmedSale(sale)
+    ? `<span class="badge badge-ok">✓ Assembleia ${fmtDate(a.date)} · borderô pronto</span>`
+    : `<span class="badge badge-warn">⏳ Aguardando assembleia${a.date ? " · " + fmtDate(a.date) : ""} · borderô previsto</span>`;
+};
 /* Carta total/contratada = sale.value. Carta líquida = o que o cliente
    pega: contratada − lance embutido (automática, editável manualmente).
    Venda antiga sem líquida salva calcula pela fórmula, sem travar. */
@@ -2896,6 +2912,7 @@ function saleCardHtml(sale, opts) {
       ${sale.isTest ? `<span class="badge badge-test">Sem documentos · só para testar a Gamificação</span>` : `<span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}${saleCodeLabel(sale.code) ? " · " + esc(saleCodeLabel(sale.code)) : ""}</span>`}
       <span class="badge badge-gray">1 cota</span>
       ${sale.isTest ? "" : sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem fixada</span>`}
+      ${assemblyBadgeHtml(sale)}
       ${!sale.isTest && sale.leadId ? (missingRequiredDocs(sale.leadId).length
         ? `<span class="badge badge-bad">Documentos ${fmtNum(4 - missingRequiredDocs(sale.leadId).length)}/4</span>`
         : `<span class="badge badge-ok">✓ Documentos 4/4</span>`) : ""}
@@ -2914,7 +2931,7 @@ function saleCardHtml(sale, opts) {
     ${sale.isTest
       ? `<p class="small" style="margin:11px 0 0"><strong>🧪 Venda de teste</strong> registrada pelo gestor só para testar a Gamificação e a comemoração. Não é venda real: exclua depois do teste.</p>`
       : sale.status === "aprovada" && sale.review
-        ? `<p class="small muted" style="margin:11px 0 0">Aprovada em ${fmtDateTime(sale.review.at)} — já conta no Painel, na Gamificação e nos Gráficos.</p>` : ""}
+        ? `<p class="small muted" style="margin:11px 0 0">Aprovada em ${fmtDateTime(sale.review.at)} — já conta no Painel, na Gamificação e nos Gráficos e já lançou automática no borderô da semana${assemblyConfirmedSale(sale) ? ", pronta para enviar (assembleia confirmada)" : " como prevista, aguardando a assembleia"}.</p>` : ""}
     ${opts.actions === false ? "" : sale.isTest
       ? (isGestor() ? `<div class="record-actions"><span class="spacer"></span>
           <button class="btn btn-danger btn-sm" data-action="delete-test-sale" data-id="${esc(sale.id)}">Excluir venda de teste</button>
@@ -3153,6 +3170,7 @@ function viewAdministrativo() {
   const approvedThisMonth = approved.filter((s) =>
     String((s.review && s.review.at) || s.updatedAt || s.date || "").slice(0, 7) === S.month);
   const decided = (d.sales || []).filter((s) => s.status !== "aguardando").sort(byRecent).slice(0, 8);
+  const awaitingAssembly = approved.filter((s) => !s.isTest && !assemblyConfirmedSale(s));
   return `
   <section class="admin-hero">${icon("administrativo")}
     <div><h3>Conferência do administrativo</h3>
@@ -3162,6 +3180,7 @@ function viewAdministrativo() {
     <div class="admin-stat warn"><span class="admin-stat-num">${fmtNum(queue.length)}</span><span class="admin-stat-label">Aguardando conferência</span></div>
     <div class="admin-stat bad"><span class="admin-stat-num">${fmtNum(returned.length)}</span><span class="admin-stat-label">Devolvidas aguardando correção</span></div>
     <div class="admin-stat ok"><span class="admin-stat-num">${fmtNum(approvedThisMonth.length)}</span><span class="admin-stat-label">Aprovadas em ${esc(monthLabel(S.month))}</span></div>
+    <div class="admin-stat warn"><span class="admin-stat-num">${fmtNum(awaitingAssembly.length)}</span><span class="admin-stat-label">Aguardando assembleia</span></div>
   </div>
   <h2 class="section-title">Fila aguardando conferência <span class="badge badge-warn">${fmtNum(queue.length)}</span></h2>
   ${queue.length ? `<div class="grid grid-2">${queue.map((sale) => `
@@ -3179,6 +3198,15 @@ function viewAdministrativo() {
   ${returned.length ? `<h2 class="section-title">Devolvidas aguardando correção <span class="badge badge-bad">${fmtNum(returned.length)}</span></h2>
     <p class="muted small" style="margin:-4px 0 12px 18px">Voltaram ao vendedor com o motivo. Corrigidas e reenviadas, elas retornam para a fila de conferência.</p>
     <div class="grid grid-2">${returned.map((s) => saleCardHtml(s)).join("")}</div>` : ""}
+  ${awaitingAssembly.length ? `<h2 class="section-title">Aguardando assembleia <span class="badge badge-warn">${fmtNum(awaitingAssembly.length)}</span></h2>
+    <p class="muted small" style="margin:-4px 0 12px 18px">Já lançaram automáticas no borderô da semana como previstas. Quando o cliente for checado e a assembleia passar, confirme a data aqui: aí o borderô fica pronto para enviar.</p>
+    <div class="grid grid-2">${awaitingAssembly.map((sale) => `
+      <div>${saleCardHtml(sale, { actions: false })}
+      <div class="record-actions" style="margin-top:10px">
+        ${canReview()
+          ? `<button class="btn btn-gold" data-action="assembly-sale" data-id="${esc(sale.id)}">Confirmar assembleia</button>`
+          : `<span class="badge badge-gray">Aguardando o administrativo confirmar</span>`}
+      </div></div>`).join("")}</div>` : ""}
   <h2 class="section-title">Decisões recentes</h2>
   ${decided.length ? `<div class="grid grid-2">${decided.map((s) => saleCardHtml(s, { actions: false })).join("")}</div>`
     : emptyState("Nenhuma decisão ainda", "Quando o administrativo aprovar ou devolver a primeira venda, a decisão aparece aqui com o histórico.", "administrativo", ctaTab("vendas", "Ver as vendas"))}`;
@@ -3221,6 +3249,14 @@ function reviewModal(sale) {
     ${sale.leadId ? `<div class="form-section" style="margin-top:18px">Documentos fixados no cliente</div>
     <div id="rv-docs-panel">${docsPanelHtml(sale.leadId)}</div>` : ""}
     <form id="review-form" novalidate>
+      <div class="form-section" style="margin-top:18px">Código e assembleia — lançamento automático no borderô</div>
+      <div class="form-grid">
+        ${field("Código da venda (obrigatório p/ aprovar)", `<select id="rv-code"><option value="">Selecione o código…</option>${[1,2,3,4,5,6,7].map((c) => `<option value="${c}" ${Number(sale.code) === c ? "selected" : ""}>${esc(saleCodeLabel(c))}</option>`).join("")}</select>`, { id: "rv-code" })}
+        ${field("Data da assembleia", `<input type="date" id="rv-assembly-date" value="${esc(assemblyOfSale(sale).date || "")}">`, { id: "rv-assembly-date" })}
+      </div>
+      <div class="checklist">
+        <label class="check-line"><input type="checkbox" id="rv-assembly-confirmed"${assemblyConfirmedSale(sale) ? " checked" : ""}><span><strong>Assembleia já passou e cliente checado</strong><small>Aprovando, a comissão lança automática no borderô da semana. Sem confirmar a assembleia, entra como prevista/aguardando assembleia; confirmando com a data, já fica pronta para enviar.</small></span></label>
+      </div>
       <div class="form-section" style="margin-top:18px">Lista de conferência</div>
       <div class="checklist">
         ${items.map(([key, label, help]) => `<label class="check-line">
@@ -3249,6 +3285,19 @@ function reviewModal(sale) {
       $("#form-error", root).innerHTML = formErrorHtml(new Error("Para aprovar, confirme na lista de conferência: documentação conferida, pagamento conferido e comprovante de pagamento conferido."));
       return;
     }
+    const code = $("#rv-code", root).value ? Number($("#rv-code", root).value) : null;
+    const assemblyDate = $("#rv-assembly-date", root).value || "";
+    const assemblyConfirmed = $("#rv-assembly-confirmed", root).checked;
+    if (decision === "aprovada" && !code) {
+      $("#form-error", root).innerHTML = formErrorHtml(new Error("Selecione o código da venda (Código 1 a 7): é ele que lança a comissão automática no borderô."));
+      $("#rv-code", root).focus();
+      return;
+    }
+    if (decision === "aprovada" && assemblyConfirmed && !assemblyDate) {
+      $("#form-error", root).innerHTML = formErrorHtml(new Error("Informe a data da assembleia para confirmar que ela já passou, ou desmarque a confirmação."));
+      $("#rv-assembly-date", root).focus();
+      return;
+    }
     const buttons = $$("#review-form button", root);
     const submitBtn = $("#review-form [type=submit]", root);
     const returnBtn = $("#rv-return", root);
@@ -3259,10 +3308,13 @@ function reviewModal(sale) {
     if (decision === "aprovada") unlockCelebrationSound(); /* dentro do clique */
     const before = D();
     try {
-      const reviewed = await post("/api/sales/" + sale.id + "/review", { decision, reason, checklist: list });
+      const reviewed = await post("/api/sales/" + sale.id + "/review",
+        { decision, reason, checklist: list, code, assemblyDate, assemblyConfirmed });
       closeModal(); await refresh(true);
       if (decision === "aprovada") {
-        toast("Venda aprovada! Já conta na Gamificação, no ranking e nas metas.");
+        toast(assemblyConfirmed
+          ? "Venda aprovada e assembleia confirmada! Borderô lançado automático e pronto para enviar."
+          : "Venda aprovada! Borderô lançado automático na semana, aguardando a assembleia.");
         const cel = (reviewed && reviewed.celebration)
           || saleCelebrationKind(before, D(), sale.sellerId);
         const seller = sellerById(sale.sellerId);
@@ -3288,6 +3340,44 @@ function reviewModal(sale) {
   if (rvDocsPanel && sale.leadId) wireDocsPanel(rvDocsPanel, sale.leadId);
   const fichaBtn = $("#rv-ficha", root);
   if (fichaBtn) fichaBtn.addEventListener("click", () => fichaModal(sale.leadId, sale.id));
+}
+
+/* Confirmar a assembleia depois da aprovação: libera o borderô
+   pronto para enviar (antes fica previsto/aguardando assembleia). */
+function assemblyModal(sale) {
+  if (!sale) return;
+  const lead = leadById(sale.leadId);
+  const a = assemblyOfSale(sale);
+  const root = openModal("Confirmar assembleia",
+    (lead ? lead.name : "Cliente") + " · Grupo " + (sale.group || "—") + " · Cota " + (sale.quota || "—")
+      + (saleCodeLabel(sale.code) ? " · " + saleCodeLabel(sale.code) : ""),
+    `<p class="muted" style="margin-top:0">A venda já lançou automática no borderô da semana como prevista. Confirmando a data em que a assembleia passou e o cliente foi checado, o borderô fica <strong>pronto para enviar</strong>.</p>
+    <form id="assembly-form" novalidate><div class="form-grid">
+      ${field("Data da assembleia", `<input type="date" id="asm-date" value="${esc(a.date || todaySP())}" max="${esc(todaySP())}">`, { id: "asm-date", full: true })}
+    </div>
+    <div id="form-error" style="margin-top:14px"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
+      <button type="submit" class="btn btn-gold">Confirmar assembleia ✓</button>
+    </div></form>`);
+  $("[data-cancel]", root).addEventListener("click", requestCloseModal);
+  $("#assembly-form", root).addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const assemblyDate = $("#asm-date", root).value;
+    if (!assemblyDate) {
+      $("#form-error", root).innerHTML = formErrorHtml(new Error("Informe a data da assembleia."));
+      return;
+    }
+    try {
+      await post("/api/sales/" + sale.id + "/assembly",
+        { assemblyDate, assemblyConfirmed: true });
+      invalidateBordero();
+      closeModal(); await refresh(true);
+      toast("Assembleia confirmada! Borderô pronto para enviar.");
+    } catch (e) {
+      $("#form-error", root).innerHTML = formErrorHtml(e);
+    }
+  });
 }
 
 /* ============================================================
@@ -4385,7 +4475,7 @@ function printBordero() {
     ${g.rows.map((r) => `<tr>
       <td>${esc(r.sellerName)}</td><td>${clienteCell(r)}</td>
       <td>${esc(grupoCota(r))}</td><td>${r.code ? "Código " + r.code : "—"}</td>
-      <td>${r.installment}ª de ${r.installmentCount}${r.anticipated ? " · antecipada" : ""}<br><small>${esc(rowDueLabel(r))} · ${esc((INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0])}</small></td>
+      <td>${r.installment}ª de ${r.installmentCount}${r.anticipated ? " · antecipada" : ""}<br><small>${esc(rowDueLabel(r))} · ${esc((INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0])}<br>${r.assemblyConfirmed ? "Assembleia " + fmtDate(r.assemblyDate) + " · pronto p/ enviar" : "Aguardando assembleia"}</small></td>
       <td class="num">${cartaCell(r)}</td><td class="num">${fmtPercent(r.percent)}</td>
       <td class="num">${fmtMoney(grossOf(r))}</td>
       <td class="num">−${fmtMoney(taxOf(r))}<br><small>${fmtPercent(taxPercentOf(r))}</small></td>
@@ -4493,7 +4583,8 @@ function downloadBorderoCsv() {
      "Previsão", "Antecipada", "Carta vendida",
      "Base de cálculo", "Valor da base", "Percentual da parcela", "Percentual total", "Comissão bruta",
      "Imposto do CNPJ (%)", "Desconto de imposto", "Líquida a receber",
-     "Repasse do vendedor", "Valor do vendedor", "Situação", "Data da venda"]
+     "Repasse do vendedor", "Valor do vendedor", "Situação", "Data da venda",
+     "Assembleia", "Borderô"]
   ];
   for (const g of data.groups) {
     for (const r of g.rows) {
@@ -4507,7 +4598,9 @@ function downloadBorderoCsv() {
         r.totalPercent == null ? "" : csvMoney(r.totalPercent) + "%", csvMoney(grossOf(r)),
         csvMoney(taxPercentOf(r)) + "%", csvMoney(taxOf(r)), csvMoney(netOf(r)),
         fmtPercent(r.sellerPercent), csvMoney(r.sellerAmount),
-        (INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0], fmtDate(r.saleDate)]);
+        (INSTALLMENT_STATUS[r.installmentStatus] || [r.installmentStatus])[0], fmtDate(r.saleDate),
+        r.assemblyDate ? fmtDate(r.assemblyDate) : "",
+        r.assemblyConfirmed ? "Pronto para enviar" : "Aguardando assembleia"]);
     }
     lines.push([`Subtotal · ${g.sellerName}`, "", "", "", "", "", "", "", "",
       csvMoney(g.cardTotal), "", "", "", "",
@@ -4745,7 +4838,7 @@ function borderoChecklistHtml(data) {
   return `<div class="bordero-checklist" aria-label="Checklist de conferência do borderô">
     <div class="record-head"><div class="who">
       <strong>Checklist de conferência antes de gerar/enviar</strong>
-      <small>Vendas aprovadas, código, carta, percentual, bruta, imposto do CNPJ (padrão 6%), líquida, semana, duplicidades e comissão sem valor. Borderô errado atrasa o pagamento do representante e dos funcionários.</small></div>
+      <small>Vendas aprovadas, assembleia confirmada, código, carta, percentual, bruta, imposto do CNPJ (padrão 6%), líquida, semana, duplicidades e comissão sem valor. Borderô errado atrasa o pagamento do representante e dos funcionários.</small></div>
       ${seal ? `<span class="badge badge-ok">✓ Conferido pelo gestor · ${esc(seal.checkedByName)} · ${esc(fmtDateTime(seal.checkedAt))}</span>`
         : checklist.blockers.length
           ? `<span class="badge badge-bad">⛔ Bloqueado · ${plural(checklist.blockers.length, "item bloqueante", "itens bloqueantes")}</span>`
@@ -4792,7 +4885,7 @@ function viewBordero() {
   ${commissionSimulationHtml()}
   <section class="card bordero-card" aria-label="Borderô da empresa">
     <h3>Borderô da empresa</h3>
-    <p class="hint">Promove paga semanalmente: borderô por semana (segunda a domingo), com opção de mês ou todos os períodos. Totais são do período selecionado, com <strong>comissão bruta, desconto do imposto do CNPJ (padrão 6%, editável) e líquida a receber</strong> — é a líquida que a empresa paga ao representante.</p>
+    <p class="hint">Lançamento automático: aprovou no administrativo com o código, a comissão já entra no borderô da semana como prevista. Pronta para enviar só depois da assembleia confirmada. Promove paga semanalmente: borderô por semana (segunda a domingo), com opção de mês ou todos os períodos. Totais são do período selecionado, com <strong>comissão bruta, desconto do imposto do CNPJ (padrão 6%, editável) e líquida a receber</strong> — é a líquida que a empresa paga ao representante.</p>
     <div class="toolbar commission-filters" aria-label="Filtros do borderô">
       <select class="select-pill" id="bor-period-scope" aria-label="Filtrar borderô por período">
         <option value="semana" ${S.borPeriod === "semana" ? "selected" : ""}>Semana</option>
@@ -4826,11 +4919,13 @@ function viewBordero() {
         <div><span>Recebidas líquidas</span><strong>${fmtMoney(data.totals.recebidasNet || 0)}</strong></div>
         <div><span>Parte dos vendedores (referência)</span><strong>${fmtMoney(data.totals.sellerAmount)}</strong></div>
         <div><span>Parcelas · vendas</span><strong>${fmtNum(data.totals.count)} · ${fmtNum(data.totals.sales)}</strong></div>
+        <div><span>⏳ Aguardando assembleia · líquida prevista</span><strong>${fmtNum(data.totals.aguardandoAssembleiaCount || 0)} · ${fmtMoney(data.totals.aguardandoAssembleiaNet || 0)}</strong></div>
+        <div><span>✓ Prontas p/ enviar · líquida</span><strong>${fmtNum(data.totals.prontosCount || 0)} · ${fmtMoney(data.totals.prontosNet || 0)}</strong></div>
       </div>
       <div class="bordero-groups">${data.groups.map((g) => `
         <div class="bordero-group"><strong>${esc(g.sellerName)}</strong>
           <span>${plural(g.rows.length, "parcela", "parcelas")} · ${plural(g.sales, "venda", "vendas")} · cartas ${fmtMoney(g.cardTotal)} · previstas líquidas ${fmtMoney(g.previstasNet || 0)} · recebidas líquidas ${fmtMoney(g.recebidasNet || 0)} · bruta ${fmtMoney(g.grossAmount != null ? g.grossAmount : g.amount)} − imposto ${fmtMoney(g.taxAmount || 0)} = líquida <strong>${fmtMoney(g.netAmount || 0)}</strong></span></div>`).join("")}
-      </div>` : `<p class="muted">Nenhuma comissão com valor neste filtro. Aprove uma venda e cadastre os percentuais para o borderô nascer.</p>`}
+      </div>` : `<p class="muted">Nenhuma comissão com valor neste filtro. Aprove uma venda no administrativo selecionando o código: ela lança automática aqui no borderô da semana.</p>`}
     <div class="record-actions">
       <button class="btn btn-gold btn-sm" data-action="bordero-print" ${!data || !data.rows.length || !data.seal ? "disabled" : ""}>Imprimir / PDF do borderô</button>
       <button class="btn btn-ghost btn-sm" data-action="bordero-csv" ${!data || !data.rows.length || !data.seal ? "disabled" : ""}>Baixar planilha CSV</button>
@@ -5448,6 +5543,7 @@ function bindScreen() {
         case "edit-sale": saleFormModal(saleById(id), null); break;
         case "resubmit-sale": saleFormModal(saleById(id), null); break;
         case "review-sale": reviewModal(saleById(id)); break;
+        case "assembly-sale": assemblyModal(saleById(id)); break;
         case "followup-done": followUpDoneModal(leadById(id)); break;
         case "followup-postpone":
           el.disabled = true;

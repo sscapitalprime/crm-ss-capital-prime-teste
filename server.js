@@ -718,6 +718,70 @@ function codeOrNull(value) {
   return n;
 }
 
+/* Assembleia do grupo (ensino do Flavio em 2026-12-13): a venda
+ * aprovada pelo administrativo, com o código selecionado, lança
+ * AUTOMATICAMENTE no borderô da semana como previsto/aguardando
+ * assembleia. Só depois que o cliente é checado e a assembleia
+ * passa — etapa confirmada pelo administrativo ou gestor, com a
+ * data — o borderô fica pronto para enviar. Antes disso o
+ * checklist bloqueia selar/gerar PDF/CSV (liberar só com motivo
+ * registrado do gestor). Valores continuam só do gestor. */
+function emptyAssembly() {
+  return { date: '', confirmedAt: null, confirmedBy: null, confirmedByName: '' };
+}
+function assemblyOf(sale) {
+  const raw = sale && sale.assembly && typeof sale.assembly === 'object'
+    ? sale.assembly : {};
+  return {
+    date: isDateStr(raw.date) ? raw.date : '',
+    confirmedAt: raw.confirmedAt || null,
+    confirmedBy: raw.confirmedBy || null,
+    confirmedByName: str(raw.confirmedByName),
+  };
+}
+function assemblyConfirmed(sale) {
+  const a = assemblyOf(sale);
+  return !!(a.date && a.confirmedAt);
+}
+/** Aplica data/confirmação da assembleia vindas do administrativo
+ *  ou gestor. Confirmar exige data não futura (assembleia passada).
+ *  Nunca aceita confirmação forjada do vendedor: só rotas de
+ *  revisão/assembleia chamam isto. */
+function applyAssembly(sale, body, user) {
+  const current = assemblyOf(sale);
+  let date = current.date;
+  if (body.assemblyDate !== undefined) {
+    date = capStr(body.assemblyDate, 10, 'Data da assembleia');
+    if (date && !isDateStr(date)) throw bad('Data da assembleia inválida.');
+  }
+  const wantsConfirm = body.assemblyConfirmed !== undefined
+    ? bool(body.assemblyConfirmed) : !!current.confirmedAt;
+  if (wantsConfirm) {
+    if (!date) throw bad('Informe a data da assembleia para confirmar que ela já passou.');
+    if (date > todaySP()) {
+      throw bad('A assembleia ainda não passou: a data informada é futura. '
+        + 'Deixe como aguardando assembleia até ela acontecer.');
+    }
+    sale.assembly = {
+      date,
+      confirmedAt: current.confirmedAt && current.date === date
+        ? current.confirmedAt : nowIso(),
+      confirmedBy: user.id, confirmedByName: user.name,
+    };
+  } else {
+    sale.assembly = { date, confirmedAt: null, confirmedBy: null, confirmedByName: '' };
+  }
+  return sale.assembly;
+}
+/** Venda aprovada editada/devolvida volta p/ conferência: a
+ *  confirmação da assembleia cai junto (data fica p/ reaproveitar)
+ *  para o borderô não sair pronto sem nova aprovação. */
+function resetAssemblyConfirmation(sale) {
+  if (!sale) return;
+  const a = assemblyOf(sale);
+  sale.assembly = { date: a.date, confirmedAt: null, confirmedBy: null, confirmedByName: '' };
+}
+
 /** Campos de fechamento vindos do corpo (venda nova, edição ou reenvio). */
 const SALE_NUM_LABELS = {
   value: 'Carta contratada', bidValue: 'Valor do lance', dm: 'DM',
@@ -2126,6 +2190,7 @@ route('PUT', '/api/leads/:id', (req, res, body, params) => {
     for (const sale of approvedSales) {
       sale.status = 'aguardando';
       sale.review = null;
+      resetAssemblyConfirmation(sale);
       sale.preCheckPending = !hasPreCheckAudio(lead.id);
       sale.updatedAt = nowIso();
       cancelCommissionForSale(sale,
@@ -2296,6 +2361,7 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
   if (nextSale && nextSale.status === 'aprovada' && (criticalLeadChange || saleChange)) {
     nextSale.status = 'aguardando';
     nextSale.review = null;
+    resetAssemblyConfirmation(nextSale);
     nextSale.preCheckPending = !hasPreCheckAudio(nextLead.id);
     reopenedReview = true;
   }
@@ -2473,6 +2539,7 @@ async function handleDocumentUpload(req, res, leadId) {
         if (sale.leadId === lead.id && !sale.isTest && sale.status === 'aprovada') {
           sale.status = 'aguardando';
           sale.review = null;
+          resetAssemblyConfirmation(sale);
           sale.preCheckPending = !hasPreCheckAudio(lead.id);
           sale.updatedAt = nowIso();
           reopenedReview = true;
@@ -2561,7 +2628,7 @@ route('POST', '/api/sales/test', (req, res, body) => {
     date: todaySP(), group: '', quota: '', administradoraId: null,
     code: null, bidPercent: null, bidValue: null, netCredit: null, dm: null, entryValue: null,
     installmentOriginal: null, installmentReduced: null,
-    status: 'aprovada', isTest: true, preCheckPending: false,
+    status: 'aprovada', isTest: true, preCheckPending: false, assembly: emptyAssembly(),
     review: {
       by: user.id, at: nowIso(),
       reason: 'Venda de teste registrada pelo gestor para testar a Gamificação. Excluir depois do teste.',
@@ -2602,6 +2669,7 @@ route('POST', '/api/sales', (req, res, body) => {
     administradoraId: lead.administradoraId, code: null, bidPercent: null, bidValue: null, netCredit: null,
     dm: null, entryValue: null, installmentOriginal: null, installmentReduced: null,
     status: 'aguardando', review: null, preCheckPending: !hasPreCheckAudio(lead.id),
+    assembly: emptyAssembly(),
     createdAt: nowIso(), updatedAt: nowIso(),
   };
   if (sale.sellerId && !db.sellers.some((s) => s.id === sale.sellerId)) throw bad('Vendedor não encontrado.');
@@ -2658,6 +2726,7 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
     // A comissão dela é cancelada com motivo; nasce outra na reaprovação.
     sale.status = 'aguardando';
     sale.review = null;
+    resetAssemblyConfirmation(sale);
     sale.preCheckPending = !hasPreCheckAudio(sale.leadId);
     cancelCommissionForSale(sale,
       'Venda aprovada foi editada e voltou para conferência do administrativo.');
@@ -2707,6 +2776,9 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   if (sale.status !== 'aguardando') throw new HttpError(409, 'Esta venda não está aguardando revisão.');
   const decision = enumOr(body.decision, ['aprovada', 'devolvida'], null, 'Decisão');
   if (!decision) throw bad('Informe a decisão: aprovada ou devolvida.');
+  /* O administrativo seleciona o código na conferência: é ele que
+   * define a grade e lança a comissão automática no borderô. */
+  if (body.code !== undefined) sale.code = codeOrNull(body.code);
   const reason = capStr(body.reason, 2000, 'Motivo');
   if (decision === 'devolvida' && !reason) throw bad('Informe o motivo da devolução.');
   const raw = body.checklist && typeof body.checklist === 'object' ? body.checklist : {};
@@ -2725,9 +2797,18 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
       missing.push('comprovante de pagamento fixado');
     }
     if (!checklist.receipt) missing.push('comprovante de pagamento conferido');
+    if (!(sale.code >= 1 && sale.code <= 7)) {
+      missing.push('código da venda (Código 1 a 7) selecionado pelo administrativo');
+    }
     if (missing.length) {
       throw new HttpError(422, `Não dá para aprovar. Falta: ${missing.join(', ')}.`, missing);
     }
+  }
+  /* Assembleia pode já ser informada/confirmada na aprovação;
+   * sem confirmação, o borderô nasce aguardando assembleia. */
+  if (decision === 'aprovada'
+    && (body.assemblyDate !== undefined || body.assemblyConfirmed !== undefined)) {
+    applyAssembly(sale, body, user);
   }
   const before = decision === 'aprovada'
     ? celebrationSnapshot(str(sale.date).slice(0, 7) || todaySP().slice(0, 7)) : null;
@@ -2751,12 +2832,45 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   /* Comissão: nasce na aprovação; na devolução, cancela com o motivo
    * da devolução (histórico preservado, nada é apagado). */
   if (decision === 'aprovada') createCommissionForSale(sale, sale.review.at);
-  else cancelCommissionForSale(sale, `Venda devolvida pelo administrativo: ${reason}`);
+  else {
+    resetAssemblyConfirmation(sale);
+    cancelCommissionForSale(sale, `Venda devolvida pelo administrativo: ${reason}`);
+  }
   const celebration = decision === 'aprovada'
     ? recordCelebration(sale, before, originTabOf(req)) : null;
   saveDb();
   if (celebration) broadcastCelebration(celebration);
   return celebration ? { ...sale, celebration: publicCelebration(celebration) } : sale;
+});
+
+/** Etapa da assembleia: administrativo ou gestor confirma, com a
+ *  data, que a assembleia do grupo já passou e o cliente foi
+ *  checado. É isso que libera o borderô pronto para enviar; antes,
+ *  a parcela fica prevista/aguardando assembleia no borderô da
+ *  semana. Vendedor não confirma (403) e não vê valores. */
+route('POST', '/api/sales/:id/assembly', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'],
+    'Só gestor ou administrativo pode confirmar a assembleia.');
+  const sale = findOr404(db.sales, params.id, 'Venda');
+  if (sale.isTest) throw new HttpError(409, 'Venda de teste não tem assembleia nem borderô.');
+  if (sale.status !== 'aprovada') {
+    throw new HttpError(409,
+      'A assembleia só é confirmada depois que o administrativo aprova a venda com o código.');
+  }
+  applyAssembly(sale, {
+    assemblyDate: body.assemblyDate !== undefined ? body.assemblyDate : body.date,
+    assemblyConfirmed: body.assemblyConfirmed !== undefined
+      ? body.assemblyConfirmed : body.confirmed,
+  }, user);
+  sale.updatedAt = nowIso();
+  saveDb();
+  const assembly = assemblyOf(sale);
+  return {
+    ...sale, assembly,
+    assemblyConfirmed: assemblyConfirmed(sale),
+    borderoStatus: assemblyConfirmed(sale) ? 'pronto_para_enviar' : 'aguardando_assembleia',
+  };
 });
 
 // Levantamentos e atividades -------------------------------------------------
@@ -3487,6 +3601,21 @@ function borderoRow(c, inst) {
     isAdjustment: !!c.isAdjustment,
     adjustmentReason: c.adjustmentReason || '',
     manualAmount: !!c.manualAmount,
+    /* Lançamento automático: parcela já entra no borderô da
+     * semana na aprovação; pronta p/ enviar só após a assembleia
+     * confirmada. Ajuste manual do gestor não depende de assembleia. */
+    ...(() => {
+      const sale = db.sales.find((x) => x.id === c.saleId);
+      const assembly = sale ? assemblyOf(sale) : emptyAssembly();
+      const confirmed = c.isAdjustment ? true : assemblyConfirmed(sale);
+      return {
+        assemblyDate: assembly.date,
+        assemblyConfirmed: confirmed,
+        assemblyConfirmedAt: assembly.confirmedAt,
+        assemblyConfirmedByName: assembly.confirmedByName,
+        borderoStatus: confirmed ? 'pronto_para_enviar' : 'aguardando_assembleia',
+      };
+    })(),
   };
 }
 function borderoFilter(query) {
@@ -3586,7 +3715,8 @@ function borderoFingerprint(f, rows, semValor) {
       r.group, r.quota, r.code, r.cardTotal, r.baseValue, r.percent,
       r.totalPercent, r.grossAmount, r.taxPercent, r.taxAmount,
       r.netAmount, r.sellerAmount, r.installmentStatus, r.dueDate,
-      r.anticipated ? 1 : 0]),
+      r.anticipated ? 1 : 0, r.assemblyDate || '',
+      r.assemblyConfirmed ? 1 : 0]),
     semValor: semValor.map((c) => c.id).sort(),
   };
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
@@ -3612,6 +3742,14 @@ function borderoChecklist(f, rows, semValor) {
     naoAprovadas.length
       ? `Venda não aprovada/de teste no borderô: ${names(naoAprovadas)}.`
       : 'Todas as vendas estão aprovadas (venda de teste fora).');
+  const aguardandoAssembleia = rows.filter((r) => !r.assemblyConfirmed);
+  add('assembleia', 'Assembleia confirmada (cliente checado)',
+    aguardandoAssembleia.length === 0,
+    aguardandoAssembleia.length
+      ? `Aguardando assembleia: ${names(aguardandoAssembleia)}. `
+        + 'A parcela já lançou automática no borderô da semana como prevista; '
+        + 'confirme a data da assembleia no Administrativo para ficar pronta para enviar.'
+      : 'Todas as vendas já passaram pela assembleia confirmada: borderô pronto para enviar.');
   const semCodigo = rows.filter((r) => !(r.code >= 1 && r.code <= 7));
   add('codigo', 'Código 1–7 em todas as parcelas', semCodigo.length === 0,
     semCodigo.length ? `Sem código válido: ${names(semCodigo)}. Edite a venda e informe o código.`
@@ -3820,6 +3958,11 @@ route('GET', '/api/bordero', (req, res, body, params, query) => {
       pagasTax: sumRows(byInst('paga'), 'taxAmount'),
       pagasNet: sumRows(byInst('paga'), 'netAmount'),
       pagasCount: byInst('paga').length,
+      aguardandoAssembleiaCount: rows.filter((r) => !r.assemblyConfirmed).length,
+      aguardandoAssembleiaNet: sumRows(
+        rows.filter((r) => !r.assemblyConfirmed), 'netAmount'),
+      prontosCount: rows.filter((r) => r.assemblyConfirmed).length,
+      prontosNet: sumRows(rows.filter((r) => r.assemblyConfirmed), 'netAmount'),
     },
   };
 });

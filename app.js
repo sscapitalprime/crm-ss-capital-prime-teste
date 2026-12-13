@@ -73,10 +73,34 @@ const TAB_SUB = {
   equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio."
 };
 
+let shellSignature = null; /* estrutura (banner/menu/sessão) já montada */
+/* Listas grandes renderizam 60 cartões por vez ("Mostrar mais"):
+   gerar/parsear milhares de cartões de uma vez travava a troca de
+   aba. Filtro/busca continuam valendo sobre a base inteira. */
+const LIST_PAGE = 60;
+const listLimits = {};
+function pagedSlice(key, signature, items) {
+  const cur = listLimits[key];
+  const limit = cur && cur.signature === signature ? cur.limit : LIST_PAGE;
+  listLimits[key] = { signature, limit };
+  return items.slice(0, limit);
+}
+function showMoreHtml(key, total) {
+  const cur = listLimits[key];
+  if (!cur || total <= cur.limit) return "";
+  return `<div style="text-align:center;margin:16px 0"><button class="btn btn-ghost" data-action="show-more" data-list="${esc(key)}">Mostrar mais (${fmtNum(cur.limit)} de ${fmtNum(total)})</button></div>`;
+}
+
 /* ---------- Estado global ---------- */
 /* "Hoje" sempre no fuso de Brasília (America/Sao_Paulo), nunca em UTC. */
+const TODAY_SP_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
+let todaySpCache = { at: 0, value: "" };
 function todaySP() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  /* Chamado em loops de lista: formatador e valor em cache (30 s). */
+  const now = Date.now();
+  if (now - todaySpCache.at < 30000 && todaySpCache.value) return todaySpCache.value;
+  todaySpCache = { at: now, value: TODAY_SP_FMT.format(new Date(now)) };
+  return todaySpCache.value;
 }
 const S = {
   user: null, data: null, tab: "painel",
@@ -116,22 +140,30 @@ function fitMoneyStyle(v, maxPx, insetPx, black) {
   }
   return `style="font-size:min(${maxPx}px,calc((100cqi - ${insetPx}px) / ${em.toFixed(2)}))"`;
 }
-const fmtNum = (v) => new Intl.NumberFormat("pt-BR").format(Number(v) || 0);
+const NUM_FMT = new Intl.NumberFormat("pt-BR");
+const fmtNum = (v) => NUM_FMT.format(Number(v) || 0);
+const DATE_FMT = new Intl.DateTimeFormat("pt-BR");
+const DATE_SP_FMT = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" });
+const TIME_SP_FMT = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+const MONTH_FMT = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" });
+const monthLabelCache = new Map();
 function fmtDate(iso) {
   if (!iso) return "—";
   const d = new Date(String(iso).length <= 10 ? iso + "T12:00:00" : iso);
-  return isNaN(d) ? "—" : d.toLocaleDateString("pt-BR");
+  return isNaN(d) ? "—" : DATE_FMT.format(d);
 }
 function fmtDateTime(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
-  const tz = { timeZone: "America/Sao_Paulo" };
-  return isNaN(d) ? "—" : d.toLocaleDateString("pt-BR", tz) + " às " + d.toLocaleTimeString("pt-BR", Object.assign({ hour: "2-digit", minute: "2-digit" }, tz));
+  return isNaN(d) ? "—" : DATE_SP_FMT.format(d) + " às " + TIME_SP_FMT.format(d);
 }
 function monthLabel(ym) {
+  if (monthLabelCache.has(ym)) return monthLabelCache.get(ym);
   const [y, m] = ym.split("-").map(Number);
-  const label = new Date(y, m - 1, 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
-  return label.charAt(0).toUpperCase() + label.slice(1); /* "Dezembro de 2026", só a 1ª letra */
+  const label = MONTH_FMT.format(new Date(y, m - 1, 1));
+  const out = label.charAt(0).toUpperCase() + label.slice(1); /* "Dezembro de 2026", só a 1ª letra */
+  monthLabelCache.set(ym, out);
+  return out;
 }
 /* Plural de verdade: plural(1, "venda", "vendas") → "1 venda". */
 const plural = (n, one, many) => fmtNum(n) + " " + (Number(n) === 1 ? one : many);
@@ -160,16 +192,31 @@ function weekStartMonday(dateStr) {
   const dow = d.getUTCDay();
   return addDaysStr(dateStr, dow === 0 ? -6 : 1 - dow);
 }
+const weekLabelCache = new Map();
 const weekLabel = (dateStr) => {
-  const start = weekStartMonday(dateStr || todaySP());
-  return "Semana de " + fmtDate(start) + " a " + fmtDate(addDaysStr(start, 6));
+  const key = dateStr || todaySP();
+  if (weekLabelCache.has(key)) return weekLabelCache.get(key);
+  const start = weekStartMonday(key);
+  const out = "Semana de " + fmtDate(start) + " a " + fmtDate(addDaysStr(start, 6));
+  if (weekLabelCache.size > 256) weekLabelCache.clear();
+  weekLabelCache.set(key, out);
+  return out;
 };
+const weekBoundsCache = new Map();
 function dateInPeriod(dateStr, period, week) {
   if (period === "todos") return true;
   if (!dateStr) return false;
   if (period === "semana") {
-    const start = weekStartMonday(week || todaySP());
-    return dateStr >= start && dateStr <= addDaysStr(start, 6);
+    /* Limites calculados uma vez por semana, não por parcela/comissão. */
+    const key = week || todaySP();
+    let bounds = weekBoundsCache.get(key);
+    if (!bounds) {
+      const start = weekStartMonday(key);
+      bounds = [start, addDaysStr(start, 6)];
+      if (weekBoundsCache.size > 64) weekBoundsCache.clear();
+      weekBoundsCache.set(key, bounds);
+    }
+    return dateStr >= bounds[0] && dateStr <= bounds[1];
   }
   return String(dateStr).slice(0, 7) === S.month;
 }
@@ -1061,11 +1108,35 @@ function disconnectLive(resetBackoff) {
 
 /* ---------- Ajudantes de dados ---------- */
 const D = () => S.data;
-const sellerById = (id) => (D().sellers || []).find((s) => s.id === id) || null;
-const teamById = (id) => (D().teams || []).find((t) => t.id === id) || null;
-const leadById = (id) => (D().leads || []).find((l) => l.id === id) || null;
-const saleById = (id) => (D().sales || []).find((s) => s.id === id) || null;
-const admById = (id) => (D().administradoras || []).find((a) => a.id === id) || null;
+/* Índices do estado atual: montar uma vez por /api/state e reusar em
+   todas as listas (antes cada cartão varria sellers/leads/documents
+   inteiros — com a base crescendo, a troca de aba travava). */
+let dataIndexCache = { data: null, index: null };
+function dataIndex() {
+  const d = D();
+  if (!d) return { sellers: new Map(), teams: new Map(), leads: new Map(), sales: new Map(), adms: new Map(), docsByLead: new Map(), activityCount: new Map() };
+  if (dataIndexCache.data === d) return dataIndexCache.index;
+  const byId = (rows) => new Map((rows || []).map((r) => [r.id, r]));
+  const docsByLead = new Map();
+  for (const doc of d.documents || []) {
+    let perLead = docsByLead.get(doc.leadId);
+    if (!perLead) { perLead = new Map(); docsByLead.set(doc.leadId, perLead); }
+    if (!perLead.has(doc.category)) perLead.set(doc.category, doc);
+  }
+  const activityCount = new Map();
+  for (const a of d.activities || []) if (a.leadId) activityCount.set(a.leadId, (activityCount.get(a.leadId) || 0) + 1);
+  const index = {
+    sellers: byId(d.sellers), teams: byId(d.teams), leads: byId(d.leads),
+    sales: byId(d.sales), adms: byId(d.administradoras), docsByLead, activityCount,
+  };
+  dataIndexCache = { data: d, index };
+  return index;
+}
+const sellerById = (id) => dataIndex().sellers.get(id) || null;
+const teamById = (id) => dataIndex().teams.get(id) || null;
+const leadById = (id) => dataIndex().leads.get(id) || null;
+const saleById = (id) => dataIndex().sales.get(id) || null;
+const admById = (id) => dataIndex().adms.get(id) || null;
 const sellerName = (id) => { const s = sellerById(id); return s ? s.name : "—"; };
 const isGestor = () => S.user && S.user.role === "gestor";
 const isAdmin = () => S.user && S.user.role === "administrativo";
@@ -1153,8 +1224,8 @@ const DOC_CATEGORIES = [
 ];
 const DOC_MAX_BYTES = 8 * 1024 * 1024;
 const AUDIO_MAX_BYTES = 16 * 1024 * 1024;
-const docsOfLead = (leadId) => (D().documents || []).filter((d) => d.leadId === leadId);
-const docOf = (leadId, key) => docsOfLead(leadId).find((d) => d.category === key) || null;
+const docsOfLead = (leadId) => { const m = dataIndex().docsByLead.get(leadId); return m ? [...m.values()] : []; };
+const docOf = (leadId, key) => { const m = dataIndex().docsByLead.get(leadId); return (m && m.get(key)) || null; };
 const missingRequiredDocs = (leadId) => DOC_CATEGORIES
   .filter((c) => c.required && !docOf(leadId, c.key));
 function canUploadDocs(lead) {
@@ -1501,6 +1572,7 @@ function bannerHtml(user) {
 }
 /* ---------- Telas de acesso: setup e login ---------- */
 function renderAuth(isSetup) {
+  shellSignature = null;
   $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">
     ${bannerHtml(null)}
     <main class="auth-card">
@@ -1576,6 +1648,33 @@ function renderApp() {
   /* Menu lateral no notebook (recolhível, preferência do aparelho);
      no celular a mesma navegação vira a barra fixa embaixo. */
   const sidebarCollapsed = prefGet("ss-sidebar") === "collapsed";
+  const photo = userPhoto(u) || "";
+  const signature = [u.id, u.name, u.email, u.role, photo.length, photo.slice(-32),
+    sidebarCollapsed, pendingPre.length, isGestor()].join("|");
+  const screenEl = $("#screen");
+  if (screenEl && shellSignature === signature) {
+    /* Caminho rápido (troca de aba/filtro): banner, menu lateral e
+       faixa de sessão ficam intactos; só título, aba ativa e o miolo
+       mudam. Visual idêntico, sem repintar a estrutura inteira. */
+    $$(".tab[data-tab]").forEach((btn) => {
+      const active = btn.dataset.tab === S.tab;
+      btn.classList.toggle("active", active);
+      if (active) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    });
+    const titleEl = $(".screen-title"), subEl = $(".screen-sub"), monthEl = $(".month-label");
+    if (titleEl) titleEl.textContent = tabLabel;
+    if (subEl) subEl.textContent = TAB_SUB[S.tab] || "";
+    if (monthEl) monthEl.textContent = monthLabel(S.month);
+    screenEl.innerHTML = renderScreen();
+    bindScreen();
+    if (tvMode) renderTvSlide();
+    if (S.tab !== "bordero") scheduleBorderoPrefetch();
+    const activeTabFast = $(".tab.active");
+    if (activeTabFast && window.innerWidth <= 760) activeTabFast.scrollIntoView({ inline: "center", block: "nearest" });
+    return;
+  }
+  shellSignature = signature;
   $("#app").innerHTML = `<div class="wrap app-wrap${sidebarCollapsed ? " sidebar-collapsed" : ""}">
     <aside class="sidebar" aria-label="Menu do CRM">
       <div class="sidebar-brand">
@@ -1630,6 +1729,7 @@ function renderApp() {
   bindScreen();
   if (tvMode) renderTvSlide(); /* dados novos (festa ao vivo) refletem na TV */
   preloadCelebrationSounds(); /* logado: deixa aplausos/fogos prontos p/ comemorar */
+  if (S.tab !== "bordero") scheduleBorderoPrefetch();
   const activeTab = $(".tab.active");
   if (activeTab && window.innerWidth <= 760) activeTab.scrollIntoView({ inline: "center", block: "nearest" });
 }
@@ -1649,7 +1749,8 @@ function renderScreen() {
   }
 }
 const pct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
-const fmtPct = (v) => (Number(v) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%";
+const PCT_FMT = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
+const fmtPct = (v) => PCT_FMT.format(Number(v) || 0) + "%";
 
 /* ============================================================
    DASHBOARD CINEMATOGRÁFICO + CORRIDA DA META
@@ -2638,7 +2739,7 @@ function viewLeads() {
     <span class="spacer"></span>
     ${canWrite() ? `<button class="btn btn-gold" data-action="new-lead">Novo lead</button>` : ""}
   </div>
-  ${leads.length ? `<div class="grid grid-2">${leads.map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>`
+  ${leads.length ? `<div class="grid grid-2">${pagedSlice("leads", [S.leadSearch, S.leadStage, S.leadSegment, S.leadSeller].join("|"), leads).map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>${showMoreHtml("leads", leads.length)}`
     : (d.leads || []).length
       ? emptyState("Nenhum lead com esses filtros", "Ajuste a busca ou limpe os filtros para ver os demais leads.", "busca",
           `<button class="btn btn-gold btn-sm" data-action="clear-lead-filters">Limpar filtros</button>`)
@@ -2647,7 +2748,8 @@ function viewLeads() {
 }
 function leadCardHtml(l, prePending) {
   const adm = l.administradoraId ? admById(l.administradoraId) : null;
-  const activityCount = (D().activities || []).filter((a) => a.leadId === l.id).length;
+  const activityCount = dataIndex().activityCount.get(l.id) || 0;
+  const missingDocs = missingRequiredDocs(l.id);
   const msg = `Olá, ${String(l.name || "").split(" ")[0]}! Aqui é da SS Capital Prime. Podemos conversar sobre o seu consórcio?`;
   return `<article class="record">
     <div class="record-head">${avatarHtml({ name: l.name }, "md")}
@@ -2664,8 +2766,8 @@ function leadCardHtml(l, prePending) {
       ${adm ? `<span class="badge badge-gray">${esc(adm.name)}</span>` : ""}
       ${l.group || l.quota ? `<span class="badge badge-dark">Grupo ${esc(l.group || "—")} · Cota ${esc(l.quota || "—")}</span>` : ""}
       ${prePending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : ""}
-      ${missingRequiredDocs(l.id).length
-        ? `<span class="badge badge-bad">Documentos ${fmtNum(4 - missingRequiredDocs(l.id).length)}/4</span>`
+      ${missingDocs.length
+        ? `<span class="badge badge-bad">Documentos ${fmtNum(4 - missingDocs.length)}/4</span>`
         : `<span class="badge badge-ok">✓ Documentos 4/4</span>`}
       ${l.nextContact ? `<span class="badge badge-gray">Retorno: ${fmtDate(l.nextContact)}</span>` : ""}
       <span class="badge badge-gray">${icon("atividades")} ${plural(activityCount, "atividade", "atividades")}</span>
@@ -2759,7 +2861,7 @@ function viewRetornos() {
   return groups.map(([title, ids, badge, hint]) => `
     <h2 class="section-title">${esc(title)} <span class="badge ${badge}">${fmtNum(ids.length)}</span></h2>
     ${ids.length ? `<p class="muted small" style="margin:-4px 0 12px 18px">${esc(hint)}</p>
-    <div class="grid grid-2">${ids.map((id) => leadById(id)).filter(Boolean).map(followUpCardHtml).join("")}</div>`
+    <div class="grid grid-2">${pagedSlice("retornos-" + title, title, ids).map((id) => leadById(id)).filter(Boolean).map(followUpCardHtml).join("")}</div>${showMoreHtml("retornos-" + title, ids.length)}`
       : `<p class="muted small" style="margin:-6px 0 4px 18px">Nenhum lead neste grupo agora.</p>`}`).join("");
 }
 function followUpCardHtml(l) {
@@ -2813,7 +2915,7 @@ function viewLevantamento() {
     <span class="badge badge-warn">${fmtNum(withoutGuarantor)} sem fiador</span>
     ${withRestriction ? `<span class="badge badge-bad">${fmtNum(withRestriction)} com restrição</span>` : ""}` : ""}
     ${canWrite() ? `<button class="btn btn-gold" data-action="new-survey">Novo levantamento</button>` : ""}</div>
-  ${surveys.length ? `<div class="grid grid-2">${surveys.map(surveyCardHtml).join("")}</div>`
+  ${surveys.length ? `<div class="grid grid-2">${pagedSlice("levantamento", "", surveys).map(surveyCardHtml).join("")}</div>${showMoreHtml("levantamento", surveys.length)}`
     : emptyState("Nenhum levantamento ainda", canWrite() ? "Faça o primeiro levantamento de necessidade para entender o cliente antes da proposta." : "Ainda não há levantamentos registrados. O administrativo acompanha por aqui, em leitura; quem registra são os vendedores e o gestor.", "levantamento",
         canWrite() ? ctaAction("new-survey", "+ Novo levantamento") : "")}`;
 }
@@ -2964,7 +3066,7 @@ function viewVendas() {
   </div>
   ${sales.some((s) => s.isTest) ? `<div class="test-sale-warning" role="alert">⚠ Há venda de teste nesta lista, contando na Gamificação só para o teste. Exclua a venda de teste quando terminar — ela não é resultado real.</div>` : ""}
   <p class="muted small" style="margin:0 0 16px">Toda venda nasce <strong>aguardando conferência do administrativo</strong> e só entra na Gamificação, no ranking e nas metas depois de aprovada. Para aprovar, são obrigatórios: <strong>documentação conferida, pagamento conferido e comprovante de pagamento conferido</strong>. A pré-checagem pode chegar depois (2 a 4 dias após o contrato): a venda pode ser aprovada sem o áudio, mas o alerta continua até ele ser fixado.</p>
-  ${sales.length ? `<div class="grid grid-2">${sales.map((s) => saleCardHtml(s)).join("")}</div>`
+  ${sales.length ? `<div class="grid grid-2">${pagedSlice("vendas", S.month, sales).map((s) => saleCardHtml(s)).join("")}</div>${showMoreHtml("vendas", sales.length)}`
     : emptyState("Nenhuma venda registrada ainda", canWrite() ? "Feche a primeira venda: ela vai para a conferência do administrativo e, aprovada, entra no pódio." : "Ainda não há vendas registradas. Quando um vendedor fechar, a venda aparece aqui e na fila de conferência do administrativo.", "vendas",
         canWrite() ? ctaAction("new-sale", "Fechamento ganho") : "")}`;
 }
@@ -3183,7 +3285,7 @@ function viewAdministrativo() {
     <div class="admin-stat warn"><span class="admin-stat-num">${fmtNum(awaitingAssembly.length)}</span><span class="admin-stat-label">Aguardando assembleia</span></div>
   </div>
   <h2 class="section-title">Fila aguardando conferência <span class="badge badge-warn">${fmtNum(queue.length)}</span></h2>
-  ${queue.length ? `<div class="grid grid-2">${queue.map((sale) => `
+  ${queue.length ? `<div class="grid grid-2">${pagedSlice("admin-fila", "", queue).map((sale) => `
       <div>${saleCardHtml(sale, { actions: false })}
       <div class="record-actions" style="margin-top:10px">
         ${sale.leadId ? `<button class="btn btn-royal" data-action="docs-sale" data-id="${esc(sale.id)}">Documentos</button>
@@ -3191,22 +3293,22 @@ function viewAdministrativo() {
         ${canReview()
           ? `<button class="btn btn-gold" data-action="review-sale" data-id="${esc(sale.id)}">Conferir e decidir</button>`
           : `<span class="badge badge-gray">Aguardando o administrativo conferir</span>`}
-      </div></div>`).join("")}</div>`
+      </div></div>`).join("")}</div>${showMoreHtml("admin-fila", queue.length)}`
     : `<div class="card empty-card">${emptyState("Fila em dia",
         "Nenhuma venda aguardando conferência agora. Quando um vendedor fechar uma venda, ela aparece aqui: para aprovar, confira a documentação, o pagamento e o comprovante (obrigatórios); a pré-checagem pode chegar depois, com o alerta ativo até o áudio ser fixado.",
         "check", ctaTab("gamificacao", "Ver a Gamificação"))}</div>`}
   ${returned.length ? `<h2 class="section-title">Devolvidas aguardando correção <span class="badge badge-bad">${fmtNum(returned.length)}</span></h2>
     <p class="muted small" style="margin:-4px 0 12px 18px">Voltaram ao vendedor com o motivo. Corrigidas e reenviadas, elas retornam para a fila de conferência.</p>
-    <div class="grid grid-2">${returned.map((s) => saleCardHtml(s)).join("")}</div>` : ""}
+    <div class="grid grid-2">${pagedSlice("admin-devolvidas", "", returned).map((s) => saleCardHtml(s)).join("")}</div>${showMoreHtml("admin-devolvidas", returned.length)}` : ""}
   ${awaitingAssembly.length ? `<h2 class="section-title">Aguardando assembleia <span class="badge badge-warn">${fmtNum(awaitingAssembly.length)}</span></h2>
     <p class="muted small" style="margin:-4px 0 12px 18px">Já lançaram automáticas no borderô da semana como previstas. Quando o cliente for checado e a assembleia passar, confirme a data aqui: aí o borderô fica pronto para enviar.</p>
-    <div class="grid grid-2">${awaitingAssembly.map((sale) => `
+    <div class="grid grid-2">${pagedSlice("admin-assembleia", "", awaitingAssembly).map((sale) => `
       <div>${saleCardHtml(sale, { actions: false })}
       <div class="record-actions" style="margin-top:10px">
         ${canReview()
           ? `<button class="btn btn-gold" data-action="assembly-sale" data-id="${esc(sale.id)}">Confirmar assembleia</button>`
           : `<span class="badge badge-gray">Aguardando o administrativo confirmar</span>`}
-      </div></div>`).join("")}</div>` : ""}
+      </div></div>`).join("")}</div>${showMoreHtml("admin-assembleia", awaitingAssembly.length)}` : ""}
   <h2 class="section-title">Decisões recentes</h2>
   ${decided.length ? `<div class="grid grid-2">${decided.map((s) => saleCardHtml(s, { actions: false })).join("")}</div>`
     : emptyState("Nenhuma decisão ainda", "Quando o administrativo aprovar ou devolver a primeira venda, a decisão aparece aqui com o histórico.", "administrativo", ctaTab("vendas", "Ver as vendas"))}`;
@@ -3796,10 +3898,9 @@ const INSTALLMENT_STATUS = {
   cancelada: ["Cancelada", "badge-bad"]
 };
 const COMMISSION_BASE_LABEL = { total: "Carta total", liquida: "Carta líquida" };
-const fmtPercent = (v) => v == null ? "—"
-  : (Number(v) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 }) + "%";
-const percentInputValue = (v) => v == null ? ""
-  : (Number(v) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+const PERCENT_FMT = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 4 });
+const fmtPercent = (v) => v == null ? "—" : PERCENT_FMT.format(Number(v) || 0) + "%";
+const percentInputValue = (v) => v == null ? "" : PERCENT_FMT.format(Number(v) || 0);
 function parsePercent(text) {
   const raw = String(text || "").trim().replace(/%/g, "").trim();
   if (!raw) return null;
@@ -4347,7 +4448,7 @@ function viewComissoes() {
       </div>`;
     }).join("")}
   </section>` : ""}
-  ${listed.length ? `<div class="grid grid-2" style="margin-top:16px">${listed.map(commissionCardHtml).join("")}</div>`
+  ${listed.length ? `<div class="grid grid-2" style="margin-top:16px">${pagedSlice("comissoes", [S.comPeriod, S.comWeek, S.comSeller, S.comTeam, S.comAdm, S.comCode, S.comStatus, S.month].join("|"), listed).map(commissionCardHtml).join("")}</div>${showMoreHtml("comissoes", listed.length)}`
     : all.length
       ? emptyState("Nenhuma comissão com esses filtros", "Ajuste o mês ou limpe os filtros para ver as demais comissões.", "comissoes",
           `<button class="btn btn-gold btn-sm" data-action="clear-commission-filters">Limpar filtros</button>`)
@@ -4383,9 +4484,10 @@ function borderoQueryString() {
 }
 function folhaSellerId() {
   const sellers = D().sellers || [];
-  if (S.paySeller && sellers.some((s) => s.id === S.paySeller)) return S.paySeller;
-  const withPayable = sellers.find((s) => (D().commissions || [])
-    .some((c) => c.sellerId === s.id && c.status === "recebida"));
+  if (S.paySeller && dataIndex().sellers.has(S.paySeller)) return S.paySeller;
+  const payable = new Set();
+  for (const c of D().commissions || []) if (c.status === "recebida") payable.add(c.sellerId);
+  const withPayable = sellers.find((s) => payable.has(s.id));
   return (withPayable || sellers[0] || {}).id || "";
 }
 function folhaQueryString() {
@@ -4395,6 +4497,18 @@ function folhaQueryString() {
   return q.toString();
 }
 let borderoLoading = false;
+let borderoPrefetchTimer = null;
+function scheduleBorderoPrefetch() {
+  /* Gestor: aquece borderô/folha em segundo plano depois de renderizar,
+     para a troca para a aba Borderô não esperar 3 chamadas ao servidor
+     (no link de teste gratuito isso era a travada percebida). */
+  if (!isGestor() || borderoLoading || borderoPrefetchTimer) return;
+  if (S.borderoKey === borderoQueryString() && S.folhaKey === folhaQueryString()
+    && S.payrollKey === S.payrollMonth && S.borderoData && S.folhaData && S.payrollData) return;
+  const run = () => { borderoPrefetchTimer = null; ensureBorderoData(); };
+  borderoPrefetchTimer = typeof requestIdleCallback === "function"
+    ? requestIdleCallback(run, { timeout: 1500 }) : setTimeout(run, 600);
+}
 function ensureBorderoData() {
   if (!isGestor() || borderoLoading) return;
   const bKey = borderoQueryString(), fKey = folhaQueryString(), pKey = S.payrollMonth;
@@ -5442,6 +5556,12 @@ function bindScreen() {
         case "tab":
           S.tab = (el.dataset.tab === "bordero" || el.dataset.tab === "comissoes") && !isGestor() ? "painel" : el.dataset.tab;
           renderApp(); window.scrollTo({ top: 0 }); break;
+        case "show-more": {
+          const cur = listLimits[el.dataset.list];
+          if (cur) cur.limit += LIST_PAGE;
+          renderApp();
+          break;
+        }
         case "toggle-sidebar": {
           const collapsed = prefGet("ss-sidebar") !== "collapsed";
           prefSet("ss-sidebar", collapsed ? "collapsed" : "expanded");
@@ -5782,7 +5902,8 @@ function bindScreen() {
   });
   /* Troca de foto do usuário logado (faixa de sessão). */
   const myPhotoInput = $("#my-photo-input", app);
-  if (myPhotoInput) {
+  if (myPhotoInput && !myPhotoInput.dataset.boundPhoto) {
+    myPhotoInput.dataset.boundPhoto = "1";
     myPhotoInput.addEventListener("change", () => {
       const file = myPhotoInput.files && myPhotoInput.files[0];
       myPhotoInput.value = "";

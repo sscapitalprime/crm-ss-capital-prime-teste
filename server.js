@@ -1549,8 +1549,9 @@ function totalsBySeller(sales) {
  * todos os usuários com o CRM aberto recebem na hora via Server-Sent
  * Events: conexão HTTP comum, zero dependências, leve no Render
  * gratuito (heartbeat de 25 s segura o proxy) e reconexão automática
- * do navegador com Last-Event-ID. O evento leva SÓ nome do vendedor,
- * valor e equipe (+ tipo/detalhe do ranking) — nunca cliente/CPF.
+ * do navegador com Last-Event-ID. O evento leva SÓ nome e foto
+ * cadastrada do vendedor, valor e equipe (+ tipo/detalhe do
+ * ranking) — nunca cliente/CPF.
  * Cursor: /api/state entrega live.celebrationSeq; ao conectar, o
  * cliente pede só eventos depois dele, então atualizar a página não
  * repete festa antiga. A aba que registrou/aprovou é excluída do
@@ -1652,12 +1653,24 @@ function celebrationKind(before, sale) {
   return { kind: 'sale', ...race('sale'), detail: overtook && raceAfter
     ? `🏎️ Ultrapassagem na Corrida da Meta: ${sellerName} agora é o ${raceAfter}º da pista!` : '' };
 }
-const publicCelebration = (e) => ({
-  id: e.id, kind: e.kind, detail: e.detail, sellerName: e.sellerName,
-  teamName: e.teamName, value: e.value, isTest: !!e.isTest, at: e.at,
-  raceSound: e.raceSound || (e.kind === 'sale' ? 'launch' : 'start'),
-  overtook: !!e.overtook, racePosition: e.racePosition || null,
-});
+const publicCelebration = (e) => {
+  /* Foto real cadastrada do vendedor p/ o cartão da festa (pedido do
+     Flavio em 2026-12-13): resolvida na hora a partir do cadastro,
+     sem guardar a imagem dentro do evento (o banco não incha e a
+     foto é sempre a atual). A foto já vai no /api/state p/ todos os
+     logados (ranking); nunca cliente/CPF. Sem foto: null e o cartão
+     mostra as iniciais elegantes. */
+  const seller = e.sellerId
+    ? db.sellers.find((x) => x.id === e.sellerId) || null : null;
+  return {
+    id: e.id, kind: e.kind, detail: e.detail, sellerName: e.sellerName,
+    sellerId: e.sellerId || null,
+    sellerPhoto: seller && seller.photo ? seller.photo : null,
+    teamName: e.teamName, value: e.value, isTest: !!e.isTest, at: e.at,
+    raceSound: e.raceSound || (e.kind === 'sale' ? 'launch' : 'start'),
+    overtook: !!e.overtook, racePosition: e.racePosition || null,
+  };
+};
 function recordCelebration(sale, before, originTab) {
   const seller = db.sellers.find((x) => x.id === sale.sellerId) || null;
   const team = seller && seller.teamId
@@ -1666,6 +1679,7 @@ function recordCelebration(sale, before, originTab) {
   db.celebrationSeq += 1;
   const event = {
     id: db.celebrationSeq, kind, detail, raceSound, overtook, racePosition,
+    sellerId: sale.sellerId || null,
     sellerName: seller ? seller.name : 'Vendedor',
     teamName: team ? team.name : '',
     value: numOr(sale.value, 0), isTest: !!sale.isTest,

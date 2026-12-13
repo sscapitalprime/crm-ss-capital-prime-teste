@@ -849,6 +849,24 @@ function nextCelebrationMessage() {
   try { localStorage.setItem(CELEBRATION_MSG_KEY, String(picked.index)); } catch { /* idem */ }
   return picked.message;
 }
+/* Retrato do campeão da festa (pedido do Flavio em 2026-12-13):
+   foto real cadastrada do vendedor GRANDE em moldura dourada, coroa
+   em cima, louros em volta e troféu levantado no canto — aparece no
+   cartão em todas as telas online e por cima do Modo TV. Sem foto
+   cadastrada, as iniciais elegantes ocupam a mesma moldura. */
+function celebrationHeroHtml(opts) {
+  const seller = opts.sellerId ? sellerById(opts.sellerId) : null;
+  const photo = opts.sellerPhoto || (seller && seller.photo) || null;
+  const name = opts.sellerName || (seller && seller.name) || "Vendedor";
+  return `<div class="celebration-hero" aria-hidden="true">
+    <span class="celebration-hero-crown">${crownSvg("celebration-crown")}</span>
+    <span class="celebration-hero-laurel">${laurelSvg("gold")}</span>
+    <span class="celebration-hero-frame">${photo
+      ? `<img src="${esc(photo)}" alt="">`
+      : `<span class="celebration-hero-initials">${esc(initials(name))}</span>`}</span>
+    <span class="celebration-hero-trophy">${trophySvg("gold")}</span>
+  </div>`;
+}
 /* Cartão de parabéns da comemoração (venda aprovada / venda de teste).
    kind: "sale" | "goal" (bateu meta) | "first" (assumiu o 1º lugar). */
 function celebrationCard(opts) {
@@ -874,7 +892,8 @@ function celebrationCard(opts) {
       <p>${msg.type === "versiculo" ? `“${esc(msgText)}”` : esc(msgText)}</p>
       ${msg.ref ? `<cite>— ${esc(msg.ref)}</cite>` : ""}
     </blockquote>
-    <p class="celebration-text" id="celebration-text"><strong>${esc(opts.sellerName || "Vendedor")}</strong> fechou uma venda de
+    ${celebrationHeroHtml(opts)}
+    <p class="celebration-text" id="celebration-text"><strong class="celebration-seller">${esc(opts.sellerName || "Vendedor")}</strong> fechou uma venda de
       <strong class="celebration-value">${fmtMoney(opts.value)}</strong>${opts.teamName ? ` pela equipe <strong>${esc(opts.teamName)}</strong>` : ""}!</p>
     ${opts.detail ? `<p class="celebration-detail">${esc(opts.detail)}</p>` : ""}
     ${opts.isTest ? `<p class="celebration-test-note">Isto é só um teste da Gamificação. Exclua a venda de teste depois, na aba Vendas.</p>` : ""}
@@ -1092,6 +1111,7 @@ function connectLive() {
     enqueueCelebration({
       eventId: data.id, kind: data.kind, detail: data.detail,
       isTest: !!data.isTest, sellerName: data.sellerName,
+      sellerId: data.sellerId || null, sellerPhoto: data.sellerPhoto || null,
       teamName: data.teamName, value: data.value, remote: true,
       raceSound: data.raceSound, overtook: !!data.overtook,
     });
@@ -2098,7 +2118,18 @@ function top3PosterHtml(opts) {
     { cls: "second", metal: "silver", pos: "2º", place: "2º lugar" },
     { cls: "third", metal: "bronze", pos: "3º", place: "3º lugar" }
   ];
-  const medalHtml = (m) => `<div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque"><span class="podium-pos">${m.pos}</span><span class="podium-stars" aria-hidden="true">★★★</span></div></div>`;
+  /* Foto real do vendedor dentro da medalha (louros em volta), com a
+     posição em selo embaixo — Gamificação e Modo TV mostram quem é o
+     campeão sem crescer o cartão nem esconder o nome. Sem foto,
+     iniciais elegantes; lugar aberto mantém a placa do número. */
+  const medalHtml = (m, r) => {
+    const seller = r && r.sellerId ? sellerById(r.sellerId) : null;
+    const photo = seller && seller.photo ? seller.photo : null;
+    if (!r) return `<div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque"><span class="podium-pos">${m.pos}</span><span class="podium-stars" aria-hidden="true">★★★</span></div></div>`;
+    return `<div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque podium-plaque-photo">${photo
+      ? `<img src="${esc(photo)}" alt="Foto de ${esc(r.name)}">`
+      : `<span class="podium-initials" aria-hidden="true">${esc(initials(r.name))}</span>`}<span class="podium-pos-badge">${m.pos}</span></div></div>`;
+  };
   const ghostCard = (m) => `<div class="podium-card ghost ${m.cls}">
       ${medalHtml(m)}
       <div class="podium-name">Lugar aberto</div>
@@ -2119,7 +2150,7 @@ function top3PosterHtml(opts) {
       r.goal > 0 && r.goalPct >= 100 ? `<span class="badge badge-goal">✓ Bateu a meta</span>` : ""
     ].join("");
     return `<article class="podium-card ${m.cls}" aria-label="${m.place}: ${esc(r.name)}">
-      ${medalHtml(m)}
+      ${medalHtml(m, r)}
       <div class="podium-name">${esc(r.name)}</div>
       <div class="podium-team">${team ? esc(team.name) : "Sem equipe"} - Nível ${esc(r.level || "Bronze")}</div>
       <div class="podium-value-label">${m.cls === "first" ? "Campanha do ciclo" : "Valor do ciclo"}</div>
@@ -3136,6 +3167,9 @@ function testSaleModal() {
         kind: cel.kind, detail: cel.detail, isTest: true,
         raceSound: (sale.celebration && sale.celebration.raceSound) || cel.raceSound,
         sellerName: sellerName(sale.sellerId), value: sale.value,
+        sellerId: sale.sellerId,
+        sellerPhoto: (sale.celebration && sale.celebration.sellerPhoto)
+          || (seller && seller.photo) || null,
         teamName: (sale.celebration && sale.celebration.teamName)
           || (seller && seller.teamId && teamById(seller.teamId) ? teamById(seller.teamId).name : "")
       });
@@ -3435,6 +3469,9 @@ function reviewModal(sale) {
           kind: cel.kind, detail: cel.detail, isTest: false,
           raceSound: (reviewed && reviewed.celebration && reviewed.celebration.raceSound) || cel.raceSound,
           sellerName: sellerName(sale.sellerId), value: sale.value,
+          sellerId: sale.sellerId,
+          sellerPhoto: (reviewed && reviewed.celebration && reviewed.celebration.sellerPhoto)
+            || (seller && seller.photo) || null,
           teamName: (reviewed && reviewed.celebration && reviewed.celebration.teamName)
             || (seller && seller.teamId && teamById(seller.teamId) ? teamById(seller.teamId).name : "")
         });

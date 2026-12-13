@@ -3065,3 +3065,97 @@ body:not(.tv-open) .toast{padding:11px 17px;border-radius:12px}
   .checklist-items{grid-template-columns:1fr}
   .bordero-checklist .btn{min-height:44px}
 }
+
+/* ============================================================
+   FOTO DO VENDEDOR CAMPEÃO (pedido do Flavio em 2026-12-13)
+   Cartão da festa: foto real cadastrada GRANDE em moldura
+   dourada, coroa em cima, louros em volta e troféu levantado
+   no canto — em todas as telas online e por cima do Modo TV.
+   Sem foto: iniciais elegantes na mesma moldura.
+   Top 3 (Gamificação/Modo TV): foto dentro da medalha, posição
+   em selo embaixo, sem crescer o cartão nem esconder o nome.
+   ============================================================ */
+.celebration-hero{position:relative;width:232px;height:232px;margin:10px auto 16px}
+.celebration-card.big .celebration-hero{width:262px;height:262px}
+.celebration-hero-laurel{position:absolute;inset:0}
+.celebration-hero-laurel .laurel{filter:drop-shadow(0 10px 18px rgba(0,0,0,.55))}
+.celebration-hero-frame{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:168px;height:168px;border-radius:50%;overflow:hidden;display:flex;
+  align-items:center;justify-content:center;
+  background:radial-gradient(circle at 36% 28%,#2f6fe4 0%,#0d3fae 55%,#061f5e 100%);
+  border:5px solid #d4af37;
+  box-shadow:0 0 0 3px rgba(0,0,0,.55),0 0 0 6px rgba(242,207,92,.55),
+    0 0 44px rgba(212,175,55,.5),0 22px 44px rgba(0,0,0,.6),
+    inset 0 2px 12px rgba(255,255,255,.3)}
+.celebration-card.big .celebration-hero-frame{width:192px;height:192px}
+.celebration-hero-frame img{width:100%;height:100%;object-fit:cover;display:block}
+.celebration-hero-initials{font-family:Georgia,"Times New Roman",serif;font-size:66px;
+  font-weight:800;letter-spacing:.04em;color:#ffe9a8;
+  text-shadow:0 3px 14px rgba(0,0,0,.6)}
+.celebration-card.big .celebration-hero-initials{font-size:76px}
+.celebration-hero-crown{position:absolute;top:-30px;left:50%;z-index:3;
+  transform:translateX(-50%) rotate(-6deg);width:96px;pointer-events:none;
+  filter:drop-shadow(0 8px 14px rgba(212,175,55,.55));
+  animation:celebration-crown-bob 1.6s ease-in-out infinite alternate}
+.celebration-hero-crown .crown{width:100%;height:auto;display:block}
+.celebration-hero-trophy{position:absolute;right:-14px;bottom:-16px;z-index:3;
+  width:92px;pointer-events:none;
+  filter:drop-shadow(0 12px 20px rgba(0,0,0,.6));
+  animation:celebration-trophy-lift 1.1s ease-in-out infinite alternate}
+.celebration-hero-trophy .trophy{width:100%;height:auto;display:block}
+@keyframes celebration-crown-bob{from{transform:translateX(-50%) rotate(-7deg) translateY(0)}
+  to{transform:translateX(-50%) rotate(-4deg) translateY(-6px)}}
+@keyframes celebration-trophy-lift{from{transform:translateY(4px) rotate(3deg)}
+  to{transform:translateY(-10px) rotate(-3deg)}}
+.celebration-seller{display:block;font-size:clamp(24px,5vw,34px);font-weight:900;
+  letter-spacing:.02em;text-transform:uppercase;line-height:1.15;margin-bottom:6px;
+  background:linear-gradient(180deg,#fff6d5,#f2cf5c 55%,#c9931f);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.celebration-card .celebration-value{font-size:1.18em;font-weight:900}
+/* Modo TV: cartão e foto gigantes p/ ver de longe na sala */
+body.tv-open .celebration-card{width:min(92vw,740px)}
+body.tv-open .celebration-hero{width:min(320px,36vh);height:min(320px,36vh)}
+body.tv-open .celebration-hero-frame{width:72%;height:72%}
+body.tv-open .celebration-hero-initials{font-size:min(92px,10vh)}
+body.tv-open .celebration-hero-crown{width:min(128px,15vh);top:-36px}
+body.tv-open .celebration-hero-trophy{width:min(124px,14vh);right:-18px;bottom:-20px}
+body.tv-open .celebration-seller{font-size:clamp(34px,3.4vw,52px)}
+body.tv-open .celebration-text{font-size:clamp(22px,2vw,30px)}
+/* Celular e tela baixa: foto continua grande sem cortar o botão */
+@media (max-width:480px){
+  .celebration-hero,.celebration-card.big .celebration-hero{width:204px;height:204px}
+  .celebration-hero-frame,.celebration-card.big .celebration-hero-frame{width:148px;height:148px}
+  .celebration-hero-initials,.celebration-card.big .celebration-hero-initials{font-size:58px}
+  .celebration-hero-crown{width:84px;top:-26px}
+  .celebration-hero-trophy{width:80px;right:-8px;bottom:-12px}
+}
+@media (max-height:640px){
+  .celebration-hero,.celebration-card.big .celebration-hero{width:168px;height:168px;margin:6px auto 10px}
+  .celebration-hero-frame,.celebration-card.big .celebration-hero-frame{width:122px;height:122px}
+  .celebration-hero-initials,.celebration-card.big .celebration-hero-initials{font-size:48px}
+  .celebration-hero-crown{width:70px;top:-22px}
+  .celebration-hero-trophy{width:66px;right:-6px;bottom:-10px}
+  body.tv-open .celebration-hero{width:min(240px,32vh);height:min(240px,32vh)}
+}
+@media (prefers-reduced-motion:reduce){
+  .celebration-hero-crown,.celebration-hero-trophy{animation:none}
+}
+/* Top 3: foto do vendedor dentro da medalha + selo da posição */
+.podium-plaque-photo{overflow:visible;background:none}
+.podium-plaque-photo img{position:absolute;inset:0;width:100%;height:100%;
+  object-fit:cover;border-radius:50%;display:block}
+.podium-initials{position:absolute;inset:0;display:flex;align-items:center;
+  justify-content:center;border-radius:50%;
+  font-family:Georgia,"Times New Roman",serif;font-weight:800;color:#ffe9a8;
+  background:radial-gradient(circle at 36% 28%,#2f6fe4 0%,#0d3fae 55%,#061f5e 100%);
+  text-shadow:0 2px 10px rgba(0,0,0,.6)}
+.podium-pos-badge{position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);
+  z-index:4;padding:2px 13px;border-radius:999px;white-space:nowrap;
+  font-family:Georgia,"Times New Roman",serif;font-size:16px;font-weight:900;
+  line-height:1.25;color:var(--metal-ink);
+  background:linear-gradient(180deg,var(--metal-hi) 0%,var(--metal-light) 34%,var(--metal) 68%,var(--metal-deep) 100%);
+  border:1.5px solid var(--metal-dark);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 18px rgba(0,0,0,.5)}
+.podium-card.first .podium-pos-badge{font-size:18px;padding:2px 15px}
+body.tv-open .podium-pos-badge{font-size:19px}
+body.tv-open .podium-card.first .podium-pos-badge{font-size:21px}

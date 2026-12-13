@@ -473,6 +473,15 @@ async function api(path, opts) {
 const post = (path, data) => api(path, { method: "POST", body: JSON.stringify(data || {}) });
 const put = (path, data) => api(path, { method: "PUT", body: JSON.stringify(data || {}) });
 const del = (path) => api(path, { method: "DELETE" });
+/* Mensagem de erro para o usuário: nunca mostrar termo técnico
+   (ex.: "leadId is not defined") na tela. Erro vindo do servidor já
+   vem em português simples; qualquer outro vira aviso genérico. */
+function userErrorMessage(err) {
+  const msg = err && err.message ? String(err.message) : "";
+  const technical = /is not defined|Cannot read|Cannot set|undefined|null|TypeError|ReferenceError|SyntaxError|Failed to fetch|Unexpected token|JSON|\bnull\b/i;
+  if (msg && !technical.test(msg)) return msg;
+  return "Não consegui concluir agora. Atualize a página e tente de novo.";
+}
 
 /* ---------- Toast e comemoração ---------- */
 function toast(msg, isError) {
@@ -1363,7 +1372,7 @@ function wireDocsPanel(root, leadId, opts) {
           : (cat ? cat.label : "Documento") + " fixado no cliente. ✓");
         await rerender();
       } catch (e) {
-        toast(e.message, true);
+        toast(userErrorMessage(e), true);
         if (label) label.classList.remove("doc-uploading");
         if (labelText) labelText.textContent = (docOf(leadId, category) ? "Substituir " : "Enviar ");
       }
@@ -1389,7 +1398,7 @@ function wireDocsPanel(root, leadId, opts) {
         toast((btn.dataset.docLabel || "Documento") + " excluído.");
         await rerender();
       } catch (e) {
-        toast(e.message, true);
+        toast(userErrorMessage(e), true);
         btn.disabled = false; btn.dataset.confirming = ""; btn.textContent = "Excluir";
         btn.classList.remove("btn-danger-solid");
       }
@@ -1464,7 +1473,7 @@ function wireDocsPanel(root, leadId, opts) {
           toast("Áudio da pré-checagem gravado e fixado. Alerta encerrado. ✓");
           await rerender();
         } catch (e) {
-          toast(e.message, true);
+          toast(userErrorMessage(e), true);
           recordBtn.disabled = false; recordBtn.textContent = "● Gravar áudio";
           recordBtn.classList.remove("doc-recording");
           if (status) status.hidden = true;
@@ -1515,7 +1524,7 @@ async function boot() {
   } catch (e) {
     $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">${bannerHtml(null)}
       <div class="auth-card"><h2>Não foi possível carregar</h2>
-      <div class="error-box" role="alert">${esc(e.message)}</div>
+      <div class="error-box" role="alert">${esc(userErrorMessage(e))}</div>
       <p class="hint" style="margin-top:14px">Confira sua conexão e tente novamente.</p>
       <button class="btn btn-gold" data-action="reload-page">Tentar de novo</button></div></div></div>`;
     bindScreen();
@@ -1626,7 +1635,7 @@ function renderAuth(isSetup) {
       connectLive();
       toast(isSetup ? "Conta do gestor criada. Bem-vindo, " + S.user.name.split(" ")[0] + "!" : "Bem-vindo de volta, " + S.user.name.split(" ")[0] + "!");
     } catch (e) {
-      $("#auth-error").innerHTML = `<div class="error-box" role="alert">${esc(e.message)}</div>`;
+      $("#auth-error").innerHTML = `<div class="error-box" role="alert">${esc(userErrorMessage(e))}</div>`;
       btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = btnLabel;
     }
   });
@@ -2633,7 +2642,7 @@ function formErrorHtml(e) {
     return `<div class="missing-box" role="alert"><strong>Para finalizar, ainda ${e.missing.length === 1 ? "falta" : "faltam"}:</strong>
       <ul>${e.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
       <p style="margin:8px 0 0">Complete os itens acima e tente de novo. Nada foi perdido.</p></div>`;
-  return `<div class="error-box" role="alert">${esc(e ? e.message : "Algo deu errado. Tente de novo.")}</div>`;
+  return `<div class="error-box" role="alert">${esc(userErrorMessage(e))}</div>`;
 }
 /* Envia formulário do modal: fn(dados) faz a chamada; sucesso fecha, recarrega e avisa. */
 function wireForm(formId, collect, submit, successMsg) {
@@ -2657,7 +2666,7 @@ function wireForm(formId, collect, submit, successMsg) {
           e.focusEl.scrollIntoView({ block: "center", behavior: "smooth" });
           e.focusEl.focus({ preventScroll: true });
         } else errBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      } else toast(e.message, true);
+      } else toast(userErrorMessage(e), true);
       if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = btnLabel; }
     }
   });
@@ -2945,6 +2954,7 @@ function surveyCardHtml(s) {
 }
 function surveyFormModal(survey, presetLeadId) {
   const s = survey || {};
+  const leadId = s.leadId || presetLeadId || "";
   /* Aberto pelo lead (ou editando atividade vinculada): sem opção de
      desvincular — o histórico fica dentro do lead. */
   const leadOpts = (leadId ? "" : `<option value="">Sem lead vinculado</option>`) + (D().leads || []).map((l) =>
@@ -3839,7 +3849,7 @@ function renderFicha(root, data) {
       if (errBox && errBox.isConnected) {
         errBox.innerHTML = formErrorHtml(e);
         errBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      } else toast(e.message, true);
+      } else toast(userErrorMessage(e), true);
       if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = btnLabel; }
     }
   };
@@ -4522,7 +4532,7 @@ function ensureBorderoData() {
   ]).then(([bordero, folha, payroll]) => {
     S.borderoData = bordero; S.folhaData = folha; S.payrollData = payroll;
     S.borderoKey = bKey; S.folhaKey = fKey; S.payrollKey = pKey; S.borderoError = "";
-  }).catch((e) => { S.borderoError = e.message; })
+  }).catch((e) => { S.borderoError = userErrorMessage(e); })
     .finally(() => {
       borderoLoading = false;
       if (S.tab === "bordero" && isGestor()) renderApp();
@@ -5398,7 +5408,7 @@ function sellerProfileModal(seller) {
       toast(`${plural(r.moved, "lead redistribuído", "leads redistribuídos")} de ${r.fromSellerName} para ${r.toSellerName}, com registro de origem.`);
     } catch (err) {
       go.disabled = false; go.textContent = "Redistribuir leads selecionados";
-      errBox.innerHTML = `<div class="alert-amber" role="alert"><div>${esc(err.message || "Não consegui redistribuir. Tente de novo.")}</div></div>`;
+      errBox.innerHTML = `<div class="alert-amber" role="alert"><div>${esc(userErrorMessage(err))}</div></div>`;
     }
   });
 }
@@ -5807,7 +5817,7 @@ function bindScreen() {
             renderApp();
             toast(`Borderô conferido e selado por ${r.seal.checkedByName}. PDF e planilha liberados.`);
           } catch (err) {
-            toast(err.message, true);
+            toast(userErrorMessage(err), true);
           } finally { el.disabled = false; }
           break;
         }
@@ -5871,7 +5881,7 @@ function bindScreen() {
         }
       }
     } catch (e) {
-      toast(e.message, true);
+      toast(userErrorMessage(e), true);
       if (e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
     }
   };
@@ -5893,7 +5903,7 @@ function bindScreen() {
             `<div class="missing-box"><strong>Falta:</strong><ul>${e.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul></div>
              <div class="modal-actions"><button class="btn btn-ghost" data-close3>Entendi</button>
              <button class="btn btn-gold" data-edit-lead-now>Completar cadastro do lead</button></div>`);
-        else toast(e.message, true);
+        else toast(userErrorMessage(e), true);
         const closeBtn = $("[data-close3]"), editBtn = $("[data-edit-lead-now]");
         if (closeBtn) closeBtn.addEventListener("click", requestCloseModal);
         if (editBtn) editBtn.addEventListener("click", () => leadFormModal(lead));
@@ -5916,7 +5926,7 @@ function bindScreen() {
           await refresh(true);
           toast("Foto atualizada. Ficou premium!");
         } catch (e) {
-          toast(e.message, true);
+          toast(userErrorMessage(e), true);
           if (e.status === 401) { S.user = null; renderAuth(false); }
         }
       });

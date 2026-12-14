@@ -37,6 +37,12 @@ const DB_BLOCK_FILE = path.join(DATA_DIR, 'db.BLOQUEADO.txt');
  * CPF ou conteúdo de documento — só quem, quando, papel e o quê. */
 const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 const SESSION_DAYS = 30;
+/* Nome da empresa (decisão do Flavio em 2026-12-14): o nome completo
+ * vigente é "SS Capital Prime Empreendimentos". Base antiga com o nome
+ * padrão anterior gravado migra sozinha na carga; nome personalizado
+ * pelo gestor é preservado. */
+const COMPANY_NAME_DEFAULT = 'SS Capital Prime Empreendimentos';
+const COMPANY_NAME_LEGACY = 'SS Capital Prime — Soluções em Consórcio';
 /* Modo TV (sala de reunião): a sessão desliza enquanto a TV está ligada
    (keepalive autenticado), mas com teto absoluto desde a criação —
    login esquecido na TV não vira acesso eterno. */
@@ -174,7 +180,7 @@ function validCpf(v) {
 function emptyDb() {
   return {
     version: 1,
-    settings: { companyGoal: 5000000 },
+    settings: { companyName: COMPANY_NAME_DEFAULT, companyGoal: 5000000 },
     administradoras: [{ id: uid(), name: 'Promove Consórcio', linear: false, awardPrimary: true }],
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
@@ -347,6 +353,12 @@ function loadDb() {
   const base = emptyDb();
   for (const key of Object.keys(base)) if (db[key] === undefined) db[key] = base[key];
   if (!db.settings || typeof db.settings.companyGoal !== 'number') db.settings = base.settings;
+  /* Migração suave do nome da empresa: sem nome gravado ou com o nome
+   * padrão antigo, passa ao vigente; personalizado fica como está. */
+  if (typeof db.settings.companyName !== 'string' || !db.settings.companyName.trim()
+    || db.settings.companyName.trim() === COMPANY_NAME_LEGACY) {
+    db.settings.companyName = COMPANY_NAME_DEFAULT;
+  }
   /* Vendas antigas sem carta líquida: calcula pela fórmula (carta
    * contratada − lance embutido) sem travar nada; persiste no próximo save. */
   for (const sale of db.sales) {
@@ -2127,6 +2139,7 @@ route('GET', '/api/bootstrap', (req) => {
     /* Só diz QUE o token é exigido (quando CRM_SETUP_TOKEN está
        definido); o valor nunca sai pela API. Sem a variável: false. */
     setupTokenRequired: needsSetup && setupTokenRequired(),
+    companyName: db.settings.companyName,
     user: publicUser(currentUser(req)),
   };
 });
@@ -3532,6 +3545,11 @@ route('PUT', '/api/users/:id', (req, res, body, params) => {
 route('PUT', '/api/settings', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor altera as configurações.');
+  if (body.companyName !== undefined) {
+    const name = str(body.companyName).trim();
+    if (!name || name.length > 120) throw bad('Informe o nome da empresa (até 120 caracteres).');
+    db.settings.companyName = name;
+  }
   if (body.companyGoal !== undefined) {
     const goal = numField(body.companyGoal, 'Meta da empresa');
     if (!(goal > 0)) throw bad('Informe uma meta da empresa maior que zero.');

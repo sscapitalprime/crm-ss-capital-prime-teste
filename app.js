@@ -12,6 +12,13 @@ const STAGES = { novo: "Novo", contato: "Em contato", qualificacao: "Qualificaç
 const SOURCES = { tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram", trafego_pago: "Tráfego pago", captacao_propria: "Captação própria", whatsapp: "WhatsApp", indicacao: "Indicação", site: "Site", evento: "Evento" };
 const MARITAL = { solteiro: "Solteiro(a)", casado: "Casado(a)", uniao_estavel: "União estável", divorciado: "Divorciado(a)", viuvo: "Viúvo(a)" };
 const ROLES = { gestor: "Gestor", administrativo: "Administrativo", vendedor: "Vendedor" };
+/* Nome completo vigente da empresa (decisão do Flavio em 2026-12-14).
+   O servidor manda o nome gravado (bootstrap/state); este é o padrão. */
+const COMPANY_NAME_DEFAULT = "SS Capital Prime Empreendimentos";
+const companyName = () => {
+  const fromState = S.data && S.data.settings && S.data.settings.companyName;
+  return (typeof fromState === "string" && fromState.trim()) || S.companyName || COMPANY_NAME_DEFAULT;
+};
 const ACTIVITY_TYPES = { ligacao: "Ligação", whatsapp: "WhatsApp", reuniao: "Reunião", visita: "Visita" };
 const SALE_STATUS = { aguardando: ["Aguardando o administrativo", "badge-warn"], aprovada: ["Aprovada", "badge-ok"], devolvida: ["Devolvida", "badge-bad"] };
 /* Código da tabela/comissão: COD 1 a 7, cada um uma comissão diferente.
@@ -103,7 +110,7 @@ function todaySP() {
   return todaySpCache.value;
 }
 const S = {
-  user: null, data: null, tab: "painel",
+  user: null, data: null, tab: "painel", companyName: null,
   month: todaySP().slice(0, 7),
   leadSearch: "", leadStage: "", leadSegment: "", leadSeller: "",
   comSeller: "", comTeam: "", comAdm: "", comCode: "", comStatus: "", comPeriod: "semana", comWeek: todaySP(),
@@ -1655,6 +1662,7 @@ function documentsModal(leadId) {
 async function boot() {
   try {
     const b = await api("/api/bootstrap");
+    if (b.companyName) S.companyName = b.companyName;
     if (b.needsSetup) return renderAuth(true, b.setupTokenRequired);
     if (!b.user) return renderAuth(false);
     S.user = b.user;
@@ -1713,7 +1721,7 @@ function bannerHtml(user) {
         <div class="logo-words">
           <div class="logo-capital">CAPITAL</div>
           <div class="logo-prime"><span>PRIME</span></div>
-          <div class="logo-sub">SOLUÇÕES EM CONSÓRCIO</div>
+          <div class="logo-sub">EMPREENDIMENTOS</div>
         </div>
       </div>
       <div class="banner-right">
@@ -1853,7 +1861,7 @@ function renderApp() {
     <aside class="sidebar" aria-label="Menu do CRM">
       <div class="sidebar-brand">
         <img class="sidebar-ss" src="${brandLogoUrl()}" alt="" width="308" height="175" decoding="async">
-        <div class="sidebar-brand-words"><strong>CAPITAL PRIME</strong><span>Soluções em Consórcio</span></div>
+        <div class="sidebar-brand-words"><strong>CAPITAL PRIME</strong><span>Empreendimentos</span></div>
         <button type="button" class="sidebar-toggle" data-action="toggle-sidebar"
           aria-expanded="${!sidebarCollapsed}" aria-label="${sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}"
           title="${sidebarCollapsed ? "Expandir menu" : "Recolher menu"}">${sidebarCollapsed ? "›" : "‹"}</button>
@@ -1869,7 +1877,7 @@ function renderApp() {
       <div class="session-photo">${avatarHtml({ name: u.name, photo: userPhoto(u) }, "session-avatar")}</div>
       <div class="session-main">
         <strong>Olá, ${esc(u.name)} <span class="muted">·</span> ${esc(ROLES[u.role] || u.role)}</strong>
-        <small>${esc(u.email)} · SS Capital Prime — Soluções em Consórcio</small>
+        <small>${esc(u.email)} · ${esc(companyName())}</small>
       </div>
       <div class="session-actions">
         <button class="btn btn-ghost btn-sm" data-action="change-my-photo">${userPhoto(u) ? "Trocar foto" : "Adicionar foto"}</button>
@@ -2549,7 +2557,7 @@ async function enterTvMode() {
     <header class="tv-head">
       <div class="tv-brand">
         <img class="tv-ss" src="${brandLogoUrl()}" alt="" width="308" height="175" decoding="async">
-        <div class="tv-brand-words"><strong>CAPITAL PRIME</strong><span>Soluções em Consórcio</span></div>
+        <div class="tv-brand-words"><strong>CAPITAL PRIME</strong><span>Empreendimentos</span></div>
       </div>
       <div class="tv-head-right">
         <span class="tv-live"><span class="tv-live-dot" aria-hidden="true"></span> AO VIVO</span>
@@ -3938,7 +3946,7 @@ function printFicha(root, data) {
     <td>${doc.status === "fixado" ? "Fixado no cliente" : doc.status === "pendente" ? "Pendente (alerta ativo)" : "Faltando"}</td></tr>`).join("");
   printRoot.innerHTML = `<div class="print-sheet">
     <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="" width="308" height="175"><span>CAPITAL PRIME</span></div>
-      <p>SOLUÇÕES EM CONSÓRCIO · Ficha cadastral</p></header>
+      <p>EMPREENDIMENTOS · Ficha cadastral</p></header>
     <h1>${esc(fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "Cliente")}</h1>
     <p class="print-sub">Ficha da SS Capital Prime para preenchimento junto à administradora · Emitida em ${esc(fmtDateTime(new Date().toISOString()))}</p>
     ${data.sale && fichaCurrentDisplay(root, data, { path: "sale.code", type: "code" })
@@ -3948,7 +3956,7 @@ function printFicha(root, data) {
     ${sections}
     <h2>Documentos e lista de conferência</h2>
     <table>${docs}</table>
-    <footer>SS Capital Prime — Soluções em Consórcio · Realizando sonhos, conquistando você!</footer>
+    <footer>${esc(companyName())} · Realizando sonhos, conquistando você!</footer>
   </div>`;
   document.body.classList.add("printing-ficha");
   const cleanup = () => {
@@ -4997,7 +5005,7 @@ function doPrintSheet(html) {
 function printSheetShell(title, sub, meta, bodyHtml, footNote, signLabel) {
   return `<div class="print-sheet print-bordero-sheet">
     <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="" width="308" height="175"><span>CAPITAL PRIME</span></div>
-      <p>SOLUÇÕES EM CONSÓRCIO</p></header>
+      <p>EMPREENDIMENTOS</p></header>
     <h1>${esc(title)}</h1>
     <p class="print-sub">${esc(sub)}</p>
     <table class="print-meta">${meta.map(([k, v]) =>
@@ -5008,7 +5016,7 @@ function printSheetShell(title, sub, meta, bodyHtml, footNote, signLabel) {
       <div><span></span><small>${esc(signLabel)}</small></div>
       <div><span></span><small>Data</small></div>
     </div>
-    <footer>SS Capital Prime — Soluções em Consórcio · Realizando sonhos, conquistando você!</footer>
+    <footer>${esc(companyName())} · Realizando sonhos, conquistando você!</footer>
   </div>`;
 }
 const cartaCell = (r) => `${fmtMoney(r.cardTotal)}${r.baseType === "liquida"

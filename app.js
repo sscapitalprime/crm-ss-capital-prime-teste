@@ -431,6 +431,16 @@ function brandLogoUrl() {
   const link = document.querySelector("link[data-brand-logo]");
   return (link && link.getAttribute("href")) || "logo-ss-empreendimentos.png";
 }
+/* Luz dourada varrendo a logo (pedido do Flavio, 2026-12-14): uma
+   cópia iluminada da própria logo por cima, recortada por uma faixa
+   diagonal de máscara que atravessa o desenho — o brilho só aparece
+   sobre o SS e as letras, nunca como faixa sobre o fundo. A cópia é
+   decorativa (aria-hidden, alt vazio); quem lê a tela ouve só a logo
+   de verdade. Ritmo e intensidade ficam no CSS (.logo-shine). */
+function brandLogoHtml(cls) {
+  const url = brandLogoUrl();
+  return `<span class="logo-shine"><img class="${cls}" src="${url}" alt="${esc(companyName())}" width="880" height="673" decoding="async"><img class="logo-shine-copy" src="${url}" alt="" aria-hidden="true" width="880" height="673" decoding="async"></span>`;
+}
 function bannerPhotoUrl() {
   const link = document.querySelector('link[rel="preload"][as="image"]');
   return (link && link.getAttribute("href")) || "banner-predio.jpg";
@@ -1720,7 +1730,7 @@ function bannerHtml(user) {
     </div>
     <div class="banner-inner">
       <div class="logo-lockup">
-        <img class="brand-logo-img" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async">
+        ${brandLogoHtml("brand-logo-img")}
       </div>
       <div class="banner-right">
         <div class="slogan"><span class="slogan-white">Realizando sonhos,</span><span class="script">conquistando você!</span><span class="slogan-rule" aria-hidden="true"></span></div>
@@ -1858,7 +1868,7 @@ function renderApp() {
   $("#app").innerHTML = `<div class="wrap app-wrap${sidebarCollapsed ? " sidebar-collapsed" : ""}">
     <aside class="sidebar" aria-label="Menu do CRM">
       <div class="sidebar-brand">
-        <img class="sidebar-ss" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async">
+        ${brandLogoHtml("sidebar-ss")}
         <button type="button" class="sidebar-toggle" data-action="toggle-sidebar"
           aria-expanded="${!sidebarCollapsed}" aria-label="${sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}"
           title="${sidebarCollapsed ? "Expandir menu" : "Recolher menu"}">${sidebarCollapsed ? "›" : "‹"}</button>
@@ -2154,7 +2164,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
     <header class="cine-head">
-      <div class="poster-brand"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
+      <div class="poster-brand">${brandLogoHtml("poster-brand-logo")}</div>
       <div class="cine-title-wrap">
         ${crownSvg("cine-crown")}
         <div class="poster-plaque cine-title-plaque"><h2><span class="poster-title-silver">Dashboard</span> <span class="poster-title-gold">do Ciclo</span></h2></div>
@@ -2185,7 +2195,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-foot cine-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
       <p class="poster-phrase">Excelência <em>em resultados!</em></p>
-      <div class="poster-brand poster-brand-foot"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
+      <div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo")}</div>
     </div>
   </section>
 `;
@@ -2345,7 +2355,7 @@ function top3PosterHtml(opts) {
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
     <div class="poster-head">
-      <div class="poster-brand"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
+      <div class="poster-brand">${brandLogoHtml("poster-brand-logo")}</div>
       <div class="poster-title-wrap">
         ${crownSvg("poster-crown")}
         <div class="poster-plaque"><h2 aria-label="Top 3 do Ciclo"><span class="poster-title-silver">TOP</span> <span class="poster-title-gold">3 DO CICLO</span></h2></div>
@@ -2358,7 +2368,7 @@ function top3PosterHtml(opts) {
     <div class="poster-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
       <p class="poster-phrase">Excelência <em>em resultados!</em></p>
-      <div class="poster-brand poster-brand-foot"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
+      <div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo")}</div>
     </div>
   </section>
 `;
@@ -2553,7 +2563,7 @@ async function enterTvMode() {
   overlay.innerHTML = `
     <header class="tv-head">
       <div class="tv-brand">
-        <img class="tv-ss" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async">
+        ${brandLogoHtml("tv-ss")}
       </div>
       <div class="tv-head-right">
         <span class="tv-live"><span class="tv-live-dot" aria-hidden="true"></span> AO VIVO</span>

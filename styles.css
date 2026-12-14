@@ -3346,3 +3346,79 @@ body.tv-open .poster-brand-logo{width:196px}
 @media (max-width:760px){
   .poster-brand .logo-shine{display:block;width:fit-content;margin:0 auto}
 }
+
+/* ---------- ENTRADA COMPACTA SEM ROLAGEM (2026-12-14) ----------
+   Pedido do Flavio: login e primeiro acesso cabendo inteiros na
+   tela do notebook, sem barra de rolamento e sem cortar a logo.
+   Só a tela de entrada encolhe (banner .banner-auth + .auth-card);
+   o banner grande do painel logado continua como está. Os tamanhos
+   escalam pela altura da viewport (dvh), como na festa compacta:
+   em ~640px úteis o login fica em ~615px e o primeiro acesso,
+   com nome/e-mail lado a lado, também cabe. */
+body:has(.auth-wrap){padding-bottom:0}
+.auth-wrap{min-height:100dvh;display:flex;
+  padding:clamp(8px,1.6dvh,16px) 16px}
+.auth-shell{flex:1;display:flex;flex-direction:column;justify-content:center;
+  min-height:0}
+.auth-shell .banner-auth{flex:0 0 auto;border-radius:22px}
+.banner-auth .banner-topbar{padding:clamp(6px,1.2dvh,12px) 24px 0}
+.banner-auth .banner-chip{min-height:28px;font-size:13px}
+.banner-auth .banner-inner{min-height:0;gap:18px;
+  padding:2px 30px clamp(8px,1.8dvh,16px)}
+.banner-auth .brand-logo-img{width:clamp(150px,min(21vw,30dvh),232px)}
+.banner-auth .slogan{font-size:clamp(24px,min(3.4vw,5.4dvh),42px);line-height:1.12}
+.banner-auth .slogan-rule{margin-top:6px}
+.auth-card{flex:0 0 auto;width:min(600px,100%);
+  margin:clamp(8px,1.6dvh,16px) auto 0;
+  padding:clamp(14px,2.6dvh,24px) clamp(20px,3.4vw,34px)}
+.auth-card h2{font-size:clamp(21px,3.4dvh,27px);margin-bottom:4px}
+.auth-card .hint{font-size:14px;line-height:1.42;margin-bottom:clamp(8px,1.6dvh,14px)}
+.auth-card form{gap:clamp(8px,1.5dvh,13px)}
+.auth-card .required-legend{margin:0!important;font-size:12.5px}
+.auth-card .field{gap:4px}
+.auth-card .field label{font-size:13.5px}
+.auth-card .field input{min-height:44px;padding:9px 14px}
+.auth-card .field .help{font-size:12px;line-height:1.4}
+.auth-card #auth-submit{min-height:48px;margin-top:0;padding:11px;font-size:15.5px}
+.auth-card .error-box{padding:9px 13px;font-size:13.5px}
+.auth-note{margin-top:clamp(8px,1.5dvh,13px);padding:9px 13px;
+  font-size:13px;line-height:1.42}
+.auth-shell .footer{margin-top:clamp(6px,1.4dvh,14px);padding:8px 10px 0;
+  font-size:13.5px}
+/* Primeiro acesso tem um campo a mais: nome e e-mail lado a lado
+   no notebook, cartão um pouco mais largo, banner um pouco menor. */
+.auth-setup .banner-auth .brand-logo-img{width:clamp(138px,min(19vw,26dvh),208px)}
+.auth-setup .auth-card{width:min(780px,100%)}
+@media (min-width:761px){
+  .auth-setup .auth-card form{grid-template-columns:1fr 1fr;column-gap:16px}
+  .auth-setup .required-legend,.auth-setup .field-token,
+  .auth-setup .field-pass,.auth-setup #auth-error,
+  .auth-setup #auth-submit{grid-column:1/-1}
+}
+/* Celular: banner de entrada continua lado a lado (logo + slogan),
+   sem empilhar e estourar a altura. */
+@media (max-width:760px){
+  .auth-wrap{padding:8px 10px}
+  .banner-auth .banner-topbar{padding:8px 14px 0}
+  .banner-auth .banner-inner{grid-template-columns:auto minmax(0,1fr);
+    gap:10px;padding:2px 16px 12px}
+  .banner-auth .brand-logo-img{width:min(168px,42vw,26dvh)}
+  .auth-setup .banner-auth .brand-logo-img{width:min(148px,38vw,22dvh)}
+  .banner-auth .banner-right{justify-self:end;text-align:right;padding:0}
+  .banner-auth .slogan{font-size:clamp(19px,5.6vw,27px);white-space:normal}
+  .banner-auth .slogan-rule{margin-left:auto}
+  .auth-card{padding:16px 18px}
+}
+/* Tela muito baixa: encolhe mais em vez de voltar a rolar. */
+@media (max-height:600px){
+  .banner-auth .brand-logo-img{width:clamp(118px,min(19vw,24dvh),168px)}
+  .auth-setup .banner-auth .brand-logo-img{width:clamp(108px,min(17vw,21dvh),148px)}
+  .banner-auth .slogan{font-size:clamp(20px,min(3vw,4.6dvh),30px)}
+  .auth-card{padding-top:12px;padding-bottom:12px}
+  .auth-card h2{font-size:20px}
+  .auth-card .hint{font-size:13px;margin-bottom:7px}
+  .auth-card form{gap:7px}
+  .auth-card .field input{min-height:42px;padding:8px 13px}
+  .auth-card #auth-submit{min-height:44px}
+  .auth-shell .footer{margin-top:5px;padding-top:5px;font-size:12px}
+}

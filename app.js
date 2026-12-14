@@ -1684,7 +1684,7 @@ async function boot() {
     renderApp();
     connectLive();
   } catch (e) {
-    $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">${bannerHtml(null)}
+    $("#app").innerHTML = `<div class="wrap auth-wrap"><div class="auth-shell">${bannerHtml(null)}
       <div class="auth-card"><h2>Não foi possível carregar</h2>
       <div class="error-box" role="alert">${esc(userErrorMessage(e))}</div>
       <p class="hint" style="margin-top:14px">Confira sua conexão e tente novamente.</p>
@@ -1749,7 +1749,7 @@ function renderAuth(isSetup, setupTokenRequired) {
      2026-12-13); o campo só aparece quando o servidor avisa que a
      trava opcional CRM_SETUP_TOKEN está ligada. */
   const showSetupToken = isSetup && setupTokenRequired === true;
-  $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">
+  $("#app").innerHTML = `<div class="wrap auth-wrap"><div class="auth-shell${isSetup ? " auth-setup" : ""}">
     ${bannerHtml(null)}
     <main class="auth-card">
       <h2>${isSetup ? 'Primeiro acesso ao <span class="auth-title-crm">CRM</span>' : 'Entrar no <span class="auth-title-crm">CRM</span>'}</h2>
@@ -1758,14 +1758,14 @@ function renderAuth(isSetup, setupTokenRequired) {
         : "Gestores, administrativo e vendedores entram com e-mail e senha próprios. Se ainda não tem acesso, peça ao gestor."}</p>
       <form id="auth-form" novalidate>
         <p class="required-legend small muted" style="margin:0 0 12px"><span class="req" aria-hidden="true">*</span> Campo obrigatório</p>
-        ${showSetupToken ? `<div class="field"><label for="auth-setup-token">Token de primeiro acesso <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
+        ${showSetupToken ? `<div class="field field-token"><label for="auth-setup-token">Token de primeiro acesso <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <input id="auth-setup-token" name="setupToken" type="password" autocomplete="off" required placeholder="Cole o token de primeiro acesso">
           <span class="help">Este token protege a criação da conta do gestor: ele vem da variável <strong>CRM_SETUP_TOKEN</strong> configurada no servidor. Sem o token, ninguém cria a primeira conta.</span></div>` : ""}
         ${isSetup ? `<div class="field"><label for="auth-name">Seu nome completo <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <input id="auth-name" name="name" autocomplete="name" required placeholder="Ex.: Flávio Souza"></div>` : ""}
         <div class="field"><label for="auth-email">E-mail <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <input id="auth-email" name="email" type="email" autocomplete="email" required placeholder="voce@empresa.com"></div>
-        <div class="field"><label for="auth-pass">Senha <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
+        <div class="field field-pass"><label for="auth-pass">Senha <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <div style="display:flex;gap:8px;align-items:stretch">
             <input id="auth-pass" name="password" type="password" autocomplete="${isSetup ? "new-password" : "current-password"}" required ${isSetup ? 'minlength="12"' : ""} placeholder="${isSetup ? "Crie sua senha" : "Sua senha"}" style="flex:1;min-width:0">
             <button type="button" class="btn btn-ghost btn-sm" id="auth-pass-toggle" aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>

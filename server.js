@@ -45,13 +45,13 @@ const MAX_BODY_BYTES = Math.max(1024, Number(process.env.CRM_MAX_BODY_BYTES) || 
 const MAX_VALUE = 999999999; // teto são para crédito/metas/valores (R$)
 const LOGIN_MAX_FAILURES = Math.max(1, Number(process.env.CRM_LOGIN_MAX_FAILURES) || 10);
 const LOGIN_WINDOW_MS = Math.max(1000, Number(process.env.CRM_LOGIN_WINDOW_MS) || 10 * 60 * 1000);
-/* Setup inicial (C1): o primeiro gestor só nasce com o token de setup.
- * CRM_SETUP_TOKEN definido = usa esse valor (nunca logado). Sem a
- * variável e ainda sem usuários, o servidor gera um token aleatório
- * de uso único e mostra só no log, para o dono copiar de lá. */
+/* Setup inicial: decisão do Flavio (dono/gestor) em 2026-12-13 — o
+ * primeiro acesso é SEM token por padrão: nome, e-mail e senha bastam.
+ * A trava com token vira proteção OPCIONAL: só existe quando
+ * CRM_SETUP_TOKEN está definido no ambiente (recomendado ao subir o
+ * link oficial). Sem a variável, nenhum token é pedido nem gerado. */
 const SETUP_TOKEN_ENV = typeof process.env.CRM_SETUP_TOKEN === 'string'
   ? process.env.CRM_SETUP_TOKEN.trim() : '';
-let generatedSetupToken = null;
 /* X-Forwarded-For só é confiável atrás de proxy conhecido (A5):
  * sem CRM_TRUST_PROXY=1 vale o endereço real da conexão (socket). */
 const TRUST_PROXY = process.env.CRM_TRUST_PROXY === '1';
@@ -420,21 +420,14 @@ function audit(event, user, details = {}) {
   }
 }
 
-/** Token vigente do setup: o da variável ou o gerado de uso único. */
-function setupToken() {
-  if (SETUP_TOKEN_ENV) return SETUP_TOKEN_ENV;
-  if (!generatedSetupToken && db && Array.isArray(db.users) && db.users.length === 0) {
-    generatedSetupToken = crypto.randomBytes(24).toString('base64url');
-    console.log('CRM sem gestor ainda: token de primeiro acesso (uso único) '
-      + `para criar a conta do gestor: ${generatedSetupToken}`);
-    console.log('Guarde esse token, crie o gestor e só então divulgue o link. '
-      + 'Para fixar o token, defina CRM_SETUP_TOKEN no ambiente.');
-  }
-  return generatedSetupToken;
+/** Trava opcional do setup: só há token se CRM_SETUP_TOKEN estiver definido. */
+function setupTokenRequired() {
+  return Boolean(SETUP_TOKEN_ENV);
 }
 function setupTokenOk(candidate) {
-  const expected = setupToken();
-  if (!expected || typeof candidate !== 'string' || !candidate) return false;
+  const expected = SETUP_TOKEN_ENV;
+  if (!expected) return true; // sem a variável, primeiro acesso é sem token
+  if (typeof candidate !== 'string' || !candidate) return false;
   /* Compara hashes: tempo constante e sem vazar o tamanho do token. */
   const a = crypto.createHash('sha256').update(candidate).digest();
   const b = crypto.createHash('sha256').update(expected).digest();
@@ -2129,34 +2122,38 @@ function route(method, pattern, handler) {
 route('GET', '/health', () => ({ ok: true, app: 'crm-ss-capital-prime-oficial' }));
 route('GET', '/api/bootstrap', (req) => {
   const needsSetup = db.users.length === 0;
-  if (needsSetup) setupToken(); // garante o token gerado no log do servidor
   return {
     needsSetup,
-    /* Só diz QUE o token é exigido; o valor nunca sai pela API. */
-    setupTokenRequired: needsSetup,
+    /* Só diz QUE o token é exigido (quando CRM_SETUP_TOKEN está
+       definido); o valor nunca sai pela API. Sem a variável: false. */
+    setupTokenRequired: needsSetup && setupTokenRequired(),
     user: publicUser(currentUser(req)),
   };
 });
 route('POST', '/api/setup', (req, res, body) => {
   if (db.users.length > 0) throw new HttpError(409, 'O CRM já foi configurado. Faça login.');
-  /* Token de setup (C1): sem ele, quem chegar primeiro NÃO vira gestor.
-   * Tentativa errada também tem limite, para não testar token à vontade. */
+  /* Primeiro acesso SEM token por padrão (decisão do Flavio, dono/
+   * gestor, em 2026-12-13). A trava só entra quando CRM_SETUP_TOKEN
+   * está definido no ambiente; aí tentativa errada tem limite, para
+   * não testar token à vontade. */
   const setupKey = rateLimitKey(req, 'setup-token');
-  if (recentLoginFailures(setupKey).length >= LOGIN_MAX_FAILURES) {
-    audit('setup.failure', null, { reason: 'rate_limited' });
-    throw new HttpError(429,
-      'Muitas tentativas de primeiro acesso. Aguarde alguns minutos e tente novamente.');
-  }
-  if (!setupTokenOk(body.setupToken)) {
-    const list = recentLoginFailures(setupKey);
-    list.push(Date.now());
-    loginFailures.set(setupKey, list);
-    audit('setup.failure', null, {
-      email: str(body.email).slice(0, 254).toLowerCase(), reason: 'invalid_token',
-    });
-    throw new HttpError(403,
-      'Token de primeiro acesso inválido. Confira o token definido em '
-      + 'CRM_SETUP_TOKEN ou mostrado no log do servidor e tente de novo.');
+  if (setupTokenRequired()) {
+    if (recentLoginFailures(setupKey).length >= LOGIN_MAX_FAILURES) {
+      audit('setup.failure', null, { reason: 'rate_limited' });
+      throw new HttpError(429,
+        'Muitas tentativas de primeiro acesso. Aguarde alguns minutos e tente novamente.');
+    }
+    if (!setupTokenOk(body.setupToken)) {
+      const list = recentLoginFailures(setupKey);
+      list.push(Date.now());
+      loginFailures.set(setupKey, list);
+      audit('setup.failure', null, {
+        email: str(body.email).slice(0, 254).toLowerCase(), reason: 'invalid_token',
+      });
+      throw new HttpError(403,
+        'Token de primeiro acesso inválido. Confira o token definido em '
+        + 'CRM_SETUP_TOKEN no servidor e tente de novo.');
+    }
   }
   const data = validateNewAccount(body);
   const user = {
@@ -2165,7 +2162,6 @@ route('POST', '/api/setup', (req, res, body) => {
   };
   db.users.push(user);
   createSession(res, req, user.id); // já salva o banco
-  generatedSetupToken = null; // token gerado é de uso único: consumido
   loginFailures.delete(setupKey);
   audit('setup.success', user, { email: user.email });
   return { status: 201, body: { user: publicUser(user) } };
@@ -5186,7 +5182,6 @@ async function handle(req, res) {
 }
 
 loadDb();
-if (!dbBlocked && db.users.length === 0) setupToken(); // token gerado vai p/ o log
 loadStaticAssets();
 const server = http.createServer((req, res) => {
   handle(req, res).catch((err) => {

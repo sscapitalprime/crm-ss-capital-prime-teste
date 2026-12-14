@@ -1724,7 +1724,10 @@ function renderAuth(isSetup, setupTokenRequired) {
      nada digitado por um usuário aparece para o próximo. */
   commissionDrafts.clear();
   reviewDrafts.clear();
-  const showSetupToken = isSetup && setupTokenRequired !== false;
+  /* Primeiro acesso é sem token por padrão (decisão do Flavio,
+     2026-12-13); o campo só aparece quando o servidor avisa que a
+     trava opcional CRM_SETUP_TOKEN está ligada. */
+  const showSetupToken = isSetup && setupTokenRequired === true;
   $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">
     ${bannerHtml(null)}
     <main class="auth-card">
@@ -1736,7 +1739,7 @@ function renderAuth(isSetup, setupTokenRequired) {
         <p class="required-legend small muted" style="margin:0 0 12px"><span class="req" aria-hidden="true">*</span> Campo obrigatório</p>
         ${showSetupToken ? `<div class="field"><label for="auth-setup-token">Token de primeiro acesso <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <input id="auth-setup-token" name="setupToken" type="password" autocomplete="off" required placeholder="Cole o token de primeiro acesso">
-          <span class="help">Este token protege a criação da conta do gestor: ele vem da variável <strong>CRM_SETUP_TOKEN</strong> configurada no servidor ou aparece no <strong>log do servidor</strong> na primeira subida. Sem o token, ninguém cria a primeira conta.</span></div>` : ""}
+          <span class="help">Este token protege a criação da conta do gestor: ele vem da variável <strong>CRM_SETUP_TOKEN</strong> configurada no servidor. Sem o token, ninguém cria a primeira conta.</span></div>` : ""}
         ${isSetup ? `<div class="field"><label for="auth-name">Seu nome completo <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <input id="auth-name" name="name" autocomplete="name" required placeholder="Ex.: Flávio Souza"></div>` : ""}
         <div class="field"><label for="auth-email">E-mail <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
@@ -1768,7 +1771,7 @@ function renderAuth(isSetup, setupTokenRequired) {
   $("#auth-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (showSetupToken && !$("#auth-setup-token").value.trim()) {
-      $("#auth-error").innerHTML = `<div class="error-box" role="alert">Informe o token de primeiro acesso (variável CRM_SETUP_TOKEN ou log do servidor) para criar a conta do gestor.</div>`;
+      $("#auth-error").innerHTML = `<div class="error-box" role="alert">Informe o token de primeiro acesso (variável CRM_SETUP_TOKEN do servidor) para criar a conta do gestor.</div>`;
       $("#auth-setup-token").focus();
       return;
     }

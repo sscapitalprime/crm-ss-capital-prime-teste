@@ -3260,29 +3260,32 @@ body.tv-open .celebration-message p{font-size:clamp(17px,min(2.8vw,3.2dvh),26px)
     width:min(210px,30dvh);height:min(210px,30dvh)}
 }
 
-/* ---------- LOGO NOVA (2026-12-14): logo-ss-empreendimentos.jpg ----------
-   Imagem enviada pelo Flavio: monograma SS dourado + CAPITAL PRIME
-   EMPREENDIMENTOS sobre fundo preto. Como a logo já traz o nome
-   completo, saiu todo o texto de nome que acompanhava o símbolo antigo
-   (banner, lateral, TV, cartaz e impressos) — nada duplicado.
-   Nos fundos escuros o preto da imagem some com mix-blend-mode:screen,
-   sem retângulo visível; na tela de carregamento (fundo claro) e na
-   impressão ela entra como cartão preto arredondado. */
+/* ---------- LOGO NOVA INTEGRADA (2026-12-14) ----------
+   PNG de fundo transparente gerado da imagem do Flavio (preto removido
+   pelo brilho/alfa): a logo funde direto no fundo do banner, do menu
+   lateral, do login, da TV e do cartaz — sem retângulo, sem cartão,
+   sem mix-blend. Como a imagem já traz o nome completo, nenhum texto
+   de nome acompanha a logo. Na tela de carregamento o fundo virou o
+   escuro premium do banner para o prateado ler bem; nos impressos o
+   cabeçalho já é azul-marinho, então a logo integra nele também. */
 .brand-logo-img{display:block;height:auto;width:clamp(232px,24vw,302px);max-width:100%;
-  mix-blend-mode:screen}
+  background:none;border:0;box-shadow:none;
+  filter:drop-shadow(0 6px 18px rgba(0,0,0,.35))}
 .app-main .brand-logo-img{width:clamp(202px,17.5vw,254px)}
-.sidebar-ss{width:174px;max-width:100%;mix-blend-mode:screen}
+.sidebar-ss{width:174px;max-width:100%;background:none;border:0;box-shadow:none}
 body:not(.tv-open) .sidebar-ss{width:174px}
 .sidebar-collapsed .sidebar-ss,
 body:not(.tv-open) .sidebar-collapsed .sidebar-ss{width:58px}
-.tv-ss{width:178px;mix-blend-mode:screen}
+.tv-ss{width:178px;background:none;border:0;box-shadow:none}
 .poster-brand{padding-top:0}
 .poster-brand-logo{display:block;height:auto;width:clamp(142px,15vw,192px);max-width:100%;
-  mix-blend-mode:screen}
+  background:none;border:0;box-shadow:none}
 .poster-brand-foot .poster-brand-logo{width:clamp(126px,13vw,164px);margin-left:auto}
 body.tv-open .poster-brand-logo{width:196px}
-.boot-ss{width:min(302px,74vw);border-radius:18px;
-  box-shadow:0 18px 44px rgba(5,15,40,.45);animation:pulse 1.6s ease-in-out infinite}
+.boot{min-height:100dvh;background:radial-gradient(900px 480px at 50% 32%,#2a4d8f 0%,transparent 60%),
+  linear-gradient(160deg,#050b18 0%,var(--navy) 55%,var(--navy2) 100%);color:#c7cedb}
+.boot-ss{width:min(340px,78vw);height:auto;background:none;border:0;border-radius:0;
+  box-shadow:none;animation:pulse 1.6s ease-in-out infinite}
 @media (max-width:1100px){
   .brand-logo-img{width:clamp(214px,26vw,272px)}
   .app-main .brand-logo-img{width:clamp(192px,20vw,232px)}
@@ -3298,5 +3301,7 @@ body.tv-open .poster-brand-logo{width:196px}
 }
 @media print{
   .print-logo{display:block}
-  .print-logo img{width:172px;height:auto;display:block;border-radius:10px}
+  .print-logo img{width:190px;height:auto;display:block;background:none;border:0;
+    border-radius:0;box-shadow:none;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
 }

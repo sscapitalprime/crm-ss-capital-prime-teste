@@ -421,14 +421,15 @@ function laurelSvg(metal) {
    canto inferior esquerdo. O asset é referenciado pelo nome simples
    para funcionar em public/ local e na raiz publicada achatada. */
 /* Logo nova enviada pelo Flavio em 2026-12-14
-   (logo-ss-empreendimentos.jpg): monograma SS dourado e o nome
-   completo CAPITAL PRIME EMPREENDIMENTOS sobre fundo preto — por isso
+   (logo-ss-empreendimentos.png, fundo transparente): monograma SS
+   dourado e o nome completo CAPITAL PRIME EMPREENDIMENTOS fundidos
+   ao fundo da tela, sem retângulo preto — por isso
    nenhum texto de nome acompanha a imagem (nada duplicado). A URL
    versionada vem do <link> do index; o nome simples é a reserva e
    funciona em public/ e na raiz achatada. */
 function brandLogoUrl() {
   const link = document.querySelector("link[data-brand-logo]");
-  return (link && link.getAttribute("href")) || "logo-ss-empreendimentos.jpg";
+  return (link && link.getAttribute("href")) || "logo-ss-empreendimentos.png";
 }
 function bannerPhotoUrl() {
   const link = document.querySelector('link[rel="preload"][as="image"]');
@@ -1719,7 +1720,7 @@ function bannerHtml(user) {
     </div>
     <div class="banner-inner">
       <div class="logo-lockup">
-        <img class="brand-logo-img" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700" decoding="async">
+        <img class="brand-logo-img" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async">
       </div>
       <div class="banner-right">
         <div class="slogan"><span class="slogan-white">Realizando sonhos,</span><span class="script">conquistando você!</span><span class="slogan-rule" aria-hidden="true"></span></div>
@@ -1857,7 +1858,7 @@ function renderApp() {
   $("#app").innerHTML = `<div class="wrap app-wrap${sidebarCollapsed ? " sidebar-collapsed" : ""}">
     <aside class="sidebar" aria-label="Menu do CRM">
       <div class="sidebar-brand">
-        <img class="sidebar-ss" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700" decoding="async">
+        <img class="sidebar-ss" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async">
         <button type="button" class="sidebar-toggle" data-action="toggle-sidebar"
           aria-expanded="${!sidebarCollapsed}" aria-label="${sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}"
           title="${sidebarCollapsed ? "Expandir menu" : "Recolher menu"}">${sidebarCollapsed ? "›" : "‹"}</button>
@@ -2153,7 +2154,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
     <header class="cine-head">
-      <div class="poster-brand"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700" decoding="async"></div>
+      <div class="poster-brand"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
       <div class="cine-title-wrap">
         ${crownSvg("cine-crown")}
         <div class="poster-plaque cine-title-plaque"><h2><span class="poster-title-silver">Dashboard</span> <span class="poster-title-gold">do Ciclo</span></h2></div>
@@ -2184,7 +2185,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-foot cine-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
       <p class="poster-phrase">Excelência <em>em resultados!</em></p>
-      <div class="poster-brand poster-brand-foot"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700" decoding="async"></div>
+      <div class="poster-brand poster-brand-foot"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
     </div>
   </section>
 `;
@@ -2344,7 +2345,7 @@ function top3PosterHtml(opts) {
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
     <div class="poster-head">
-      <div class="poster-brand"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700" decoding="async"></div>
+      <div class="poster-brand"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
       <div class="poster-title-wrap">
         ${crownSvg("poster-crown")}
         <div class="poster-plaque"><h2 aria-label="Top 3 do Ciclo"><span class="poster-title-silver">TOP</span> <span class="poster-title-gold">3 DO CICLO</span></h2></div>
@@ -2357,7 +2358,7 @@ function top3PosterHtml(opts) {
     <div class="poster-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
       <p class="poster-phrase">Excelência <em>em resultados!</em></p>
-      <div class="poster-brand poster-brand-foot"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700" decoding="async"></div>
+      <div class="poster-brand poster-brand-foot"><img class="poster-brand-logo" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async"></div>
     </div>
   </section>
 `;
@@ -2552,7 +2553,7 @@ async function enterTvMode() {
   overlay.innerHTML = `
     <header class="tv-head">
       <div class="tv-brand">
-        <img class="tv-ss" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700" decoding="async">
+        <img class="tv-ss" src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673" decoding="async">
       </div>
       <div class="tv-head-right">
         <span class="tv-live"><span class="tv-live-dot" aria-hidden="true"></span> AO VIVO</span>
@@ -3940,7 +3941,7 @@ function printFicha(root, data) {
     <th>${esc(doc.label)}</th>
     <td>${doc.status === "fixado" ? "Fixado no cliente" : doc.status === "pendente" ? "Pendente (alerta ativo)" : "Faltando"}</td></tr>`).join("");
   printRoot.innerHTML = `<div class="print-sheet">
-    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700"></div>
+    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673"></div>
       <p>Ficha cadastral</p></header>
     <h1>${esc(fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "Cliente")}</h1>
     <p class="print-sub">Ficha da SS Capital Prime para preenchimento junto à administradora · Emitida em ${esc(fmtDateTime(new Date().toISOString()))}</p>
@@ -4999,7 +5000,7 @@ function doPrintSheet(html) {
 }
 function printSheetShell(title, sub, meta, bodyHtml, footNote, signLabel) {
   return `<div class="print-sheet print-bordero-sheet">
-    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="700"></div></header>
+    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673"></div></header>
     <h1>${esc(title)}</h1>
     <p class="print-sub">${esc(sub)}</p>
     <table class="print-meta">${meta.map(([k, v]) =>

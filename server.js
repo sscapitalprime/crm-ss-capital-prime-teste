@@ -32,6 +32,10 @@ const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 // Marcador de bloqueio: db.json corrompido NUNCA reabre o setup. Enquanto o
 // marcador existir a API responde 503; remoção é manual, após recuperar o banco.
 const DB_BLOCK_FILE = path.join(DATA_DIR, 'db.BLOQUEADO.txt');
+/* Auditoria append-only (A6): uma linha JSON por evento sensível,
+ * no diretório de dados (fora da área pública). Sem senha, token,
+ * CPF ou conteúdo de documento — só quem, quando, papel e o quê. */
+const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 const SESSION_DAYS = 30;
 /* Modo TV (sala de reunião): a sessão desliza enquanto a TV está ligada
    (keepalive autenticado), mas com teto absoluto desde a criação —
@@ -41,6 +45,16 @@ const MAX_BODY_BYTES = Math.max(1024, Number(process.env.CRM_MAX_BODY_BYTES) || 
 const MAX_VALUE = 999999999; // teto são para crédito/metas/valores (R$)
 const LOGIN_MAX_FAILURES = Math.max(1, Number(process.env.CRM_LOGIN_MAX_FAILURES) || 10);
 const LOGIN_WINDOW_MS = Math.max(1000, Number(process.env.CRM_LOGIN_WINDOW_MS) || 10 * 60 * 1000);
+/* Setup inicial (C1): o primeiro gestor só nasce com o token de setup.
+ * CRM_SETUP_TOKEN definido = usa esse valor (nunca logado). Sem a
+ * variável e ainda sem usuários, o servidor gera um token aleatório
+ * de uso único e mostra só no log, para o dono copiar de lá. */
+const SETUP_TOKEN_ENV = typeof process.env.CRM_SETUP_TOKEN === 'string'
+  ? process.env.CRM_SETUP_TOKEN.trim() : '';
+let generatedSetupToken = null;
+/* X-Forwarded-For só é confiável atrás de proxy conhecido (A5):
+ * sem CRM_TRUST_PROXY=1 vale o endereço real da conexão (socket). */
+const TRUST_PROXY = process.env.CRM_TRUST_PROXY === '1';
 let dbBlocked = false;
 const DB_BLOCKED_MSG = 'CRM em manutenção no momento. Nenhum dado foi apagado. '
   + 'Fale com o suporte antes de continuar.';
@@ -161,7 +175,7 @@ function emptyDb() {
   return {
     version: 1,
     settings: { companyGoal: 5000000 },
-    administradoras: [{ id: uid(), name: 'Promove Consórcio', linear: false }],
+    administradoras: [{ id: uid(), name: 'Promove Consórcio', linear: false, awardPrimary: true }],
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
     celebrations: [], celebrationSeq: 0,
@@ -241,6 +255,29 @@ function seedDemo(db) {
 }
 
 let db;
+/** Marca explícita da administradora principal da premiação (A4):
+ *  o papel NÃO depende mais do nome. Banco antigo sem o campo em
+ *  nenhum registro herda a marca uma única vez se o nome contiver
+ *  "promove"; depois disso, renomear não desliga nada e outra
+ *  administradora com "promove" no nome não herda o papel.
+ *  Só uma marcada por vez: a primeira marcada vence. */
+function normalizeAdministradoras(list) {
+  const adms = Array.isArray(list) ? list.filter((a) => a && typeof a === 'object') : [];
+  const hasField = adms.some((a) => Object.prototype.hasOwnProperty.call(a, 'awardPrimary'));
+  let marked = false;
+  for (const adm of adms) {
+    if (!hasField && !marked && /promove/i.test(str(adm.name))) {
+      adm.awardPrimary = true;
+      marked = true;
+    } else if (adm.awardPrimary === true && !marked) {
+      marked = true;
+    } else {
+      adm.awardPrimary = false;
+    }
+    if (typeof adm.linear !== 'boolean') adm.linear = adm.linear === true;
+  }
+  return adms;
+}
 function loadDb() {
   fs.mkdirSync(DATA_DIR, { recursive: true }); // mkdir só aqui, não a cada save
   try { fs.mkdirSync(UPLOADS_DIR, { recursive: true }); } catch { /* upload tenta de novo */ }
@@ -320,6 +357,7 @@ function loadDb() {
     }
   }
   if (!Number.isInteger(db.celebrationSeq) || db.celebrationSeq < 0) db.celebrationSeq = 0;
+  db.administradoras = normalizeAdministradoras(db.administradoras);
   db.commissionSettings = normalizeCommissionSettings(db.commissionSettings);
   /* Venda real já aprovada antes do módulo de Comissões ganha a comissão
    * dela (a receber, sem valor até o gestor cadastrar o percentual).
@@ -357,6 +395,100 @@ function verifyPassword(password, user) {
   return stored.length === candidate.length && crypto.timingSafeEqual(stored, candidate);
 }
 const tokenHash = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+/** Registra evento de auditoria (append-only). Nunca quebra a operação
+ *  principal se o disco falhar, mas deixa o erro no log do servidor. */
+function audit(event, user, details = {}) {
+  const safe = {};
+  for (const [key, value] of Object.entries(details || {})) {
+    if (/password|senha|token|cpf|documento|secret/i.test(key)) continue;
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') safe[key] = value;
+    else if (typeof value === 'string') safe[key] = value.slice(0, 300);
+  }
+  const entry = {
+    at: nowIso(), event,
+    userId: user ? user.id : null,
+    userName: user ? user.name : null,
+    role: user ? user.role : null,
+    ...safe,
+  };
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(AUDIT_FILE, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  } catch (err) {
+    console.error('Falha ao gravar auditoria:', err.message);
+  }
+}
+
+/** Token vigente do setup: o da variável ou o gerado de uso único. */
+function setupToken() {
+  if (SETUP_TOKEN_ENV) return SETUP_TOKEN_ENV;
+  if (!generatedSetupToken && db && Array.isArray(db.users) && db.users.length === 0) {
+    generatedSetupToken = crypto.randomBytes(24).toString('base64url');
+    console.log('CRM sem gestor ainda: token de primeiro acesso (uso único) '
+      + `para criar a conta do gestor: ${generatedSetupToken}`);
+    console.log('Guarde esse token, crie o gestor e só então divulgue o link. '
+      + 'Para fixar o token, defina CRM_SETUP_TOKEN no ambiente.');
+  }
+  return generatedSetupToken;
+}
+function setupTokenOk(candidate) {
+  const expected = setupToken();
+  if (!expected || typeof candidate !== 'string' || !candidate) return false;
+  /* Compara hashes: tempo constante e sem vazar o tamanho do token. */
+  const a = crypto.createHash('sha256').update(candidate).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+/* Senhas novas/redefinidas (A5): mínimo de 12 caracteres e nada de
+ * senha comum óbvia. Senha antiga já gravada continua entrando no
+ * login — a regra vale só ao criar, trocar ou redefinir. */
+const COMMON_PASSWORDS = new Set([
+  '123456', '1234567', '12345678', '123456789', '1234567890', '12345678901',
+  '123456789012', '123456789123', '012345678901', '111111111111', '000000000000',
+  'qwerty', 'qwerty123', 'qwerty1234', 'qwerty12345', 'qwerty123456',
+  'senha123', 'senha1234', 'senha12345', 'senha123456', 'senha1234567',
+  'password', 'password1', 'password12', 'password123', 'password1234',
+  'admin123', 'admin1234', 'admin12345', 'admin123456', 'administrador',
+  'consorcio123', 'consorcio1234', 'sscapitalprime', 'capitalprime',
+  'promove123', 'promove1234', 'mudar123456', 'trocar123456', 'abc123456789',
+]);
+function isWeakNewPassword(password) {
+  const normalized = password.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!normalized) return true;
+  if (COMMON_PASSWORDS.has(normalized)) return true;
+  if (/^(senha|password|admin|qwerty|consorcio|promove)\d+$/.test(normalized)) return true;
+  if (/^(.)\1+$/.test(normalized)) return true; // repetição de um caractere só
+  /* Padrão curto repetido (abcabcabcabc, 121212121212, senhasenha...). */
+  for (let unit = 1; unit <= 4; unit++) {
+    if (normalized.length % unit === 0
+      && normalized === normalized.slice(0, unit).repeat(normalized.length / unit)) return true;
+  }
+  /* Sequência simples crescente/decrescente (123456789012, abcdefghijkl). */
+  const codes = [...normalized].map((c) => c.charCodeAt(0));
+  const ascending = codes.every((c, i) => i === 0 || c === codes[i - 1] + 1);
+  const descending = codes.every((c, i) => i === 0 || c === codes[i - 1] - 1);
+  if (ascending || descending) return true;
+  /* Fileira do teclado (qwertyuiopasdf, asdfghjkl123...). */
+  const rows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm', '0123456789'];
+  return rows.some((row) => row.includes(normalized)
+    || [...row].reverse().join('').includes(normalized));
+}
+function validateNewPassword(password, label = 'A senha') {
+  if (typeof password !== 'string' || password.length < 12) {
+    throw bad(`${label} precisa ter pelo menos 12 caracteres. `
+      + 'Use uma frase-senha fácil de lembrar e difícil de adivinhar, '
+      + 'ex.: três ou quatro palavras juntas com um número.');
+  }
+  if (password.length > 200) throw bad('Senha muito longa (máximo 200 caracteres).');
+  if (isWeakNewPassword(password)) {
+    throw bad('Essa senha é muito comum e fácil de adivinhar. '
+      + 'Escolha uma frase-senha diferente, com pelo menos 12 caracteres.');
+  }
+  return password;
+}
 
 function publicUser(user, { omitPhoto = false } = {}) {
   if (!user) return null;
@@ -942,18 +1074,18 @@ function normalizeAward(raw, adm) {
   const linearBonusPercent = num(safe.linearBonusPercent);
   return {
     minSold: minSold !== null && minSold >= 0 ? round2(minSold)
-      : (isPromoveAdm(adm) ? 350000 : null),
+      : (isAwardPrimaryAdm(adm) ? 350000 : null),
     minimumWage: minimumWage !== null && minimumWage >= 0 ? round2(minimumWage)
-      : (isPromoveAdm(adm) ? 1621 : null),
+      : (isAwardPrimaryAdm(adm) ? 1621 : null),
     /* Percentual sobre o vendido no mês ao bater a meta. Formato
        antigo por faixas é ignorado na migração: Promove volta ao
        padrão de 0,6% e as outras ficam em branco até cadastrar. */
     awardPercent: awardPercent !== null && awardPercent >= 0
-      ? awardPercent : (isPromoveAdm(adm) ? 0.6 : null),
+      ? awardPercent : (isAwardPrimaryAdm(adm) ? 0.6 : null),
     /* Gratificação linear: batendo a meta principal (Promove),
        0,1% sobre o vendido nas administradoras lineares (sem adesão). */
     linearBonusPercent: linearBonusPercent !== null && linearBonusPercent >= 0
-      ? linearBonusPercent : (isPromoveAdm(adm) ? 0.1 : null),
+      ? linearBonusPercent : (isAwardPrimaryAdm(adm) ? 0.1 : null),
   };
 }
 /* Grupos antigos da grade por segmento — só para migrar banco salvo
@@ -980,7 +1112,11 @@ const PROMOVE_GRADE = {
 const blankSchedules = () => Object.fromEntries(
   [1, 2, 3, 4, 5, 6, 7].map((c) => [c, []]));
 const cloneSchedules = (src) => JSON.parse(JSON.stringify(src));
-const isPromoveAdm = (adm) => !!adm && /promove/i.test(str(adm.name));
+/* Administradora principal da premiação: marca explícita no cadastro
+ * (awardPrimary), nunca o nome. Hoje é a Promove; renomear a empresa
+ * não desliga premiação/padrões e outra com "promove" no nome não
+ * herda o papel sem a marca. */
+const isAwardPrimaryAdm = (adm) => !!adm && adm.awardPrimary === true;
 function commissionDueDate(baseDate, idx, periodicity) {
   const base = isDateStr(baseDate) ? baseDate
     : isMonthStr(str(baseDate).slice(0, 7)) ? `${str(baseDate).slice(0, 7)}-01` : todaySP();
@@ -1041,12 +1177,12 @@ function normalizeCommissionSettings(raw) {
   for (const admId of ids) {
     const cfg = source[admId];
     const adm = adms.find((a) => a.id === admId);
-    if ((!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) && !isPromoveAdm(adm)) continue;
+    if ((!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) && !isAwardPrimaryAdm(adm)) continue;
     const safe = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
     let schedules;
     if (safe.schedules !== undefined) {
       schedules = normalizeSchedules(safe.schedules);
-    } else if (isPromoveAdm(adm)) {
+    } else if (isAwardPrimaryAdm(adm)) {
       schedules = cloneSchedules(PROMOVE_GRADE);
     } else {
       schedules = blankSchedules();
@@ -1068,7 +1204,7 @@ function normalizeCommissionSettings(raw) {
     out[admId] = {
       base: COMMISSION_BASES.includes(safe.base) ? safe.base : 'total',
       periodicity: COMMISSION_PERIODICITIES.includes(safe.periodicity)
-        ? safe.periodicity : (isPromoveAdm(adm) ? 'semanal' : 'mensal'),
+        ? safe.periodicity : (isAwardPrimaryAdm(adm) ? 'semanal' : 'mensal'),
       /* Sem percentual salvo (ou apagado): padrão de 6% do CNPJ.
          Zero explícito é respeitado (sem desconto). */
       taxPercent: taxRaw !== null && taxRaw >= 0 && taxRaw <= 100
@@ -1958,8 +2094,7 @@ function validateNewAccount(body, { requireRoleField = false } = {}) {
   const password = typeof body.password === 'string' ? body.password : '';
   if (!name) throw bad('Informe o nome.');
   if (!validEmail(email)) throw bad('Informe um e-mail válido.');
-  if (password.length < 6) throw bad('A senha precisa ter pelo menos 6 caracteres.');
-  if (password.length > 200) throw bad('Senha muito longa (máximo 200 caracteres).');
+  validateNewPassword(password);
   if (db.users.some((u) => u.email === email)) throw new HttpError(409, 'Já existe um acesso com este e-mail.');
   let role = 'gestor';
   if (requireRoleField) role = enumOr(body.role, ROLES, null, 'Perfil');
@@ -1992,12 +2127,37 @@ function route(method, pattern, handler) {
 
 // Saúde e sessão ------------------------------------------------------------
 route('GET', '/health', () => ({ ok: true, app: 'crm-ss-capital-prime-oficial' }));
-route('GET', '/api/bootstrap', (req) => ({
-  needsSetup: db.users.length === 0,
-  user: publicUser(currentUser(req)),
-}));
+route('GET', '/api/bootstrap', (req) => {
+  const needsSetup = db.users.length === 0;
+  if (needsSetup) setupToken(); // garante o token gerado no log do servidor
+  return {
+    needsSetup,
+    /* Só diz QUE o token é exigido; o valor nunca sai pela API. */
+    setupTokenRequired: needsSetup,
+    user: publicUser(currentUser(req)),
+  };
+});
 route('POST', '/api/setup', (req, res, body) => {
   if (db.users.length > 0) throw new HttpError(409, 'O CRM já foi configurado. Faça login.');
+  /* Token de setup (C1): sem ele, quem chegar primeiro NÃO vira gestor.
+   * Tentativa errada também tem limite, para não testar token à vontade. */
+  const setupKey = rateLimitKey(req, 'setup-token');
+  if (recentLoginFailures(setupKey).length >= LOGIN_MAX_FAILURES) {
+    audit('setup.failure', null, { reason: 'rate_limited' });
+    throw new HttpError(429,
+      'Muitas tentativas de primeiro acesso. Aguarde alguns minutos e tente novamente.');
+  }
+  if (!setupTokenOk(body.setupToken)) {
+    const list = recentLoginFailures(setupKey);
+    list.push(Date.now());
+    loginFailures.set(setupKey, list);
+    audit('setup.failure', null, {
+      email: str(body.email).slice(0, 254).toLowerCase(), reason: 'invalid_token',
+    });
+    throw new HttpError(403,
+      'Token de primeiro acesso inválido. Confira o token definido em '
+      + 'CRM_SETUP_TOKEN ou mostrado no log do servidor e tente de novo.');
+  }
   const data = validateNewAccount(body);
   const user = {
     id: uid(), name: data.name, email: data.email, ...hashPassword(data.password),
@@ -2005,19 +2165,32 @@ route('POST', '/api/setup', (req, res, body) => {
   };
   db.users.push(user);
   createSession(res, req, user.id); // já salva o banco
+  generatedSetupToken = null; // token gerado é de uso único: consumido
+  loginFailures.delete(setupKey);
+  audit('setup.success', user, { email: user.email });
   return { status: 201, body: { user: publicUser(user) } };
 });
-// Rate limit em memória (janela deslizante). A chave usa o endereço
-// real da conexão (socket), NUNCA o X-Forwarded-For: esse cabeçalho é
-// forjável pelo cliente e trocá-lo a cada tentativa furava o limite.
+// Rate limit em memória (janela deslizante). Por padrão a chave usa o
+// endereço real da conexão (socket), NUNCA o X-Forwarded-For: esse
+// cabeçalho é forjável pelo cliente e trocá-lo a cada tentativa furava
+// o limite. Atrás de proxy conhecido, CRM_TRUST_PROXY=1 faz valer o
+// primeiro IP do X-Forwarded-For. O login limita por conta (e-mail)
+// E por e-mail+IP: rodar IP não contorna, e o limite da conta vale
+// mesmo com IP compartilhado atrás de proxy.
 const loginFailures = new Map();
 const dummyPassword = hashPassword(crypto.randomBytes(24).toString('hex'));
-function rateLimitKey(req, identity) {
-  const ip = (req.socket && req.socket.remoteAddress) || 'sem-ip';
-  return `${identity}|${ip}`;
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    const forwarded = str(req.headers['x-forwarded-for']).split(',')[0].trim();
+    if (forwarded) return forwarded.slice(0, 64);
+  }
+  return (req.socket && req.socket.remoteAddress) || 'sem-ip';
 }
-function loginKey(req, email) {
-  return rateLimitKey(req, email);
+function rateLimitKey(req, identity) {
+  return `${identity}|${clientIp(req)}`;
+}
+function loginKeys(req, email) {
+  return [`login|conta|${email}`, rateLimitKey(req, `login|${email}`)];
 }
 function recentLoginFailures(key) {
   const cutoff = Date.now() - LOGIN_WINDOW_MS;
@@ -2033,24 +2206,33 @@ function recentLoginFailures(key) {
 route('POST', '/api/login', (req, res, body) => {
   const email = capStr(body.email, 254, 'E-mail').toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
-  const key = loginKey(req, email);
-  if (recentLoginFailures(key).length >= LOGIN_MAX_FAILURES) {
+  const keys = loginKeys(req, email);
+  if (keys.some((key) => recentLoginFailures(key).length >= LOGIN_MAX_FAILURES)) {
+    audit('login.failure', null, { email, reason: 'rate_limited' });
     throw new HttpError(429,
       'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.');
   }
   const user = db.users.find((u) => u.email === email);
   // Senha dummy quando o e-mail não existe: mesmo custo, sem revelar existência.
+  // Senha antiga curta continua entrando: a regra dos 12 vale só p/ senha nova.
   const passwordOk = password.length <= 200
     && verifyPassword(password, user || dummyPassword);
   if (!user || !passwordOk) {
-    const list = recentLoginFailures(key);
-    list.push(Date.now());
-    loginFailures.set(key, list);
+    for (const key of keys) {
+      const list = recentLoginFailures(key);
+      list.push(Date.now());
+      loginFailures.set(key, list);
+    }
+    audit('login.failure', user || null, { email, reason: 'invalid_credentials' });
     throw new HttpError(401, 'E-mail ou senha incorretos.');
   }
-  if (!user.active) throw forbidden('Este acesso está desativado. Fale com o gestor.');
-  loginFailures.delete(key);
+  if (!user.active) {
+    audit('login.failure', user, { email, reason: 'inactive' });
+    throw forbidden('Este acesso está desativado. Fale com o gestor.');
+  }
+  for (const key of keys) loginFailures.delete(key);
   createSession(res, req, user.id);
+  audit('login.success', user, { email: user.email });
   return { user: publicUser(user) };
 });
 route('POST', '/api/logout', (req, res) => {
@@ -2107,13 +2289,12 @@ route('POST', '/api/change-password', (req, res, body) => {
     throw new HttpError(401, 'Senha atual incorreta.');
   }
   loginFailures.delete(key);
-  if (typeof body.next !== 'string' || body.next.length < 6 || body.next.length > 200) {
-    throw bad('A nova senha precisa ter entre 6 e 200 caracteres.');
-  }
+  validateNewPassword(body.next, 'A nova senha');
   Object.assign(user, hashPassword(body.next));
   const keep = tokenHash(sessionToken(req) || '');
   db.sessions = db.sessions.filter((s) => s.userId !== user.id || s.tokenHash === keep);
   saveDb();
+  audit('access.password_changed', user, { targetUserId: user.id });
   return { ok: true };
 });
 route('GET', '/api/state', (req, res, body, params, query) => {
@@ -2244,6 +2425,7 @@ route('DELETE', '/api/leads/:id', (req, res, body, params) => {
      lead continua inteiro. Arquivo órfão é recuperável; documento
      apagado com o cadastro ainda vivo, não. */
   saveDb();
+  audit('lead.deleted', user, { leadId: lead.id, documentsRemoved: docsToRemove.length });
   for (const doc of docsToRemove) removeStoredFile(doc);
   return { ok: true };
 });
@@ -2502,6 +2684,9 @@ route('DELETE', '/api/documents/:id', (req, res, body, params) => {
     }
   }
   saveDb();
+  audit('document.deleted', user, {
+    documentId: doc.id, leadId: doc.leadId, category: doc.category,
+  });
   removeStoredFile(doc);
   const lead = db.leads.find((l) => l.id === doc.leadId);
   return { ok: true, documents: lead ? documentsPayload(lead) : [] };
@@ -2596,6 +2781,13 @@ function serveDocumentFile(req, res, documentId) {
   if (!stat || !stat.isFile()) {
     throw notFound('O arquivo deste documento não foi encontrado. Envie novamente.');
   }
+  /* Auditoria de abertura/download (documento ou áudio), sem conteúdo. */
+  if (req.method === 'GET') {
+    audit('document.download', user, {
+      documentId: doc.id, leadId: doc.leadId, category: doc.category,
+      audio: doc.category === 'pre_checagem',
+    });
+  }
   const headers = {
     ...securityHeaders(req),
     'Content-Type': doc.mime,
@@ -2676,6 +2868,7 @@ route('DELETE', '/api/sales/:id', (req, res, body, params) => {
   }
   db.sales = db.sales.filter((s) => s.id !== params.id);
   saveDb();
+  audit('sale.deleted', user, { saleId: sale.id, isTest: true });
   return { ok: true, deletedTestSale: params.id };
 });
 route('POST', '/api/sales', (req, res, body) => {
@@ -2879,6 +3072,9 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   const celebration = decision === 'aprovada'
     ? recordCelebration(sale, before, originTabOf(req)) : null;
   saveDb();
+  audit(decision === 'aprovada' ? 'sale.approved' : 'sale.returned', user, {
+    saleId: sale.id, leadId: sale.leadId, code: sale.code || null,
+  });
   if (celebration) broadcastCelebration(celebration);
   return celebration ? { ...sale, celebration: publicCelebration(celebration) } : sale;
 });
@@ -2972,9 +3168,10 @@ route('PUT', '/api/surveys/:id', (req, res, body, params) => {
 route('DELETE', '/api/surveys/:id', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor pode excluir levantamentos.');
-  findOr404(db.surveys, params.id, 'Levantamento');
+  const survey = findOr404(db.surveys, params.id, 'Levantamento');
   db.surveys = db.surveys.filter((s) => s.id !== params.id);
   saveDb();
+  audit('survey.deleted', user, { surveyId: survey.id, leadId: survey.leadId || null });
   return { ok: true };
 });
 
@@ -3026,6 +3223,7 @@ route('DELETE', '/api/activities/:id', (req, res, body, params) => {
   if (user.role === 'administrativo') throw forbidden('Administrativo não exclui atividades.');
   db.activities = db.activities.filter((a) => a.id !== activity.id);
   saveDb();
+  audit('activity.deleted', user, { activityId: activity.id, leadId: activity.leadId || null });
   return { ok: true };
 });
 
@@ -3073,6 +3271,7 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
     return publicSeller(seller, user);
   }
   requireRole(user, ['gestor'], 'Só o gestor edita vendedores.');
+  const sellerWasActive = seller.active !== false;
   if (body.name !== undefined) seller.name = capStr(body.name, 160, 'Nome');
   if (body.email !== undefined) seller.email = capStr(body.email, 254, 'E-mail').toLowerCase();
   if (body.phone !== undefined) seller.phone = capStr(body.phone, 32, 'Telefone');
@@ -3094,6 +3293,10 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
   if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
   if (seller.teamId && !db.teams.some((t) => t.id === seller.teamId)) throw bad('Equipe não encontrada.');
   saveDb();
+  if (sellerWasActive && !seller.active) {
+    audit('seller.deactivated', user, { sellerId: seller.id });
+    audit('access.deactivated', user, { sellerId: seller.id, via: 'seller' });
+  }
   return seller;
 });
 route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
@@ -3113,11 +3316,15 @@ route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
     seller.active = false;
     deactivateSellerLogin(seller.id);
     saveDb();
+    audit('seller.deactivated', user, { sellerId: seller.id, leadsCount, salesCount });
+    audit('access.deactivated', user, { sellerId: seller.id, via: 'seller' });
     return { ok: true, deactivated: true, leadsCount, salesCount };
   }
   db.sellers = db.sellers.filter((s) => s.id !== seller.id);
   deactivateSellerLogin(seller.id); // login vinculado cai junto
   saveDb();
+  audit('seller.deleted', user, { sellerId: seller.id });
+  audit('access.deactivated', user, { sellerId: seller.id, via: 'seller' });
   return { ok: true };
 });
 
@@ -3204,6 +3411,7 @@ route('DELETE', '/api/teams/:id', (req, res, body, params) => {
   db.teams = db.teams.filter((t) => t.id !== team.id);
   for (const s of db.sellers) if (s.teamId === team.id) s.teamId = null; // não apaga vendedores
   saveDb();
+  audit('team.deleted', user, { teamId: team.id });
   return { ok: true };
 });
 
@@ -3215,7 +3423,14 @@ route('POST', '/api/administradoras', (req, res, body) => {
   if (db.administradoras.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
     throw new HttpError(409, 'Esta administradora já está cadastrada.');
   }
-  const admin = { id: uid(), name, linear: body.linear === true };
+  const admin = {
+    id: uid(), name, linear: body.linear === true,
+    awardPrimary: body.awardPrimary === true,
+  };
+  /* Só uma principal da premiação por vez: marcar a nova desmarca a anterior. */
+  if (admin.awardPrimary) {
+    for (const other of db.administradoras) other.awardPrimary = false;
+  }
   db.administradoras.push(admin);
   saveDb();
   return { status: 201, body: admin };
@@ -3226,6 +3441,14 @@ route('PUT', '/api/administradoras/:id', (req, res, body, params) => {
   const admin = findOr404(db.administradoras, params.id, 'Administradora');
   if (body.name !== undefined) admin.name = capStr(body.name, 160, 'Nome da administradora');
   if (body.linear !== undefined) admin.linear = body.linear === true;
+  if (body.awardPrimary !== undefined) admin.awardPrimary = body.awardPrimary === true;
+  /* Só uma principal da premiação por vez: marcar esta desmarca as outras.
+   * Renomear NÃO mexe na marca: o papel não depende mais do nome. */
+  if (admin.awardPrimary) {
+    for (const other of db.administradoras) {
+      if (other.id !== admin.id) other.awardPrimary = false;
+    }
+  }
   if (!admin.name) throw bad('Informe o nome da administradora.');
   if (db.administradoras.some((a) => a.id !== admin.id
     && a.name.toLowerCase() === admin.name.toLowerCase())) {
@@ -3241,9 +3464,13 @@ route('DELETE', '/api/administradoras/:id', (req, res, body, params) => {
   const inUse = db.leads.some((l) => l.administradoraId === admin.id)
     || db.sales.some((s) => s.administradoraId === admin.id);
   if (inUse) throw new HttpError(409, 'Administradora em uso em leads/vendas; não pode ser excluída.');
+  const wasAwardPrimary = admin.awardPrimary === true;
   db.administradoras = db.administradoras.filter((a) => a.id !== admin.id);
   if (db.commissionSettings) delete db.commissionSettings[admin.id];
   saveDb();
+  audit('administradora.deleted', user, {
+    administradoraId: admin.id, wasAwardPrimary,
+  });
   return { ok: true };
 });
 
@@ -3257,12 +3484,17 @@ route('POST', '/api/users', (req, res, body) => {
   };
   db.users.push(created);
   saveDb();
+  audit('access.created', user, {
+    targetUserId: created.id, targetRole: created.role, email: created.email,
+  });
   return { status: 201, body: publicUser(created) };
 });
 route('PUT', '/api/users/:id', (req, res, body, params) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor edita acessos.');
   const target = findOr404(db.users, params.id, 'Acesso');
+  const targetWasActive = target.active !== false;
+  const targetRoleBefore = target.role;
   if (body.name !== undefined) target.name = capStr(body.name, 160, 'Nome') || target.name;
   if (body.email !== undefined) {
     const email = capStr(body.email, 254, 'E-mail').toLowerCase();
@@ -3282,15 +3514,22 @@ route('PUT', '/api/users/:id', (req, res, body, params) => {
   if (target.id === user.id && (!target.active || target.role !== 'gestor')) {
     throw bad('Você não pode desativar nem rebaixar o seu próprio acesso de gestor.');
   }
-  if (body.password !== undefined && body.password !== '') {
-    if (typeof body.password !== 'string' || body.password.length < 6 || body.password.length > 200) {
-      throw bad('A senha precisa ter entre 6 e 200 caracteres.');
-    }
+  const passwordReset = body.password !== undefined && body.password !== '';
+  if (passwordReset) {
+    validateNewPassword(body.password);
     Object.assign(target, hashPassword(body.password));
     db.sessions = db.sessions.filter((s) => s.userId !== target.id);
   }
   if (!target.active) db.sessions = db.sessions.filter((s) => s.userId !== target.id);
   saveDb();
+  audit('access.updated', user, {
+    targetUserId: target.id, targetRole: target.role,
+    roleChanged: targetRoleBefore !== target.role,
+    active: target.active !== false, passwordReset,
+  });
+  if (targetWasActive && !target.active) {
+    audit('access.deactivated', user, { targetUserId: target.id, via: 'user' });
+  }
   return publicUser(target);
 });
 
@@ -3391,9 +3630,9 @@ route('PUT', '/api/commission-settings', (req, res, body) => {
       ? award.linearBonusPercent
       : numField(body.award.linearBonusPercent, 'Gratificação linear (%)', { max: 100 });
     award = normalizeAward({ minSold, minimumWage, awardPercent, linearBonusPercent }, adm);
-    /* normalizeAward repõe padrão Promove se vier null explícito p/
-       meta/salário; respeitar apagar só nas outras administradoras. */
-    if (!isPromoveAdm(adm)) {
+    /* normalizeAward repõe o padrão da principal se vier null explícito
+       p/ meta/salário; respeitar apagar só nas outras administradoras. */
+    if (!isAwardPrimaryAdm(adm)) {
       if (body.award.minSold !== undefined) award.minSold = minSold;
       if (body.award.minimumWage !== undefined) award.minimumWage = minimumWage;
       if (body.award.awardPercent !== undefined) award.awardPercent = awardPercent;
@@ -3860,14 +4099,16 @@ function borderoChecklist(f, rows, semValor) {
     adms.length > 1
       ? 'Borderô mistura administradoras. Filtre uma só antes de enviar (ex.: só Promove).'
       : (rows.length ? `Administradora: ${rows[0].administradoraName || '—'}.` : 'Sem parcelas.'));
-  const isPromoveRows = rows.length > 0 && rows.every((r) => isPromoveAdm(
+  const isAwardPrimaryRows = rows.length > 0 && rows.every((r) => isAwardPrimaryAdm(
     db.administradoras.find((a) => a.id === r.administradoraId)));
+  const awardPrimaryAdm = db.administradoras.find((a) => isAwardPrimaryAdm(a));
   const foraSemana = f.periodType === 'semana'
     ? rows.filter((r) => r.dueDate < f.weekStart || r.dueDate > f.weekEnd) : [];
   add('semana', 'Semana/período do pagamento',
-    foraSemana.length === 0 && !(isPromoveRows && f.periodType !== 'semana'),
-    isPromoveRows && f.periodType !== 'semana'
-      ? 'Promove paga semanalmente: selecione o período Semana antes de enviar.'
+    foraSemana.length === 0 && !(isAwardPrimaryRows && f.periodType !== 'semana'),
+    isAwardPrimaryRows && f.periodType !== 'semana'
+      ? `${awardPrimaryAdm ? awardPrimaryAdm.name : 'A administradora principal'} `
+        + 'paga semanalmente: selecione o período Semana antes de enviar.'
       : f.periodType === 'semana'
         ? `Semana de ${f.weekStart} a ${f.weekEnd} (segunda a domingo).`
         : f.periodType === 'mes' ? `Mês previsto ${f.month}.` : 'Todos os períodos selecionados.');
@@ -4143,7 +4384,7 @@ function sellerAwardForMonth(sellerId, awardMonth) {
  *  administradora + gratificação linear, tudo pelo mês calendário. */
 function sellerMonthlyRemuneration(sellerId, awardMonth) {
   const awards = sellerAwardForMonth(sellerId, awardMonth);
-  const promoveRow = awards.find((row) => isPromoveAdm(
+  const promoveRow = awards.find((row) => isAwardPrimaryAdm(
     db.administradoras.find((a) => a.id === row.administradoraId)));
   const linearSold = round2(db.sales
     .filter((sale) => sale.sellerId === sellerId && sale.status === 'aprovada'
@@ -4615,6 +4856,48 @@ route('POST', '/api/commissions/pay-all', (req, res, body) => {
   return { paid: targets.length, total, paidAt, sellerId: seller.id };
 });
 
+// Backup (A6) ---------------------------------------------------------------
+/** Backup baixável do banco (JSON + manifesto), só do gestor.
+ *  Sessões NÃO vão no arquivo (ninguém restaura login junto).
+ *  Senhas vão só como hash scrypt com sal, nunca em texto puro —
+ *  mesmo assim o arquivo é SENSÍVEL: tem dados pessoais dos clientes
+ *  e os hashes, então deve ser guardado em local seguro/criptografado.
+ *  Documentos e áudios em si não estão neste JSON: o backup completo
+ *  é copiar a pasta de dados inteira (db.json + uploads/ + audit.log). */
+function serveBackup(req, res) {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pode baixar o backup do CRM.');
+  const database = structuredClone(db);
+  database.sessions = [];
+  const counts = {};
+  for (const key of ['users', 'sellers', 'teams', 'leads', 'sales', 'surveys',
+    'activities', 'administradoras', 'documents', 'commissions',
+    'payrollPayments', 'borderoChecks', 'celebrations']) {
+    counts[key] = Array.isArray(database[key]) ? database[key].length : 0;
+  }
+  const payload = {
+    manifest: {
+      app: 'crm-ss-capital-prime-oficial',
+      kind: 'backup-banco-json',
+      version: database.version || 1,
+      exportedAt: nowIso(),
+      exportedBy: { id: user.id, name: user.name, role: user.role },
+      counts,
+      warning: 'Arquivo sensível: contém dados pessoais dos clientes e os '
+        + 'hashes de senha (scrypt com sal), nunca senhas em texto puro. '
+        + 'Guarde em local seguro, de preferência criptografado e fora da '
+        + 'hospedagem. Documentos e áudios não estão neste JSON: para o '
+        + 'backup completo, copie a pasta de dados inteira '
+        + '(db.json, uploads/ e audit.log).',
+    },
+    database,
+  };
+  audit('backup.exported', user, { counts: JSON.stringify(counts) });
+  res.setHeader('Content-Disposition',
+    `attachment; filename="crm-ss-capital-prime-backup-${todaySP()}.json"`);
+  return sendJson(req, res, 200, payload);
+}
+
 // ------------------------------------------------------------- HTTP / static
 const CSP = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; "
   + "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
@@ -4877,6 +5160,9 @@ async function handle(req, res) {
   const fileMatch = (req.method === 'GET' || req.method === 'HEAD')
     && pathname.match(/^\/api\/documents\/([^/]+)\/file$/);
   if (fileMatch) return serveDocumentFile(req, res, fileMatch[1]);
+  if (req.method === 'GET' && pathname === '/api/backup') {
+    return serveBackup(req, res);
+  }
   if (req.method === 'GET' && pathname === '/api/events') {
     return serveLiveEvents(req, res, url.searchParams);
   }
@@ -4900,6 +5186,7 @@ async function handle(req, res) {
 }
 
 loadDb();
+if (!dbBlocked && db.users.length === 0) setupToken(); // token gerado vai p/ o log
 loadStaticAssets();
 const server = http.createServer((req, res) => {
   handle(req, res).catch((err) => {

@@ -1067,9 +1067,11 @@ function scheduleLiveRefresh() {
 }
 function tryLiveRefresh() {
   if (!liveRefreshPending || liveRefreshTimer) return;
+  /* Campo focado segura o refresh mesmo durante a festa: o rascunho
+     da grade sobrevive ao re-render, mas o foco de quem digita não
+     pode ser roubado no meio da digitação. */
   const editing = document.activeElement
-    && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName || "")
-    && !document.querySelector(".celebration-overlay");
+    && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName || "");
   const modalOpen = !!document.querySelector("#modal-root .modal");
   if (editing || modalOpen) {
     /* Não atropela quem está digitando/conferindo: tenta de novo já já. */
@@ -1349,26 +1351,99 @@ function docsPanelInnerHtml(leadId, opts) {
 }
 function docsPanelHtml(leadId, opts) {
   if (!leadId) {
-    return `<div class="docs-panel"><p class="form-note">Selecione o cliente primeiro: os documentos ficam fixados no cadastro dele e a trava de finalização confere a documentação obrigatória.</p></div>`;
+    return `<div class="docs-panel" data-docs-panel=""><p class="form-note">Selecione o cliente primeiro: os documentos ficam fixados no cadastro dele e a trava de finalização confere a documentação obrigatória.</p></div>`;
   }
   return `<div class="docs-panel" data-docs-panel="${esc(leadId)}">${docsPanelInnerHtml(leadId, opts)}</div>`;
 }
+/* Operações de documentos em andamento, por cliente: upload de
+   arquivo, envio da gravação, gravação ativa e pedido de microfone
+   pendente. Enquanto houver alguma, o fechamento trava a troca de
+   cliente e nenhum redesenho assíncrono toca o painel de outro
+   cliente (documento nunca vai para o cadastro errado). */
+const docOpsByLead = new Map();
+function docOpsEntry(leadId) {
+  const key = String(leadId || "");
+  let entry = docOpsByLead.get(key);
+  if (!entry) {
+    entry = { upload: 0, recordingUpload: 0, recording: 0, requestingMic: 0 };
+    docOpsByLead.set(key, entry);
+  }
+  return entry;
+}
+function docOpStart(leadId, kind) {
+  docOpsEntry(leadId)[kind]++;
+  syncSaleLeadLock();
+}
+function docOpEnd(leadId, kind) {
+  const key = String(leadId || "");
+  const entry = docOpsByLead.get(key);
+  if (entry) {
+    entry[kind] = Math.max(0, entry[kind] - 1);
+    if (!entry.upload && !entry.recordingUpload && !entry.recording && !entry.requestingMic)
+      docOpsByLead.delete(key);
+  }
+  syncSaleLeadLock();
+}
+function docOpsBusy(leadId) {
+  const busy = (e) => !!(e && (e.upload || e.recordingUpload || e.recording || e.requestingMic));
+  if (leadId != null) return busy(docOpsByLead.get(String(leadId)));
+  for (const entry of docOpsByLead.values()) if (busy(entry)) return true;
+  return false;
+}
+/* Trava do seletor de cliente no fechamento (saleFormModal): com
+   upload/gravação/pedido de microfone em andamento, o select fica
+   desabilitado e o aviso aparece. Sem formulário de venda na tela,
+   não faz nada. */
+function syncSaleLeadLock() {
+  const sel = $("#vf-lead");
+  if (!sel) return;
+  const busy = docOpsBusy();
+  sel.disabled = busy;
+  if (busy) sel.setAttribute("aria-describedby", "vf-lead-lock");
+  else sel.removeAttribute("aria-describedby");
+  const note = $("#vf-lead-lock");
+  if (note) note.hidden = !busy;
+}
 /* Gravador da pré-checagem ativo (um por vez): fechar/trocar o modal
-   para a gravação, libera o microfone e o relógio, e cancela o envio —
-   nada de microfone aberto nem upload fantasma depois de fechar. */
+   ou trocar o painel para a gravação, libera o microfone e o
+   relógio, e cancela o envio — nada de microfone aberto nem upload
+   fantasma depois de fechar. */
 let stopActiveDocRecorder = null;
+let activeDocRecorder = null; /* { leadId, panel, recordBtn, cancel } */
+function cancelActiveDocRecorder() {
+  if (activeDocRecorder) activeDocRecorder.cancel();
+  else if (stopActiveDocRecorder) stopActiveDocRecorder();
+}
 function wireDocsPanel(root, leadId, opts) {
   opts = opts || {};
   const panel = $("[data-docs-panel]", root);
+  /* Trocar o painel por qualquer motivo (outro cliente, "sem
+     cliente", leitura, modal fechado) cancela a gravação e o pedido
+     de microfone do painel anterior: microfone nunca fica aberto
+     sem o botão dele na tela. */
+  if (activeDocRecorder && (!panel || !leadId
+      || activeDocRecorder.panel !== panel
+      || String(activeDocRecorder.leadId) !== String(leadId)
+      || (activeDocRecorder.recordBtn && !activeDocRecorder.recordBtn.isConnected)))
+    cancelActiveDocRecorder();
   if (!panel || !leadId) return;
+  /* Painel de outro cliente: nunca religar os botões dele com os
+     dados/handlers do cliente anterior. */
+  if (panel.dataset.docsPanel !== String(leadId)) return;
+  const panelStillCurrent = () => {
+    const fresh = $("[data-docs-panel]", root);
+    return !!(fresh && fresh.isConnected && fresh.dataset.docsPanel === String(leadId));
+  };
   const rerender = async () => {
     await loadState();
     renderApp(); /* badges e alerta âmbar atrás do modal acompanham */
+    /* Se o cliente trocou (ou o modal fechou/trocou) enquanto o
+       envio terminava, o painel novo é de outro cliente: não
+       preencher nem religar nada nele. */
+    if (!panelStillCurrent()) return;
     const fresh = $("[data-docs-panel]", root);
-    if (fresh) {
-      fresh.innerHTML = docsPanelInnerHtml(leadId, opts);
-      wireDocsPanel(root, leadId, opts);
-    }
+    fresh.innerHTML = docsPanelInnerHtml(leadId, opts);
+    wireDocsPanel(root, leadId, opts);
     if (opts.onChange) opts.onChange();
   };
   $$("[data-doc-upload]", panel).forEach((input) => {
@@ -1389,6 +1464,7 @@ function wireDocsPanel(root, leadId, opts) {
       const labelText = label ? label.firstChild : null;
       if (label) { label.classList.add("doc-uploading"); }
       if (labelText) labelText.textContent = "Enviando… ";
+      docOpStart(leadId, "upload");
       try {
         const result = await uploadDocument(leadId, category, file, file.name);
         toast(result.reopenedReview
@@ -1397,8 +1473,14 @@ function wireDocsPanel(root, leadId, opts) {
         await rerender();
       } catch (e) {
         toast(userErrorMessage(e), true);
-        if (label) label.classList.remove("doc-uploading");
-        if (labelText) labelText.textContent = (docOf(leadId, category) ? "Substituir " : "Enviar ");
+        /* Só restaura o rótulo se ele ainda é o painel deste cliente. */
+        if (label && label.isConnected && panelStillCurrent()) {
+          label.classList.remove("doc-uploading");
+          if (labelText) labelText.textContent = docOf(leadId, category)
+            ? "Substituir " : cat && cat.audio ? "Enviar áudio " : "Enviar arquivo ";
+        }
+      } finally {
+        docOpEnd(leadId, "upload");
       }
     });
   });
@@ -1423,34 +1505,46 @@ function wireDocsPanel(root, leadId, opts) {
         await rerender();
       } catch (e) {
         toast(userErrorMessage(e), true);
-        btn.disabled = false; btn.dataset.confirming = ""; btn.textContent = "Excluir";
-        btn.classList.remove("btn-danger-solid");
+        if (btn.isConnected && panelStillCurrent()) {
+          btn.disabled = false; btn.dataset.confirming = ""; btn.textContent = "Excluir";
+          btn.classList.remove("btn-danger-solid");
+        }
       }
     });
   });
   const recordBtn = $("[data-doc-record]", panel);
   if (recordBtn) {
-    /* Painel novo substitui o anterior: encerra qualquer gravação velha. */
-    if (stopActiveDocRecorder) stopActiveDocRecorder();
+    /* Painel novo/redesenhado substitui o anterior: encerra qualquer
+       gravação ou pedido de microfone velho antes de religar. */
+    if (activeDocRecorder) cancelActiveDocRecorder();
     let recorder = null, stream = null, chunks = [], timer = null, startedAt = 0;
     let cancelled = false, requestingMic = false;
+    let micOpActive = false, recordingOpActive = false;
     const status = $("[data-doc-record-status]", panel);
     const stopTracks = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
     const clearTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
-    /* Fechar o modal (ou trocar de painel) chama isto: cancela sem
-       enviar, para o relógio e libera o microfone na hora. Se o
+    const endMicOp = () => { if (micOpActive) { micOpActive = false; docOpEnd(leadId, "requestingMic"); } };
+    const endRecordingOp = () => { if (recordingOpActive) { recordingOpActive = false; docOpEnd(leadId, "recording"); } };
+    /* Fechar o modal (ou trocar de painel/cliente) chama isto: cancela
+       sem enviar, para o relógio e libera o microfone na hora. Se o
        getUserMedia ainda estiver pendente, o cancelled faz o stream
-       ser liberado assim que ele chegar, sem começar a gravar. */
+       ser liberado assim que ele chegar, sem começar a gravar — e a
+       trava de troca de cliente só solta quando o pedido resolve. */
     const cancelRecording = () => {
       cancelled = true;
       clearTimer();
       if (recorder && recorder.state === "recording") {
-        try { recorder.stop(); } catch (e) { /* já parou */ }
+        try { recorder.stop(); } catch (e) { endRecordingOp(); }
+      } else {
+        endRecordingOp();
       }
       stopTracks();
       chunks = [];
+      if (activeDocRecorder && activeDocRecorder.cancel === cancelRecording)
+        activeDocRecorder = null;
       if (stopActiveDocRecorder === cancelRecording) stopActiveDocRecorder = null;
     };
+    activeDocRecorder = { leadId, panel, recordBtn, cancel: cancelRecording };
     stopActiveDocRecorder = cancelRecording;
     recordBtn.addEventListener("click", async () => {
       if (recorder && recorder.state === "recording") { recorder.stop(); return; }
@@ -1461,18 +1555,22 @@ function wireDocsPanel(root, leadId, opts) {
         return;
       }
       requestingMic = true;
+      micOpActive = true;
+      docOpStart(leadId, "requestingMic");
       let micStream = null;
       try {
         micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (e) {
         requestingMic = false;
-        if (!cancelled && recordBtn.isConnected)
+        endMicOp();
+        if (!cancelled && recordBtn.isConnected && panelStillCurrent())
           toast("Microfone não liberado. Permita o microfone no navegador ou envie o áudio do WhatsApp.", true);
         return;
       }
       requestingMic = false;
-      if (cancelled || !recordBtn.isConnected) {
-        /* Modal fechou enquanto o navegador pedia o microfone:
+      endMicOp();
+      if (cancelled || !recordBtn.isConnected || !panelStillCurrent()) {
+        /* Modal fechou/trocou enquanto o navegador pedia o microfone:
            libera o stream e não grava nem envia nada. */
         micStream.getTracks().forEach((t) => t.stop());
         return;
@@ -1483,27 +1581,39 @@ function wireDocsPanel(root, leadId, opts) {
       recorder = rec;
       rec.addEventListener("dataavailable", (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); });
       rec.addEventListener("stop", async () => {
-        clearTimer(); stopTracks();
+        clearTimer(); stopTracks(); endRecordingOp();
         if (cancelled || !recordBtn.isConnected) { chunks = []; return; } /* sem upload fantasma */
-        recordBtn.disabled = true; recordBtn.textContent = "Enviando gravação…";
-        if (status) { status.hidden = false; status.textContent = "Gravação encerrada. Fixando o áudio no cliente…"; }
-        const type = rec.mimeType || "audio/webm";
-        const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
-        const blob = new Blob(chunks, { type });
-        chunks = [];
+        docOpStart(leadId, "recordingUpload");
         try {
+          if (panelStillCurrent()) {
+            recordBtn.disabled = true; recordBtn.textContent = "Enviando gravação…";
+            if (status && status.isConnected) {
+              status.hidden = false;
+              status.textContent = "Gravação encerrada. Fixando o áudio no cliente…";
+            }
+          }
+          const type = rec.mimeType || "audio/webm";
+          const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+          const blob = new Blob(chunks, { type });
+          chunks = [];
           if (!blob.size) throw new Error("A gravação ficou vazia. Grave novamente.");
           await uploadDocument(leadId, "pre_checagem", blob, "pre-checagem-gravada." + ext);
           toast("Áudio da pré-checagem gravado e fixado. Alerta encerrado. ✓");
           await rerender();
         } catch (e) {
           toast(userErrorMessage(e), true);
-          recordBtn.disabled = false; recordBtn.textContent = "● Gravar áudio";
-          recordBtn.classList.remove("doc-recording");
-          if (status) status.hidden = true;
+          if (recordBtn.isConnected && panelStillCurrent()) {
+            recordBtn.disabled = false; recordBtn.textContent = "● Gravar áudio";
+            recordBtn.classList.remove("doc-recording");
+          }
+          if (status && status.isConnected && panelStillCurrent()) status.hidden = true;
+        } finally {
+          docOpEnd(leadId, "recordingUpload");
         }
       });
       rec.start();
+      recordingOpActive = true;
+      docOpStart(leadId, "recording");
       startedAt = Date.now();
       recordBtn.textContent = "■ Parar e enviar (0:00)";
       recordBtn.classList.add("doc-recording");
@@ -1512,6 +1622,7 @@ function wireDocsPanel(root, leadId, opts) {
         status.textContent = "Gravando a pré-checagem… fale com o cliente e toque em Parar e enviar ao terminar.";
       }
       timer = setInterval(() => {
+        if (cancelled || !recordBtn.isConnected) { cancelRecording(); return; }
         const secs = Math.floor((Date.now() - startedAt) / 1000);
         recordBtn.textContent = "■ Parar e enviar (" + Math.floor(secs / 60) + ":"
           + String(secs % 60).padStart(2, "0") + ")";
@@ -1539,7 +1650,7 @@ function documentsModal(leadId) {
 async function boot() {
   try {
     const b = await api("/api/bootstrap");
-    if (b.needsSetup) return renderAuth(true);
+    if (b.needsSetup) return renderAuth(true, b.setupTokenRequired);
     if (!b.user) return renderAuth(false);
     S.user = b.user;
     await loadState();
@@ -1607,8 +1718,13 @@ function bannerHtml(user) {
   </header>`;
 }
 /* ---------- Telas de acesso: setup e login ---------- */
-function renderAuth(isSetup) {
+function renderAuth(isSetup, setupTokenRequired) {
   shellSignature = null;
+  /* Sair/expirar limpa rascunhos em memória (grade e conferência):
+     nada digitado por um usuário aparece para o próximo. */
+  commissionDrafts.clear();
+  reviewDrafts.clear();
+  const showSetupToken = isSetup && setupTokenRequired !== false;
   $("#app").innerHTML = `<div class="wrap"><div class="auth-shell">
     ${bannerHtml(null)}
     <main class="auth-card">
@@ -1618,16 +1734,19 @@ function renderAuth(isSetup) {
         : "Gestores, administrativo e vendedores entram com e-mail e senha próprios. Se ainda não tem acesso, peça ao gestor."}</p>
       <form id="auth-form" novalidate>
         <p class="required-legend small muted" style="margin:0 0 12px"><span class="req" aria-hidden="true">*</span> Campo obrigatório</p>
+        ${showSetupToken ? `<div class="field"><label for="auth-setup-token">Token de primeiro acesso <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
+          <input id="auth-setup-token" name="setupToken" type="password" autocomplete="off" required placeholder="Cole o token de primeiro acesso">
+          <span class="help">Este token protege a criação da conta do gestor: ele vem da variável <strong>CRM_SETUP_TOKEN</strong> configurada no servidor ou aparece no <strong>log do servidor</strong> na primeira subida. Sem o token, ninguém cria a primeira conta.</span></div>` : ""}
         ${isSetup ? `<div class="field"><label for="auth-name">Seu nome completo <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <input id="auth-name" name="name" autocomplete="name" required placeholder="Ex.: Flávio Souza"></div>` : ""}
         <div class="field"><label for="auth-email">E-mail <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <input id="auth-email" name="email" type="email" autocomplete="email" required placeholder="voce@empresa.com"></div>
         <div class="field"><label for="auth-pass">Senha <span class="req" aria-hidden="true">*</span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"> (obrigatório)</span></label>
           <div style="display:flex;gap:8px;align-items:stretch">
-            <input id="auth-pass" name="password" type="password" autocomplete="${isSetup ? "new-password" : "current-password"}" required minlength="6" placeholder="${isSetup ? "Crie sua senha" : "Sua senha"}" style="flex:1;min-width:0">
+            <input id="auth-pass" name="password" type="password" autocomplete="${isSetup ? "new-password" : "current-password"}" required ${isSetup ? 'minlength="12"' : ""} placeholder="${isSetup ? "Crie sua senha" : "Sua senha"}" style="flex:1;min-width:0">
             <button type="button" class="btn btn-ghost btn-sm" id="auth-pass-toggle" aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>
           </div>
-          ${isSetup ? `<span class="help">Mínimo de 6 caracteres. Guarde bem: é a senha do dono do CRM.</span>` : `<span class="help">Esqueceu a senha? Peça ao gestor para redefinir o seu acesso.</span>`}</div>
+          ${isSetup ? `<span class="help">Mínimo de 12 caracteres. Use uma frase-senha fácil de lembrar e difícil de adivinhar (ex.: três ou quatro palavras juntas). Senhas comuns são recusadas. Guarde bem: é a senha do dono do CRM.</span>` : `<span class="help">Esqueceu a senha? Peça ao gestor para redefinir o seu acesso.</span>`}</div>
         <div id="auth-error"></div>
         <button class="btn btn-gold" type="submit" id="auth-submit" style="padding:14px;font-size:16px">
           ${isSetup ? "Criar conta do gestor e entrar" : "Entrar"}</button>
@@ -1648,12 +1767,23 @@ function renderAuth(isSetup) {
   });
   $("#auth-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (showSetupToken && !$("#auth-setup-token").value.trim()) {
+      $("#auth-error").innerHTML = `<div class="error-box" role="alert">Informe o token de primeiro acesso (variável CRM_SETUP_TOKEN ou log do servidor) para criar a conta do gestor.</div>`;
+      $("#auth-setup-token").focus();
+      return;
+    }
+    if (isSetup && $("#auth-pass").value.length < 12) {
+      $("#auth-error").innerHTML = `<div class="error-box" role="alert">A senha precisa ter no mínimo 12 caracteres. Use uma frase-senha fácil de lembrar e difícil de adivinhar.</div>`;
+      $("#auth-pass").focus();
+      return;
+    }
     const btn = $("#auth-submit"), btnLabel = btn.innerHTML;
     btn.disabled = true; btn.setAttribute("aria-busy", "true");
     btn.textContent = isSetup ? "Criando sua conta…" : "Entrando…";
     $("#auth-error").innerHTML = "";
     const payload = { email: $("#auth-email").value.trim(), password: $("#auth-pass").value };
     if (isSetup) payload.name = $("#auth-name").value.trim();
+    if (showSetupToken) payload.setupToken = $("#auth-setup-token").value.trim();
     try {
       const r = await post(isSetup ? "/api/setup" : "/api/login", payload);
       S.user = r.user;
@@ -2543,6 +2673,7 @@ function viewGraficos() {
 let modalCleanup = null;
 let modalReturnFocus = null;
 let modalInitialSnapshot = null;
+let modalCloseHook = null; /* chamado ao fechar (ex.: ficha volta p/ conferência) */
 /* Estado inicial dos campos p/ detectar formulário sujo (mudou vs. abriu). */
 function modalSnapshot(root) {
   return $$("input,select,textarea", root || $("#modal-root"))
@@ -2593,7 +2724,7 @@ function openModal(title, subtitle, bodyHtml, opts) {
   /* Ao trocar de modal (ex.: ficha a partir da conferência), o retorno de
      foco continua sendo o botão que abriu o primeiro modal. */
   if (active && !$("#modal-root").contains(active)) modalReturnFocus = active;
-  closeModal(true);
+  closeModal(true, { skipHook: true }); /* trocar de modal não é fechar */
   const root = $("#modal-root");
   const legend = bodyHtml.includes('class="req"')
     ? `<p class="required-legend small muted" style="margin:0 0 12px"><span class="req" aria-hidden="true">*</span> Campo obrigatório</p>` : "";
@@ -2639,8 +2770,10 @@ function openModal(title, subtitle, bodyHtml, opts) {
   if (initial) setTimeout(() => { if (initial.isConnected) initial.focus({ preventScroll: true }); }, 60);
   return root;
 }
-function closeModal(keepReturnFocus) {
-  if (stopActiveDocRecorder) stopActiveDocRecorder(); /* microfone nunca fica aberto */
+function closeModal(keepReturnFocus, opts) {
+  cancelActiveDocRecorder(); /* microfone nunca fica aberto */
+  const hook = modalCloseHook;
+  modalCloseHook = null;
   $("#modal-root").innerHTML = "";
   document.documentElement.classList.remove("modal-open");
   document.body.classList.remove("modal-open");
@@ -2652,6 +2785,7 @@ function closeModal(keepReturnFocus) {
     if (target && target.isConnected && typeof target.focus === "function")
       target.focus({ preventScroll: true });
   }
+  if (hook && !(opts && opts.skipHook)) hook();
 }
 function bindMasks(root) {
   $$("input[data-mask=money]", root).forEach((inp) => {
@@ -3214,6 +3348,7 @@ function saleFormModal(sale, presetLeadId) {
     ${sale && sale.status === "aprovada" ? `<div class="form-note" role="alert">Ao salvar, a venda volta para conferência do administrativo.</div>` : ""}
     <div class="form-grid">
       ${field("Cliente (lead)", selectIn("vf-lead", leadOpts), { id: "vf-lead", required: true })}
+      <div class="field full" id="vf-lead-lock" hidden><p class="form-note" role="status" style="margin:0">Aguarde o envio do documento ou da gravação terminar para trocar o cliente. Assim nenhum arquivo vai para o cadastro errado.</p></div>
       ${field("Vendedor", selectIn("vf-seller", sellerOptions(s.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor", true)), { id: "vf-seller", required: true })}
       ${field("Carta total / contratada (R$)", moneyIn("vf-value", s.value || (lead && lead.credit)), { id: "vf-value", money: true, required: true, help: "É a carta que está sendo vendida. A carta líquida do cliente sai dela menos o lance embutido." })}
       ${field("Segmento", selectIn("vf-segment", optionsHtml(SEGMENTS, s.segment || (lead && lead.segment) || "veiculos")), { id: "vf-segment" })}
@@ -3275,28 +3410,43 @@ function saleFormModal(sale, presetLeadId) {
   });
   form.addEventListener("input", updateEstimate);
   form.addEventListener("change", updateEstimate);
-  /* Ao trocar o cliente, puxa vendedor/segmento/crédito dele. */
-  $("#vf-lead", form).addEventListener("change", (e) => {
-    const l = leadById(e.target.value);
-    if (!l) return;
-    if (l.sellerId) $("#vf-seller", form).value = l.sellerId;
-    if (l.segment) $("#vf-segment", form).value = l.segment;
-    if (l.administradoraId) $("#vf-adm", form).value = l.administradoraId;
-    if (l.credit && !parseMoney($("#vf-value", form).value)) $("#vf-value", form).value = moneyInputValue(l.credit);
-    if (l.group && !$("#vf-group", form).value) $("#vf-group", form).value = l.group;
-    if (l.quota && !$("#vf-quota", form).value) $("#vf-quota", form).value = l.quota;
-    updateEstimate();
-  });
-  updateEstimate();
+  /* Troca de cliente: com upload/gravação/pedido de microfone em
+     andamento o select está travado (syncSaleLeadLock); se mesmo
+     assim houver tentativa, volta para o cliente anterior e avisa.
+     Troca liberada cancela o gravador sempre — inclusive para "sem
+     cliente" — e só então troca o painel de documentos. */
+  let currentLeadId = leadId || "";
   const wireSaleDocs = () => {
     const holder = $("#vf-docs", form);
-    if (holder) wireDocsPanel(holder, $("#vf-lead", form).value);
+    if (holder) wireDocsPanel(holder, currentLeadId);
   };
-  wireSaleDocs();
   $("#vf-lead", form).addEventListener("change", (e) => {
+    const nextLeadId = e.target.value || "";
+    if (nextLeadId === currentLeadId) return;
+    if (docOpsBusy()) {
+      e.target.value = currentLeadId;
+      syncSaleLeadLock();
+      toast("Aguarde o envio do documento ou da gravação terminar para trocar o cliente. Assim nenhum arquivo vai para o cadastro errado.", true);
+      return;
+    }
+    cancelActiveDocRecorder();
+    currentLeadId = nextLeadId;
+    /* Ao trocar o cliente, puxa vendedor/segmento/crédito dele. */
+    const l = leadById(nextLeadId);
+    if (l) {
+      if (l.sellerId) $("#vf-seller", form).value = l.sellerId;
+      if (l.segment) $("#vf-segment", form).value = l.segment;
+      if (l.administradoraId) $("#vf-adm", form).value = l.administradoraId;
+      if (l.credit && !parseMoney($("#vf-value", form).value)) $("#vf-value", form).value = moneyInputValue(l.credit);
+      if (l.group && !$("#vf-group", form).value) $("#vf-group", form).value = l.group;
+      if (l.quota && !$("#vf-quota", form).value) $("#vf-quota", form).value = l.quota;
+      updateEstimate();
+    }
     const holder = $("#vf-docs", form);
-    if (holder) { holder.innerHTML = docsPanelHtml(e.target.value); wireSaleDocs(); }
+    if (holder) { holder.innerHTML = docsPanelHtml(nextLeadId); wireSaleDocs(); }
   });
+  wireSaleDocs();
+  syncSaleLeadLock(); /* envio de outra tela ainda em andamento trava aqui também */
   $("[data-cancel]", root).addEventListener("click", requestCloseModal);
   wireForm("sale-form", (f) => {
     const pctBid = bidPercent();
@@ -3377,7 +3527,23 @@ function viewAdministrativo() {
   ${decided.length ? `<div class="grid grid-2">${decided.map((s) => saleCardHtml(s, { actions: false })).join("")}</div>`
     : emptyState("Nenhuma decisão ainda", "Quando o administrativo aprovar ou devolver a primeira venda, a decisão aparece aqui com o histórico.", "administrativo", ctaTab("vendas", "Ver as vendas"))}`;
 }
-function reviewModal(sale) {
+/* Estado digitado na conferência ao abrir a ficha, por venda:
+   checklist, código, assembleia e motivo voltam como estavam ao
+   fechar a ficha. Abrir a conferência pela fila começa do zero. */
+const reviewDrafts = new Map();
+function reopenReviewAfterFicha(saleId) {
+  const sale = saleById(saleId);
+  if (!sale || sale.status !== "aguardando") {
+    reviewDrafts.delete(saleId);
+    toast("Esta venda não está mais aguardando conferência, então a conferência não foi reaberta.", true);
+    return;
+  }
+  reviewModal(sale, { restoreDraft: true });
+}
+function reviewModal(sale, opts) {
+  opts = opts || {};
+  const draft = opts.restoreDraft ? reviewDrafts.get(sale.id) : null;
+  if (!opts.restoreDraft) reviewDrafts.delete(sale.id);
   const lead = leadById(sale.leadId);
   const hasAudio = !!(sale.leadId && docOf(sale.leadId, "pre_checagem"));
   const hasReceipt = !!(sale.leadId && docOf(sale.leadId, "comprovante_pagamento"));
@@ -3417,18 +3583,18 @@ function reviewModal(sale) {
     <form id="review-form" novalidate>
       <div class="form-section" style="margin-top:18px">Código e assembleia — lançamento automático no borderô</div>
       <div class="form-grid">
-        ${field("Código da venda (obrigatório p/ aprovar)", `<select id="rv-code"><option value="">Selecione o código…</option>${[1,2,3,4,5,6,7].map((c) => `<option value="${c}" ${Number(sale.code) === c ? "selected" : ""}>${esc(saleCodeLabel(c))}</option>`).join("")}</select>`, { id: "rv-code" })}
-        ${field("Data da assembleia", `<input type="date" id="rv-assembly-date" value="${esc(assemblyOfSale(sale).date || "")}">`, { id: "rv-assembly-date" })}
+        ${field("Código da venda (obrigatório p/ aprovar)", `<select id="rv-code"><option value="">Selecione o código…</option>${[1,2,3,4,5,6,7].map((c) => `<option value="${c}" ${Number(draft ? draft.code : sale.code) === c ? "selected" : ""}>${esc(saleCodeLabel(c))}</option>`).join("")}</select>`, { id: "rv-code" })}
+        ${field("Data da assembleia", `<input type="date" id="rv-assembly-date" value="${esc(draft ? draft.assemblyDate : assemblyOfSale(sale).date || "")}">`, { id: "rv-assembly-date" })}
       </div>
       <div class="checklist">
-        <label class="check-line"><input type="checkbox" id="rv-assembly-confirmed"${assemblyConfirmedSale(sale) ? " checked" : ""}><span><strong>Assembleia já passou e cliente checado</strong><small>Aprovando, a comissão lança automática no borderô da semana. Sem confirmar a assembleia, entra como prevista/aguardando assembleia; confirmando com a data, já fica pronta para enviar.</small></span></label>
+        <label class="check-line"><input type="checkbox" id="rv-assembly-confirmed"${(draft ? draft.assemblyConfirmed : assemblyConfirmedSale(sale)) ? " checked" : ""}><span><strong>Assembleia já passou e cliente checado</strong><small>Aprovando, a comissão lança automática no borderô da semana. Sem confirmar a assembleia, entra como prevista/aguardando assembleia; confirmando com a data, já fica pronta para enviar.</small></span></label>
       </div>
       <div class="form-section" style="margin-top:18px">Lista de conferência</div>
       <div class="checklist">
         ${items.map(([key, label, help]) => `<label class="check-line">
-          <input type="checkbox" id="rv-${key}"${key === "preCheck" ? (hasAudio ? " checked disabled" : " disabled") : ""}><span><strong>${esc(label)}</strong><small>${esc(help)}</small></span></label>`).join("")}
+          <input type="checkbox" id="rv-${key}"${key === "preCheck" ? (hasAudio ? " checked disabled" : " disabled") : draft && draft.checklist && draft.checklist[key] ? " checked" : ""}><span><strong>${esc(label)}</strong><small>${esc(help)}</small></span></label>`).join("")}
       </div>
-      ${field("Motivo da devolução (obrigatório ao devolver)", `<textarea id="rv-reason" placeholder="Ex.: falta o comprovante de renda; corrigir o valor da entrada…"></textarea>`, { id: "rv-reason", full: true })}
+      ${field("Motivo da devolução (obrigatório ao devolver)", `<textarea id="rv-reason" placeholder="Ex.: falta o comprovante de renda; corrigir o valor da entrada…">${esc(draft ? draft.reason : "")}</textarea>`, { id: "rv-reason", full: true })}
       <div id="form-error" style="margin-top:14px"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-danger" id="rv-return">Devolver ao vendedor</button>
@@ -3476,6 +3642,7 @@ function reviewModal(sale) {
     try {
       const reviewed = await post("/api/sales/" + sale.id + "/review",
         { decision, reason, checklist: list, code, assemblyDate, assemblyConfirmed });
+      reviewDrafts.delete(sale.id);
       closeModal(); await refresh(true);
       if (decision === "aprovada") {
         toast(assemblyConfirmed
@@ -3508,7 +3675,27 @@ function reviewModal(sale) {
   const rvDocsPanel = $("#rv-docs-panel", root);
   if (rvDocsPanel && sale.leadId) wireDocsPanel(rvDocsPanel, sale.leadId);
   const fichaBtn = $("#rv-ficha", root);
-  if (fichaBtn) fichaBtn.addEventListener("click", () => fichaModal(sale.leadId, sale.id));
+  if (fichaBtn) fichaBtn.addEventListener("click", () => {
+    /* Guarda o que foi digitado e troca de modal direto, sem pedir
+       "descartar alterações" da conferência: ao fechar a ficha
+       (Fechar, X, fundo, Esc ou descartar), a conferência reabre
+       com tudo restaurado. preCheck é derivado do áudio fixado. */
+    reviewDrafts.set(sale.id, {
+      checklist: {
+        docs: $("#rv-docs", root).checked,
+        payment: $("#rv-payment", root).checked,
+        receipt: $("#rv-receipt", root).checked
+      },
+      code: $("#rv-code", root).value ? Number($("#rv-code", root).value) : null,
+      assemblyDate: $("#rv-assembly-date", root).value || "",
+      assemblyConfirmed: $("#rv-assembly-confirmed", root).checked,
+      reason: $("#rv-reason", root).value
+    });
+    fichaModal(sale.leadId, sale.id, { fromReview: true });
+  });
+  /* Estado restaurado é o ponto de partida: fechar sem mexer não
+     pede "descartar alterações". */
+  refreshModalSnapshot();
 }
 
 /* Confirmar a assembleia depois da aprovação: libera o borderô
@@ -3921,12 +4108,15 @@ function renderFicha(root, data) {
   });
   refreshModalSnapshot(); /* ficha carregada/salva = novo estado inicial */
 }
-async function fichaModal(leadId, saleId) {
+async function fichaModal(leadId, saleId, opts) {
+  opts = opts || {};
   if (!leadId) { toast("Cliente não encontrado para abrir a ficha.", true); return; }
   const root = openModal("Ficha cadastral",
     "Dados do cliente organizados para preencher junto à administradora, sem redigitar.",
     `<div class="empty" style="padding:34px 18px"><strong>Carregando a ficha…</strong>
      <p>Buscando os dados do cliente e da venda.</p></div>`, { wide: true });
+  if (opts.fromReview && saleId)
+    modalCloseHook = () => reopenReviewAfterFicha(saleId);
   const modalEl = $(".modal", root);
   try {
     const data = await api("/api/leads/" + encodeURIComponent(leadId) + "/ficha"
@@ -4011,10 +4201,159 @@ function commissionTeamId(c) {
   const seller = sellerById(c.sellerId);
   return seller ? seller.teamId : null;
 }
+/* Rascunho da grade de comissão em memória, por administradora:
+   o que o gestor digita sobrevive a troca de aba, filtro, mês e
+   festa ao vivo (re-render), com selo "Não salvo" no cartão. Só
+   some ao salvar, descartar, voltar os valores ao original, sair
+   do CRM ou fechar/recarregar a página. Valores como digitados. */
+const commissionDrafts = new Map();
+function commissionSavedValues(cfg) {
+  cfg = cfg || {};
+  const schedules = {};
+  for (const code of [1, 2, 3, 4, 5, 6, 7])
+    schedules[code] = scheduleInputValue((cfg.schedules || {})[code] || []);
+  return {
+    base: cfg.base === "liquida" ? "liquida" : "total",
+    periodicity: cfg.periodicity === "semanal" ? "semanal" : "mensal",
+    tax: percentInputValue(taxPercentOf(cfg)),
+    awardMin: cfg.award && cfg.award.minSold != null
+      ? maskMoneyValue(String(Math.round(cfg.award.minSold * 100))) : "",
+    awardWage: cfg.award && cfg.award.minimumWage != null
+      ? maskMoneyValue(String(Math.round(cfg.award.minimumWage * 100))) : "",
+    awardPercent: cfg.award && cfg.award.awardPercent != null
+      ? percentInputValue(cfg.award.awardPercent) : "",
+    awardLinear: cfg.award && cfg.award.linearBonusPercent != null
+      ? percentInputValue(cfg.award.linearBonusPercent) : "",
+    schedules
+  };
+}
+function commissionDraftEqualsSaved(draft, cfg) {
+  if (!draft) return true;
+  const near = (a, b) => a === b
+    || (a != null && b != null && Number.isFinite(a) && Number.isFinite(b)
+      && Math.abs(a - b) < 0.0000001);
+  const money = (v) => v && String(v).trim() ? parseMoney(v) : null;
+  const award = (cfg && cfg.award) || {};
+  if (draft.base !== (cfg && cfg.base === "liquida" ? "liquida" : "total")) return false;
+  if (draft.periodicity !== (cfg && cfg.periodicity === "semanal" ? "semanal" : "mensal")) return false;
+  if (!near(parsePercent(draft.tax), taxPercentOf(cfg))) return false;
+  if (!near(money(draft.awardMin), award.minSold != null ? award.minSold : null)) return false;
+  if (!near(money(draft.awardWage), award.minimumWage != null ? award.minimumWage : null)) return false;
+  if (!near(parsePercent(draft.awardPercent), award.awardPercent != null ? award.awardPercent : null)) return false;
+  if (!near(parsePercent(draft.awardLinear), award.linearBonusPercent != null ? award.linearBonusPercent : null)) return false;
+  for (const code of [1, 2, 3, 4, 5, 6, 7]) {
+    const typed = parseSchedule(draft.schedules[code]);
+    const saved = ((cfg && cfg.schedules) || {})[code] || [];
+    if (typed.length !== saved.length) return false;
+    for (let i = 0; i < typed.length; i++)
+      if (!near(typed[i], saved[i])) return false;
+  }
+  return true;
+}
+function commissionDraftValuesEqual(a, b) {
+  if (!a || !b) return a === b;
+  for (const key of ["base", "periodicity", "tax", "awardMin", "awardWage", "awardPercent", "awardLinear"])
+    if (String(a[key] || "") !== String(b[key] || "")) return false;
+  for (const code of [1, 2, 3, 4, 5, 6, 7])
+    if (String(a.schedules[code] || "") !== String(b.schedules[code] || "")) return false;
+  return true;
+}
+function readCommissionCard(card) {
+  const value = (selector) => {
+    const el = $(selector, card);
+    return el ? el.value : "";
+  };
+  const schedules = {};
+  $$("[data-rate-code]", card).forEach((input) => {
+    schedules[input.dataset.rateCode] = input.value;
+  });
+  for (const code of [1, 2, 3, 4, 5, 6, 7])
+    if (schedules[code] == null) schedules[code] = "";
+  return {
+    base: value("[data-commission-base]") || "total",
+    periodicity: value("[data-commission-periodicity]") || "mensal",
+    tax: value("[data-tax-percent]"),
+    awardMin: value("[data-award-min]"),
+    awardWage: value("[data-award-wage]"),
+    awardPercent: value("[data-award-percent]"),
+    awardLinear: value("[data-award-linear]"),
+    schedules
+  };
+}
+const commissionDraftBadgeHtml = (admId) => commissionDrafts.has(admId)
+  ? `<span class="badge badge-warn" data-commission-draft-badge title="Alterações guardadas só nesta tela até salvar ou descartar. Somem se fechar ou recarregar a página.">● Não salvo</span>` : "";
+const commissionDraftDiscardHtml = (admId) => commissionDrafts.has(admId)
+  ? `<button type="button" class="btn btn-ghost btn-sm" data-action="commission-draft-discard" data-id="${esc(admId)}">Descartar alterações</button>` : "";
+function syncCommissionDraftUi(card, admId) {
+  const badgeSlot = $("[data-commission-draft-badge-slot]", card);
+  if (badgeSlot) badgeSlot.innerHTML = commissionDraftBadgeHtml(admId);
+  const discardSlot = $("[data-commission-draft-discard-slot]", card);
+  if (discardSlot) discardSlot.innerHTML = commissionDraftDiscardHtml(admId);
+}
+/* Captura TODOS os campos editáveis do cartão a cada digitação,
+   sem redesenhar (não rouba o foco de quem digita). Voltar os
+   valores ao original apaga o rascunho e o selo some. */
+function captureCommissionDraft(card) {
+  if (!card || !isGestor()) return;
+  const admId = card.dataset.commissionAdm;
+  if (!admId) return;
+  const draft = readCommissionCard(card);
+  const cfg = ((D() && D().commissionSettings) || {})[admId]
+    || { base: "total", schedules: {} };
+  if (commissionDraftEqualsSaved(draft, cfg)) commissionDrafts.delete(admId);
+  else commissionDrafts.set(admId, draft);
+  syncCommissionDraftUi(card, admId);
+}
+function pruneCommissionDrafts() {
+  if (!S.data || !Array.isArray(S.data.administradoras)) return;
+  const ids = new Set(S.data.administradoras.map((a) => a.id));
+  for (const id of [...commissionDrafts.keys()])
+    if (!ids.has(id)) commissionDrafts.delete(id);
+}
+/* Confirmação ao sair da grade (trocar de aba ou de mês) com
+   rascunho não salvo. O rascunho sobrevive na memória da tela,
+   mas some se fechar/recarregar a página — isso fica claro. */
+function confirmCommissionDraftLeave(onProceed) {
+  pruneCommissionDrafts();
+  const proceed = () => {
+    try {
+      const result = onProceed();
+      if (result && result.catch) result.catch((e) => {
+        toast(userErrorMessage(e), true);
+        if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
+      });
+    } catch (e) {
+      toast(userErrorMessage(e), true);
+    }
+  };
+  if (!commissionDrafts.size) { proceed(); return; }
+  const names = [...commissionDrafts.keys()]
+    .map((id) => { const adm = admById(id); return adm ? adm.name : "administradora"; })
+    .join(", ");
+  const root = openModal("Grade de comissão não salva", "",
+    `<p style="line-height:1.55;margin:0">Você tem alterações <strong>não salvas</strong> na grade de <strong>${esc(names)}</strong>.</p>
+    <p style="line-height:1.55">O rascunho fica <strong>guardado na memória desta tela</strong> enquanto você navega pelo CRM, até salvar ou descartar — ao voltar para Comissões, ele continua lá com o selo “Não salvo”. Mas ele <strong>some se fechar ou recarregar a página</strong>: para valer de verdade, salve a grade.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-draft-stay>Continuar editando</button>
+      <button type="button" class="btn btn-danger" data-draft-discard-leave>Descartar e sair</button>
+      <button type="button" class="btn btn-gold" data-draft-keep-leave>Sair mantendo o rascunho</button>
+    </div>`);
+  $("[data-draft-stay]", root).addEventListener("click", () => closeModal());
+  $("[data-draft-keep-leave]", root).addEventListener("click", () => {
+    closeModal();
+    proceed();
+  });
+  $("[data-draft-discard-leave]", root).addEventListener("click", () => {
+    commissionDrafts.clear();
+    closeModal();
+    proceed();
+  });
+}
 function commissionConfigHtml() {
   const settings = D().commissionSettings || {};
   const adms = D().administradoras || [];
   if (!adms.length) return "";
+  pruneCommissionDrafts();
   return `<h2 class="section-title" id="comissoes-percentuais" style="scroll-margin-top:16px">Grade de comissão por administradora e código <span class="badge badge-ok">Grade única · todos os segmentos</span></h2>
   <p class="muted" style="margin:-4px 2px 14px">${isGestor()
     ? "<strong>Sua comissão, do seu jeito:</strong> uma grade só por administradora, válida para <strong>imóvel, autos, pesados e demais segmentos</strong> — sem grade separada por segmento. Cada código 1–7 é um cronograma de parcelas de recebimento <strong>totalmente editável</strong>: digite os percentuais separados por ponto e vírgula (ex.: <strong>3,00; 0,10; 0,20</strong>) e o <strong>total do código recalcula na hora</strong>. Nada travado: a <strong>Promove</strong> já vem com a grade do representante (<strong>4,50% sobre a carta total contratada</strong>, código 1 pingando por mais parcelas e código 7 antecipando quase tudo, pagamento <strong>semanal</strong>), mas é só o ponto de partida — outro representante cadastra a comissão dele, <strong>3%, 5%</strong> ou o que for. Outras administradoras começam em branco, com grade e periodicidade próprias. Premiação do vendedor também é editável: na Promove, batendo <strong>R$ 350.000,00 ou mais vendido no mês</strong> o vendedor ganha <strong>0,6% sobre o total vendido no mês</strong>, independente de quanto passar da meta (<strong>R$ 350.000,00 × 0,6% = R$ 2.100,00</strong>; vendendo R$ 500.000,00, ganha R$ 3.000,00) — esse total já inclui o salário mínimo, e a premiação é a diferença (<strong>R$ 2.100,00 − R$ 1.621,00 = R$ 479,00</strong>), sem somar o total com o salário de novo. Abaixo da meta mensal, só o salário mínimo editável (hoje R$ 1.621,00). O percentual de premiação é editável. Salvar recalcula as parcelas <strong>previstas</strong>; recebidas e pagas não mudam. A administradora paga a comissão <strong>menos o imposto do CNPJ (padrão 6%, editável por administradora; 0 desliga)</strong>: borderô, comissões e simulação mostram <strong>bruta, desconto de imposto e líquida a receber</strong>, sem alterar a premiação do vendedor."
@@ -4024,53 +4363,65 @@ function commissionConfigHtml() {
     const schedules = cfg.schedules || {};
     const configured = [1, 2, 3, 4, 5, 6, 7].filter((code) =>
       (schedules[code] || []).length).length;
+    /* Rascunho digitado manda na tela; salvo só volta ao descartar.
+       Se o rascunho voltou ao original, ele some junto com o selo. */
+    let draft = commissionDrafts.get(adm.id) || null;
+    if (draft && commissionDraftEqualsSaved(draft, cfg)) {
+      commissionDrafts.delete(adm.id);
+      draft = null;
+    }
+    const values = draft || commissionSavedValues(cfg);
     return `<section class="card commission-config" data-commission-adm="${esc(adm.id)}">
       <div class="record-head"><div class="who"><strong>${esc(adm.name)}</strong>
         <small>Grade única · imóvel, autos, pesados e demais · ${configured ? plural(configured, "código cadastrado", "códigos cadastrados") : "nenhuma grade cadastrada ainda"}</small></div>
-        ${configured ? `<span class="badge badge-ok">Grade ativa</span>` : `<span class="badge badge-warn">⚠ Cadastrar grade</span>`}</div>
+        ${configured ? `<span class="badge badge-ok">Grade ativa</span>` : `<span class="badge badge-warn">⚠ Cadastrar grade</span>`}
+        <span data-commission-draft-badge-slot>${commissionDraftBadgeHtml(adm.id)}</span></div>
       <div class="field" style="margin-top:14px"><label for="com-base-${esc(adm.id)}">Base de cálculo</label>
         <select id="com-base-${esc(adm.id)}" data-commission-base ${isGestor() ? "" : "disabled"}>
-          <option value="total" ${cfg.base !== "liquida" ? "selected" : ""}>Carta total / contratada</option>
-          <option value="liquida" ${cfg.base === "liquida" ? "selected" : ""}>Carta líquida (cliente pega)</option>
+          <option value="total" ${values.base !== "liquida" ? "selected" : ""}>Carta total / contratada</option>
+          <option value="liquida" ${values.base === "liquida" ? "selected" : ""}>Carta líquida (cliente pega)</option>
         </select></div>
       <div class="field" style="margin-top:10px"><label for="com-periodicity-${esc(adm.id)}">Periodicidade do pagamento</label>
         <select id="com-periodicity-${esc(adm.id)}" data-commission-periodicity>
-          <option value="semanal" ${cfg.periodicity === "semanal" ? "selected" : ""}>Semanal</option>
-          <option value="mensal" ${cfg.periodicity !== "semanal" ? "selected" : ""}>Mensal</option>
+          <option value="semanal" ${values.periodicity === "semanal" ? "selected" : ""}>Semanal</option>
+          <option value="mensal" ${values.periodicity !== "semanal" ? "selected" : ""}>Mensal</option>
         </select></div>
       <div class="form-grid" style="margin-top:10px">
         <div class="field"><label for="com-tax-${esc(adm.id)}">Imposto do CNPJ descontado da comissão (%)</label>
           <input id="com-tax-${esc(adm.id)}" data-tax-percent inputmode="decimal" placeholder="6"
-            value="${esc(percentInputValue(taxPercentOf(cfg)))}">
+            value="${esc(values.tax)}">
           <p class="hint" style="margin:6px 0 0">A administradora paga a comissão <strong>menos esse imposto</strong> (padrão <strong>6%</strong>). Borderô e simulação mostram bruta, desconto e <strong>líquida a receber</strong>. Apagar repõe 6%; <strong>0</strong> desliga o desconto. Não altera a premiação do vendedor.</p></div>
         <div class="field"><label for="com-award-min-${esc(adm.id)}">Meta mínima mensal p/ premiação (vendido no mês)</label>
           <input id="com-award-min-${esc(adm.id)}" data-award-min data-mask="money" inputmode="decimal" placeholder="—"
-            value="${esc(cfg.award && cfg.award.minSold != null ? maskMoneyValue(String(Math.round(cfg.award.minSold * 100))) : "")}"></div>
+            value="${esc(values.awardMin)}"></div>
         <div class="field"><label for="com-award-wage-${esc(adm.id)}">Salário mínimo se não bater a meta</label>
           <input id="com-award-wage-${esc(adm.id)}" data-award-wage data-mask="money" inputmode="decimal" placeholder="—"
-            value="${esc(cfg.award && cfg.award.minimumWage != null ? maskMoneyValue(String(Math.round(cfg.award.minimumWage * 100))) : "")}"></div>
+            value="${esc(values.awardWage)}"></div>
         <div class="field"><label for="com-award-percent-${esc(adm.id)}">Premiação ao bater a meta (% sobre o vendido no mês)</label>
           <input id="com-award-percent-${esc(adm.id)}" data-award-percent inputmode="decimal" placeholder="0,6"
-            value="${esc(cfg.award && cfg.award.awardPercent != null ? percentInputValue(cfg.award.awardPercent) : "")}">
+            value="${esc(values.awardPercent)}">
           <p class="hint" style="margin:6px 0 0">Batendo a meta, ganha esse percentual sobre <strong>todo o vendido no mês</strong> (ex.: 0,6% de R$ 350.000,00 = R$ 2.100,00 no total). O total já inclui o salário mínimo: premiação é a diferença, sem somar o total com o salário de novo.</p></div>
         <div class="field"><label for="com-award-linear-${esc(adm.id)}">Gratificação linear (%) — sobre vendido nas lineares</label>
           <input id="com-award-linear-${esc(adm.id)}" data-award-linear inputmode="decimal" placeholder="0,1"
-            value="${esc(cfg.award && cfg.award.linearBonusPercent != null ? percentInputValue(cfg.award.linearBonusPercent) : "")}"></div>
+            value="${esc(values.awardLinear)}"></div>
       </div>
       <h4 class="commission-group-title">Grade única — códigos 1 a 7 <small class="muted">(percentuais por parcela, editáveis; total recalcula ao digitar)</small></h4>
       <div class="commission-rates" role="group" aria-label="Grade única de comissão de ${esc(adm.name)}, códigos 1 a 7, válida para todos os segmentos">
         ${[1, 2, 3, 4, 5, 6, 7].map((code) => {
-          const list = schedules[code] || [];
+          const rawSchedule = values.schedules[code] || "";
+          const list = parseSchedule(rawSchedule);
+          const scheduleInvalid = list.some((v) => Number.isNaN(v) || v < 0 || v > 100)
+            || scheduleSum(list) > 100 || list.length > 36;
           return `<div class="field commission-rate">
-          <label for="com-rate-${esc(adm.id)}-${code}">Código ${code} <span class="commission-rate-total" data-schedule-total aria-live="polite">${list.length ? fmtPercent(scheduleSum(list)) : "—"}</span></label>
-          <input id="com-rate-${esc(adm.id)}-${code}" data-rate-code="${code}" inputmode="decimal"
-            value="${esc(scheduleInputValue(list))}" placeholder="Ex.: 3,00; 0,10; 0,20"
+          <label for="com-rate-${esc(adm.id)}-${code}">Código ${code} <span class="commission-rate-total" data-schedule-total aria-live="polite">${scheduleInvalid ? "⚠ conferir" : list.length ? fmtPercent(scheduleSum(list)) : "—"}</span></label>
+          <input id="com-rate-${esc(adm.id)}-${code}" data-rate-code="${code}" inputmode="decimal"${scheduleInvalid ? ' class="input-invalid"' : ""}
+            value="${esc(rawSchedule)}" placeholder="Ex.: 3,00; 0,10; 0,20"
             ${isGestor() ? "" : "disabled"} aria-label="Cronograma do Código ${code} de ${esc(adm.name)} (grade única, todos os segmentos)">
-          <small class="commission-rate-hint" data-schedule-hint>${list.length ? `${plural(list.length, "parcela", "parcelas")} · 1ª de ${fmtPercent(list[0])}` : "Em branco = sem grade neste código"}</small>
+          <small class="commission-rate-hint" data-schedule-hint>${scheduleInvalid ? "Percentuais separados por ponto e vírgula, somando até 100%" : list.length ? `${plural(list.length, "parcela", "parcelas")} · 1ª de ${fmtPercent(list[0])}` : "Em branco = sem grade neste código"}</small>
         </div>`;
         }).join("")}
       </div>
-      ${isGestor() ? `<div class="record-actions"><span class="spacer"></span>
+      ${isGestor() ? `<div class="record-actions"><span data-commission-draft-discard-slot>${commissionDraftDiscardHtml(adm.id)}</span><span class="spacer"></span>
         <button class="btn btn-gold btn-sm" data-action="commission-settings-save" data-id="${esc(adm.id)}">Salvar grade</button></div>` : ""}
     </section>`;
   }).join("")}</div>`;
@@ -4287,8 +4638,8 @@ function simDefaults() {
     S.simSeller = first ? first.id : "";
   }
   if (!adms.some((a) => a.id === S.simAdm)) {
-    const promove = adms.find((a) => /promove/i.test(a.name || ""));
-    S.simAdm = promove ? promove.id : (adms[0] ? adms[0].id : "");
+    const principal = adms.find((a) => a.awardPrimary);
+    S.simAdm = principal ? principal.id : (adms[0] ? adms[0].id : "");
   }
   return { sellers, adms };
 }
@@ -4297,8 +4648,8 @@ function simResultHtml() {
   const settings = d.commissionSettings || {};
   const adm = admById(S.simAdm);
   const cfg = (adm && settings[adm.id]) || { base: "total", periodicity: "mensal", schedules: {}, award: {} };
-  const promoveAdm = (d.administradoras || []).find((a) => /promove/i.test(a.name || "")) || adm;
-  const awardCfg = ((promoveAdm && settings[promoveAdm.id]) || cfg).award || {};
+  const principalAdm = (d.administradoras || []).find((a) => a.awardPrimary) || adm;
+  const awardCfg = ((principalAdm && settings[principalAdm.id]) || cfg).award || {};
   const seller = sellerById(S.simSeller);
   const calc = commissionSimulationCalc({
     schedule: (cfg.schedules || {})[S.simCode] || [],
@@ -4341,7 +4692,7 @@ function simResultHtml() {
     ? `${plural(borderoWeek.length, "parcela prevista", "parcelas previstas")}: bruta <strong>${fmtMoney(borderoWeekTotal)}</strong> − imposto do CNPJ <strong>${fmtMoney(borderoWeekTax)}</strong> = líquida <strong>${fmtMoney(borderoWeekNet)}</strong> para pagar o representante nesta semana.`
     : "nenhuma parcela prevista nesta semana."}</p>`}
   <div class="alert-amber" role="status" style="margin:12px 0 0"><div>
-    <strong>Meta mensal da Promove: ${calc.minSold === null ? "sem meta cadastrada"
+    <strong>Meta mensal da administradora principal: ${calc.minSold === null ? "sem meta cadastrada"
       : calc.hitGoal ? `batida — vendido ${fmtMoney(calc.soldMonth)} de ${fmtMoney(calc.minSold)}`
       : `faltam ${fmtMoney(calc.missingToGoal)} — vendido ${fmtMoney(calc.soldMonth)} de ${fmtMoney(calc.minSold)}`}</strong>
     <p>${calc.hitGoal && calc.awardTotalAmount !== null
@@ -4352,7 +4703,7 @@ function simResultHtml() {
     Gratificação linear: <strong>${fmtMoney(calc.linearAmount)}</strong>${calc.linearPercent === null ? ""
       : calc.hitGoal
         ? ` (${fmtPercent(calc.linearPercent)} sobre ${fmtMoney(calc.soldLinear)} vendido nas lineares sem adesão).`
-        : ` — só entra batendo a meta mensal da Promove (vendido nas lineares: ${fmtMoney(calc.soldLinear)}).`}
+        : ` — só entra batendo a meta mensal da administradora principal (vendido nas lineares: ${fmtMoney(calc.soldLinear)}).`}
     <strong>Folha do dia 1º (${fmtDate(folhaDue)}): ${calc.folhaTotal === null ? "—" : fmtMoney(calc.folhaTotal)}</strong> para ${esc(seller ? seller.name : "o vendedor")}.</p>
   </div></div>`;
 }
@@ -4388,7 +4739,7 @@ function commissionSimulationHtml() {
       ${moneyField("sim-card", "Carta total / contratada", S.simCard, "")}
       <div class="field"><label for="sim-date">Data da venda simulada</label>
         <input id="sim-date" data-sim-field="sim-date" type="date" value="${esc(S.simDate)}"></div>
-      ${moneyField("sim-sold-month", "Vendido no mês na Promove", S.simSoldMonth, "Total do mês do vendedor, já contando esta carta. Meta: R$ 350.000,00.")}
+      ${moneyField("sim-sold-month", "Vendido no mês na administradora principal", S.simSoldMonth, "Total do mês do vendedor, já contando esta carta. Meta: R$ 350.000,00.")}
       ${moneyField("sim-sold-linear", "Vendido nas lineares no mês", S.simSoldLinear, "Administradoras sem adesão. Gratificação de 0,1% batendo a meta.")}
     </div>
     <div id="sim-result">${simResultHtml()}</div>
@@ -5302,6 +5653,7 @@ function viewEquipe() {
       <button class="btn btn-royal" data-action="new-team">+ Nova equipe</button>
       <button class="btn btn-ghost" data-action="new-user">+ Novo acesso ao CRM</button>
       <span class="spacer"></span>
+      <button class="btn btn-ghost btn-sm" data-action="download-backup" title="Baixar uma cópia de segurança dos dados do CRM (só o gestor)">Baixar backup</button>
       <span class="badge badge-dark">Meta da empresa: ${fmtMoney(d.settings.companyGoal)}</span>
       <button class="btn btn-ghost btn-sm" data-action="edit-goal">Editar meta</button>
     </div>` : `<p class="muted" style="margin:0 0 16px">${isAdmin()
@@ -5372,7 +5724,8 @@ function viewEquipe() {
   <h2 class="section-title" id="equipe-administradoras" style="scroll-margin-top:16px">Administradoras de consórcio <span class="badge badge-royal">${fmtNum((d.administradoras || []).length)}</span></h2>
   ${(d.administradoras || []).length ? `<div class="grid grid-3">${d.administradoras.map((a) => `
     <article class="record"><div class="record-head">${avatarHtml({ name: a.name }, "md")}
-      <div class="who"><strong>${esc(a.name)}</strong><small>Administradora de consórcio${a.linear ? " · linear (sem adesão)" : ""}</small></div></div>
+      <div class="who"><strong>${esc(a.name)}</strong><small>Administradora de consórcio${a.linear ? " · linear (sem adesão)" : ""}</small></div>
+      ${a.awardPrimary ? `<span class="badge badge-gold">Principal da premiação</span>` : ""}</div>
       ${isGestor() ? `<div class="record-actions"><span class="spacer"></span>
         <button class="btn btn-ghost btn-sm" data-action="edit-adm" data-id="${esc(a.id)}">Editar</button>
         <button class="btn btn-danger btn-sm" data-action="delete-adm" data-id="${esc(a.id)}">Excluir</button>
@@ -5542,8 +5895,10 @@ function userFormModal(user) {
       ${user ? "" : field("Nome completo", textIn("uf-name", "", "Nome da pessoa"), { id: "uf-name", required: true })}
       ${user ? "" : field("E-mail de acesso", `<input id="uf-email" type="email" placeholder="pessoa@email.com">`, { id: "uf-email", required: true })}
       ${field(user ? "Nova senha (deixe em branco para manter)" : "Senha inicial",
-        `<input id="uf-pass" type="password" autocomplete="new-password" placeholder="••••••••">`,
-        { id: "uf-pass", required: !user, help: "Mínimo de 6 caracteres. A pessoa pode trocar depois em “Minha senha”." })}
+        `<input id="uf-pass" type="password" autocomplete="new-password" minlength="12" placeholder="••••••••••••">`,
+        { id: "uf-pass", required: !user, help: user
+          ? "Deixe em branco para manter a senha atual. Se for trocar: mínimo de 12 caracteres, de preferência uma frase-senha. Senhas comuns são recusadas."
+          : "Mínimo de 12 caracteres, de preferência uma frase-senha fácil de lembrar e difícil de adivinhar. Senhas comuns são recusadas. A pessoa pode trocar depois em “Minha senha”." })}
       ${field("Tipo de acesso", selectIn("uf-role", optionsHtml(ROLES, initialRole)), { id: "uf-role" })}
       ${field("Vendedor vinculado",
         selectIn("uf-seller", sellerOptions(u.sellerId || "", hasSellers ? "Selecione o vendedor" : "Nenhum vendedor cadastrado ainda")),
@@ -5591,6 +5946,10 @@ function userFormModal(user) {
     const data = { role, sellerId };
     if (!user) { data.name = val(form, "uf-name"); data.email = val(form, "uf-email"); }
     const pass = val(form, "uf-pass");
+    if (!user && !pass)
+      throw new Error("Crie uma senha inicial com no mínimo 12 caracteres, de preferência uma frase-senha.");
+    if (pass && pass.length < 12)
+      throw new Error("A senha precisa ter no mínimo 12 caracteres. Use uma frase-senha fácil de lembrar e difícil de adivinhar.");
     if (pass) data.password = pass;
     if (user) data.active = val(form, "uf-active") === "sim";
     return data;
@@ -5602,12 +5961,15 @@ function admFormModal(adm) {
     `<form id="adm-form" novalidate><div class="form-grid">
       ${field("Nome da administradora", textIn("adm-name", adm && adm.name, "Ex.: Promove Consórcio"), { id: "adm-name", required: true, full: true })}
       <div class="field full"><label class="check-card"><input type="checkbox" id="adm-linear" ${adm && adm.linear ? "checked" : ""}>
-        <span><strong>Linear (sem adesão)</strong><small>Entra na gratificação de 0,1% do mês quando o vendedor bate a meta mensal da Promove.</small></span></label></div>
+        <span><strong>Linear (sem adesão)</strong><small>Entra na gratificação de 0,1% do mês quando o vendedor bate a meta mensal da administradora principal.</small></span></label></div>
+      <div class="field full"><label class="check-card"><input type="checkbox" id="adm-award-primary" ${adm && adm.awardPrimary ? "checked" : ""}>
+        <span><strong>Administradora principal da premiação</strong><small>É ela que define a meta mensal, o salário, o percentual de premiação, a gratificação linear e os padrões da premiação. Só uma administradora pode ser a principal por vez: marcar esta desmarca a anterior. Renomear a administradora não desliga essa marcação.</small></span></label></div>
     </div><div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
     <button type="submit" class="btn btn-gold">${adm ? "Salvar" : "Cadastrar"}</button></div></form>`);
   $("[data-cancel]", root).addEventListener("click", requestCloseModal);
-  wireForm("adm-form", (form) => ({ name: val(form, "adm-name"), linear: $("#adm-linear", form).checked }),
+  wireForm("adm-form", (form) => ({ name: val(form, "adm-name"), linear: $("#adm-linear", form).checked,
+      awardPrimary: $("#adm-award-primary", form).checked }),
     (data) => adm ? put("/api/administradoras/" + adm.id, data) : post("/api/administradoras", data),
     adm ? "Administradora atualizada." : "Administradora cadastrada.");
 }
@@ -5626,13 +5988,98 @@ function changePasswordModal() {
   const root = openModal("Minha senha", "Troque a senha do seu acesso ao CRM.",
     `<form id="pass-form" novalidate><div class="form-grid">
       ${field("Senha atual", `<input id="pw-current" type="password" autocomplete="current-password">`, { id: "pw-current", required: true, full: true })}
-      ${field("Nova senha", `<input id="pw-next" type="password" autocomplete="new-password">`, { id: "pw-next", required: true, full: true, help: "Mínimo de 6 caracteres." })}
+      ${field("Nova senha", `<input id="pw-next" type="password" autocomplete="new-password" minlength="12">`, { id: "pw-next", required: true, full: true, help: "Mínimo de 12 caracteres. Use uma frase-senha fácil de lembrar e difícil de adivinhar. Senhas comuns são recusadas." })}
     </div><div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
     <button type="submit" class="btn btn-gold">Trocar senha</button></div></form>`);
   $("[data-cancel]", root).addEventListener("click", requestCloseModal);
-  wireForm("pass-form", (form) => ({ current: val(form, "pw-current"), next: val(form, "pw-next") }),
+  wireForm("pass-form", (form) => {
+    const next = val(form, "pw-next");
+    if (next.length < 12)
+      throw new Error("A nova senha precisa ter no mínimo 12 caracteres. Use uma frase-senha fácil de lembrar e difícil de adivinhar.");
+    return { current: val(form, "pw-current"), next };
+  },
     (data) => post("/api/change-password", data), "Senha trocada com sucesso.");
+}
+
+
+/* ============================================================
+   BACKUP (só gestor): baixa o JSON de GET /api/backup com o
+   cookie da sessão, tratando erro em português. O arquivo contém
+   dados sensíveis: confirmação antes e aviso de guarda segura.
+   ============================================================ */
+function backupFilename(disposition) {
+  const fallback = "crm-ss-capital-prime-backup-" + todaySP() + ".json";
+  let name = "";
+  if (disposition) {
+    const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    const plain = /filename="?([^";]+)"?/i.exec(disposition);
+    if (star) {
+      try { name = decodeURIComponent(star[1].trim().replace(/^"|"$/g, "")); }
+      catch (e) { name = ""; }
+    }
+    if (!name && plain) name = plain[1].trim();
+  }
+  name = String(name || "").split(/[\\/]/).pop()
+    .replace(/[\u0000-\u001f"]/g, "").trim();
+  return name || fallback;
+}
+async function downloadBackupFile() {
+  let res;
+  try {
+    res = await fetch("/api/backup", {
+      credentials: "same-origin",
+      headers: { "X-CRM-Tab": CRM_TAB_ID }
+    });
+  } catch (e) {
+    throw new Error("Não consegui baixar o backup agora. Confira sua conexão e tente de novo.");
+  }
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch (e) { /* erro sem corpo legível */ }
+    const err = new Error((body && body.error)
+      || "Não consegui baixar o backup agora. Tente de novo em instantes.");
+    err.status = res.status;
+    throw err;
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = backupFilename(res.headers.get("Content-Disposition"));
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function backupModal() {
+  if (!isGestor()) return;
+  const root = openModal("Baixar backup do CRM", "",
+    `<p style="line-height:1.55;margin:0">O backup é um arquivo com uma cópia dos dados do CRM para guardar fora do sistema.</p>
+    <p style="line-height:1.55"><strong>Atenção: o arquivo contém dados sensíveis da empresa</strong> — clientes, documentos listados, hashes de senha e demais cadastros. Quem tiver o arquivo tem acesso a essas informações.</p>
+    <p style="line-height:1.55;margin:0">Guarde o backup em <strong>local seguro</strong> (pasta protegida ou mídia guardada com você), <strong>fora de computador público</strong> ou compartilhado. Não envie o arquivo para pessoas sem necessidade.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" data-backup-cancel>Cancelar</button>
+      <button type="button" class="btn btn-gold" id="backup-go">Baixar backup</button>
+    </div>`);
+  $("[data-backup-cancel]", root).addEventListener("click", requestCloseModal);
+  const go = $("#backup-go", root);
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    go.setAttribute("aria-busy", "true");
+    go.textContent = "Preparando backup…";
+    try {
+      await downloadBackupFile();
+      closeModal();
+      toast("Backup baixado. Guarde o arquivo em local seguro, fora de computador público.");
+    } catch (e) {
+      toast(userErrorMessage(e), true);
+      if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); return; }
+      go.disabled = false;
+      go.removeAttribute("aria-busy");
+      go.textContent = "Baixar backup";
+    }
+  });
 }
 
 /* ============================================================
@@ -5646,9 +6093,14 @@ function bindScreen() {
     const action = el.dataset.action, id = el.dataset.id;
     try {
       switch (action) {
-        case "tab":
-          S.tab = (el.dataset.tab === "bordero" || el.dataset.tab === "comissoes") && !isGestor() ? "painel" : el.dataset.tab;
-          renderApp(); window.scrollTo({ top: 0 }); break;
+        case "tab": {
+          const targetTab = (el.dataset.tab === "bordero" || el.dataset.tab === "comissoes") && !isGestor() ? "painel" : el.dataset.tab;
+          const goTab = () => { S.tab = targetTab; renderApp(); window.scrollTo({ top: 0 }); };
+          if (targetTab !== S.tab && S.tab === "comissoes")
+            confirmCommissionDraftLeave(goTab);
+          else goTab();
+          break;
+        }
         case "show-more": {
           const cur = listLimits[el.dataset.list];
           if (cur) cur.limit += LIST_PAGE;
@@ -5687,8 +6139,14 @@ function bindScreen() {
           toast(on ? "Som de comemoração ligado: aplausos e fogos ao fechar venda." : "Som de comemoração desligado.");
           break;
         }
-        case "month-prev": S.month = shiftMonth(S.month, -1); await refresh(true); break;
-        case "month-next": S.month = shiftMonth(S.month, 1); await refresh(true); break;
+        case "month-prev":
+        case "month-next": {
+          const delta = action === "month-prev" ? -1 : 1;
+          const goMonth = async () => { S.month = shiftMonth(S.month, delta); await refresh(true); };
+          if (S.tab === "comissoes") confirmCommissionDraftLeave(goMonth);
+          else await goMonth();
+          break;
+        }
         case "logout":
           /* Só desconecta (TV/SSE) depois que o logout dá certo: se a
              chamada falhar, a sessão continua viva e conectada. */
@@ -5699,6 +6157,7 @@ function bindScreen() {
           S.borderoData = null; S.folhaData = null; S.payrollData = null;
           invalidateBordero(); S.borderoError = ""; S.borderoOverride = "";
           seenCelebrations.clear(); celebrationQueue.length = 0; liveSeq = null;
+          commissionDrafts.clear(); reviewDrafts.clear();
           renderAuth(false); toast("Você saiu do CRM. Até logo!");
           break;
         case "change-password": changePasswordModal(); break;
@@ -5851,6 +6310,7 @@ function bindScreen() {
           break;
         }
         case "edit-goal": goalModal(); break;
+        case "download-backup": backupModal(); break;
         case "commission-goto-rates": {
           const target = document.getElementById("comissoes-percentuais");
           if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -5861,28 +6321,41 @@ function bindScreen() {
           S.comStatus = ""; S.comPeriod = "semana"; S.comWeek = todaySP();
           renderApp();
           break;
+        case "commission-draft-discard": {
+          const adm = admById(id);
+          confirmModal("Descartar alterações da grade?",
+            `Descartar as alterações não salvas da grade de ${adm ? adm.name : "esta administradora"} e voltar aos valores salvos? O que foi digitado e não salvo se perde.`,
+            "Descartar alterações", async () => {
+              commissionDrafts.delete(id);
+              toast("Alterações descartadas. A grade voltou aos valores salvos.");
+            }, { destructive: true });
+          break;
+        }
         case "commission-settings-save": {
           const card = document.querySelector(`[data-commission-adm="${CSS.escape(id)}"]`);
           if (!card) break;
+          /* Lê do cartão e sincroniza o rascunho antes de validar:
+             erro de validação ou do servidor mantém o rascunho. */
+          captureCommissionDraft(card);
+          const values = readCommissionCard(card);
           const schedules = {};
           let invalid = null;
-          $$("[data-rate-code]", card).forEach((input) => {
-            const code = input.dataset.rateCode;
-            const list = parseSchedule(input.value);
+          for (const code of [1, 2, 3, 4, 5, 6, 7]) {
+            const list = parseSchedule(values.schedules[code]);
             if (list.some((v) => Number.isNaN(v) || v < 0 || v > 100)
               || scheduleSum(list) > 100 || list.length > 36) {
               invalid = `Código ${code}`;
             } else {
               schedules[code] = list;
             }
-          });
+          }
           const percentFields = [
-            [taxEl, "Imposto do CNPJ"], [awardPercentEl, "Premiação"],
-            [awardLinearEl, "Gratificação linear"]
+            [values.tax, "Imposto do CNPJ"], [values.awardPercent, "Premiação"],
+            [values.awardLinear, "Gratificação linear"]
           ];
-          const badPercent = percentFields.find(([el]) => el && el.value.trim()
-            && (Number.isNaN(parsePercent(el.value))
-              || parsePercent(el.value) < 0 || parsePercent(el.value) > 100));
+          const badPercent = percentFields.find(([value]) => value.trim()
+            && (Number.isNaN(parsePercent(value))
+              || parsePercent(value) < 0 || parsePercent(value) > 100));
           if (badPercent) {
             toast(`${badPercent[1]} inválido. Use um percentual de 0 a 100, ex.: 6 ou 0,6. Nada foi salvo.`, true);
             break;
@@ -5891,29 +6364,27 @@ function bindScreen() {
             toast(`Cronograma do ${invalid} inválido. Use percentuais separados por ponto e vírgula, somando até 100%, ex.: 3,00; 0,10; 0,20.`, true);
             break;
           }
-          const baseSel = $("[data-commission-base]", card);
-          const periodicitySel = $("[data-commission-periodicity]", card);
-          const awardMinEl = $("[data-award-min]", card);
-          const awardWageEl = $("[data-award-wage]", card);
-          const awardPercentEl = $("[data-award-percent]", card);
-          const awardLinearEl = $("[data-award-linear]", card);
-          const taxEl = $("[data-tax-percent]", card);
           el.disabled = true;
           try {
             const r = await put("/api/commission-settings", {
-              administradoraId: id, base: baseSel ? baseSel.value : "total",
-              periodicity: periodicitySel ? periodicitySel.value : "mensal",
-              taxPercent: taxEl && taxEl.value ? parsePercent(taxEl.value) : null,
+              administradoraId: id, base: values.base || "total",
+              periodicity: values.periodicity || "mensal",
+              taxPercent: values.tax.trim() ? parsePercent(values.tax) : null,
               award: {
-                minSold: awardMinEl && awardMinEl.value ? parseMoney(awardMinEl.value) : null,
-                minimumWage: awardWageEl && awardWageEl.value ? parseMoney(awardWageEl.value) : null,
-                awardPercent: awardPercentEl && awardPercentEl.value
-                  ? parsePercent(awardPercentEl.value) : null,
-                linearBonusPercent: awardLinearEl && awardLinearEl.value
-                  ? parsePercent(awardLinearEl.value) : null
+                minSold: values.awardMin ? parseMoney(values.awardMin) : null,
+                minimumWage: values.awardWage ? parseMoney(values.awardWage) : null,
+                awardPercent: values.awardPercent.trim()
+                  ? parsePercent(values.awardPercent) : null,
+                linearBonusPercent: values.awardLinear.trim()
+                  ? parsePercent(values.awardLinear) : null
               },
               schedules
             });
+            /* Sucesso limpa o rascunho — salvo se o gestor digitou
+               algo novo durante o salvamento, que continua guardado. */
+            const currentDraft = commissionDrafts.get(id);
+            if (!currentDraft || commissionDraftValuesEqual(currentDraft, values))
+              commissionDrafts.delete(id);
             invalidateBordero();
             await refresh(true);
             toast("Grade salva." + (r && r.recalculated
@@ -6125,6 +6596,12 @@ function bindScreen() {
           ? `${plural(list.length, "parcela", "parcelas")} · 1ª de ${fmtPercent(list[0])}`
           : "Em branco = sem grade neste código";
     });
+  });
+  /* Rascunho da grade: captura todos os campos do cartão a cada
+     digitação/troca, sem redesenhar nem roubar o foco. */
+  $$("[data-commission-adm]", app).forEach((card) => {
+    card.addEventListener("input", () => captureCommissionDraft(card));
+    card.addEventListener("change", () => captureCommissionDraft(card));
   });
   /* Simulação de comissão/premiação (só gestor): recalcula o
      resultado ao digitar, sem gravar nada e sem perder o foco. */

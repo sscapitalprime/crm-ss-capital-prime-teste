@@ -1459,7 +1459,7 @@ body.dark .field select:focus,body.dark .ficha-control select:focus,
 body.dark .select-pill:focus,body.dark .stage-select:focus{
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23a9bad2' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important}
 
-/* ---------- Símbolo SS do Flavio (logo-ss.png) ----------
+/* ---------- Símbolo SS antigo (substituído pela logo nova no fim) ----------
    Recorte da imagem enviada por ele: SS dourado metálico com o risco
    de luz prateado, fundo transparente. Substitui o SS de fonte + SVG
    no banner/login, na tela de carregamento e na ficha impressa.
@@ -3258,4 +3258,45 @@ body.tv-open .celebration-message p{font-size:clamp(17px,min(2.8vw,3.2dvh),26px)
   .celebration-card .btn{min-height:38px;padding:7px 18px}
   body.tv-open .celebration-hero,body.tv-open .celebration-card.big .celebration-hero{
     width:min(210px,30dvh);height:min(210px,30dvh)}
+}
+
+/* ---------- LOGO NOVA (2026-12-14): logo-ss-empreendimentos.jpg ----------
+   Imagem enviada pelo Flavio: monograma SS dourado + CAPITAL PRIME
+   EMPREENDIMENTOS sobre fundo preto. Como a logo já traz o nome
+   completo, saiu todo o texto de nome que acompanhava o símbolo antigo
+   (banner, lateral, TV, cartaz e impressos) — nada duplicado.
+   Nos fundos escuros o preto da imagem some com mix-blend-mode:screen,
+   sem retângulo visível; na tela de carregamento (fundo claro) e na
+   impressão ela entra como cartão preto arredondado. */
+.brand-logo-img{display:block;height:auto;width:clamp(232px,24vw,302px);max-width:100%;
+  mix-blend-mode:screen}
+.app-main .brand-logo-img{width:clamp(202px,17.5vw,254px)}
+.sidebar-ss{width:174px;max-width:100%;mix-blend-mode:screen}
+body:not(.tv-open) .sidebar-ss{width:174px}
+.sidebar-collapsed .sidebar-ss,
+body:not(.tv-open) .sidebar-collapsed .sidebar-ss{width:58px}
+.tv-ss{width:178px;mix-blend-mode:screen}
+.poster-brand{padding-top:0}
+.poster-brand-logo{display:block;height:auto;width:clamp(142px,15vw,192px);max-width:100%;
+  mix-blend-mode:screen}
+.poster-brand-foot .poster-brand-logo{width:clamp(126px,13vw,164px);margin-left:auto}
+body.tv-open .poster-brand-logo{width:196px}
+.boot-ss{width:min(302px,74vw);border-radius:18px;
+  box-shadow:0 18px 44px rgba(5,15,40,.45);animation:pulse 1.6s ease-in-out infinite}
+@media (max-width:1100px){
+  .brand-logo-img{width:clamp(214px,26vw,272px)}
+  .app-main .brand-logo-img{width:clamp(192px,20vw,232px)}
+  .tv-ss{width:150px}
+}
+@media (max-width:760px){
+  .brand-logo-img,.app-main .brand-logo-img{width:min(252px,66vw)}
+  .poster-brand-logo{width:min(176px,52vw);margin:0 auto}
+  .tv-ss{width:126px}
+}
+@media (max-width:480px){
+  .brand-logo-img,.app-main .brand-logo-img{width:min(224px,70vw)}
+}
+@media print{
+  .print-logo{display:block}
+  .print-logo img{width:172px;height:auto;display:block;border-radius:10px}
 }

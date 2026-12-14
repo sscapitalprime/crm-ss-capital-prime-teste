@@ -6,14 +6,15 @@
 <meta name="theme-color" content="#0a1428">
 <title>SS Capital Prime — CRM</title>
 <meta name="description" content="CRM da SS Capital Prime Empreendimentos: leads, vendas, equipe e ranking.">
-<link rel="icon" type="image/png" href="logo-ss.png">
+<link rel="icon" type="image/jpeg" href="logo-ss-empreendimentos.jpg">
 <!-- O servidor injeta ?v=<hash do conteúdo> nestas referências ao servir
      este HTML (sempre no-cache): publicar asset novo muda a URL sozinho e o
      navegador nunca fica com app.js/styles.css velhos do cache. -->
 <link rel="preload" as="image" href="banner-predio.jpg" fetchpriority="high">
-<!-- Símbolo SS recortado da imagem enviada pelo Flavio; o app.js lê esta
-     URL já versionada pelo servidor para banner/login e ficha impressa. -->
-<link rel="preload" as="image" href="logo-ss.png" data-brand-logo fetchpriority="high">
+<!-- Logo nova enviada pelo Flavio (2026-12-14): SS dourado + CAPITAL
+     PRIME EMPREENDIMENTOS sobre fundo preto; o app.js lê esta URL já
+     versionada pelo servidor para banner/login, lateral, TV e impressos. -->
+<link rel="preload" as="image" href="logo-ss-empreendimentos.jpg" data-brand-logo fetchpriority="high">
 <!-- Som da comemoração (aplausos + fogos): o app.js lê estas URLs já
      versionadas pelo servidor e pré-carrega o áudio depois do login. -->
 <link rel="prefetch" as="audio" href="celebration-sale.mp3" data-celebration-sound="sale">
@@ -26,7 +27,7 @@
 </head>
 <body>
 <div id="app" aria-live="polite">
-  <div class="boot"><img class="boot-ss" src="logo-ss.png" alt="" width="308" height="175"><p>Carregando o CRM SS Capital Prime…</p></div>
+  <div class="boot"><img class="boot-ss" src="logo-ss-empreendimentos.jpg" alt="SS Capital Prime Empreendimentos" width="880" height="700"><p>Carregando o CRM SS Capital Prime…</p></div>
 </div>
 <div id="modal-root"></div>
 <div id="toast-root" aria-live="assertive"></div>

@@ -904,6 +904,8 @@ function celebrationCard(opts) {
     <button class="btn btn-gold" data-celebration-close>Continuar vendendo</button>
   </div>`;
   document.body.appendChild(overlay);
+  /* Festa aberta: página atrás sem rolagem (sem barra lateral). */
+  document.body.classList.add("celebration-open");
   const stopCelebrationFx = celebrate(kind !== "sale");
   playCelebrationSound(kind, !!opts.remote, opts.raceSound);
   let remaining = kind === "sale" ? 9000 : 12000, started = Date.now(), timer = null, hovering = false;
@@ -920,6 +922,9 @@ function celebrationCard(opts) {
     if (pauseCapTimer) clearTimeout(pauseCapTimer);
     document.removeEventListener("keydown", onCelebrationKey, true);
     stopCelebrationSound(); stopCelebrationFx(); overlay.remove();
+    /* Restaura a rolagem da página, salvo se outra festa já abriu. */
+    if (!document.querySelector(".celebration-overlay"))
+      document.body.classList.remove("celebration-open");
     if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === "function")
       returnFocus.focus({ preventScroll: true });
     if (typeof opts.onClose === "function") opts.onClose();

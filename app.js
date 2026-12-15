@@ -1712,13 +1712,18 @@ async function refresh(keepTab) {
   if (!keepTab) window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-/* ---------- Banner (login e CRM) ---------- */
+/* ---------- Banner (login) e barra compacta (CRM logado) ----------
+   No CRM logado a logo grande do topo saiu (decisão do Flavio,
+   2026-12-15): na tela já ficam a logo do menu lateral e a do card
+   do dashboard, então a faixa/herói acima do "Olá" só repetia a
+   marca e roubava espaço dos números. Fica uma barra compacta só
+   com os controles (tema, som, usuário). O login/primeiro acesso
+   mantém o banner completo com logo e slogan. */
 function bannerHtml(user) {
   applyTheme();
   const dark = isDarkTheme();
   const soundOn = celebrationSoundOn();
-  return `<header class="banner${user ? "" : " banner-auth"}">${bannerArtHtml()}
-    <div class="banner-topbar">
+  const topbar = `<div class="banner-topbar">
       <div class="banner-chips">
         <button type="button" class="banner-chip" data-action="toggle-theme" aria-pressed="${dark}" title="Alternar entre modo claro e modo escuro">${dark ? "Modo claro" : "Modo escuro"} ${dark ? SUN_ICON : MOON_ICON}</button>
         ${user ? `<span class="banner-top-div" aria-hidden="true"></span>
@@ -1727,7 +1732,10 @@ function bannerHtml(user) {
         ${user ? `<div class="banner-user"><span>${esc(user.name)}</span>${avatarHtml({ name: user.name, photo: userPhoto(user) })}</div>`
         : `<span class="banner-chip banner-chip-static">Sem login ${PERSON_ICON}</span>`}
       </div>
-    </div>
+    </div>`;
+  if (user) return `<header class="banner banner-compact">${topbar}</header>`;
+  return `<header class="banner banner-auth">${bannerArtHtml()}
+    ${topbar}
     <div class="banner-inner">
       <div class="logo-lockup">
         ${brandLogoHtml("brand-logo-img")}

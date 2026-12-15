@@ -3429,3 +3429,12 @@ body:has(.auth-wrap){padding-bottom:0}
   .auth-card #auth-submit{min-height:44px}
   .auth-shell .footer{margin-top:5px;padding-top:5px;font-size:12px}
 }
+/* CRM logado sem a logo grande do topo (decisão do Flavio,
+   2026-12-15): ficam a logo do menu lateral e a do card do
+   dashboard. No lugar da faixa/herói, barra compacta escura só
+   com tema, som e usuário, colada na faixa de sessão. */
+.banner-compact{border-radius:20px}
+.banner-compact .banner-topbar{padding:10px 22px}
+@media (max-width:760px){
+  .banner-compact .banner-topbar{padding:8px 14px}
+}

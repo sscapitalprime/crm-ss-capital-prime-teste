@@ -3735,3 +3735,12 @@ body:has(.auth-wrap){padding-bottom:0}
   .tv-mode .podium-card.first{padding-top:60px}
   .tv-mode .poster-empty{margin-top:4px}
 }
+
+/* ===== Desempenho (2026-12-15): TV fluida sem mudar o visual =====
+   Camada própria p/ o overlay da TV (composição na GPU) e contenção
+   de pintura do palco: a troca de slide não repinta a página atrás. */
+.tv-mode{transform:translateZ(0)}
+.tv-stage{contain:layout paint}
+@media (prefers-reduced-motion:no-preference){
+  .tv-stage .logo-shine-copy{will-change:opacity,transform}
+}

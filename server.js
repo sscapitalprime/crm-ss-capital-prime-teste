@@ -4929,6 +4929,7 @@ function securityHeaders(req) {
   return headers;
 }
 const acceptsGzip = (req) => /\bgzip\b/.test(str(req && req.headers['accept-encoding']));
+const acceptsBrotli = (req) => /\bbr\b/.test(str(req && req.headers['accept-encoding']));
 
 function sendJson(req, res, status, payload) {
   let body = Buffer.from(JSON.stringify(payload));
@@ -4938,8 +4939,12 @@ function sendJson(req, res, status, payload) {
     'Cache-Control': 'no-store',
     Vary: 'Accept-Encoding',
   };
-  // JSON grande (state com fotos) vai gzipado quando o cliente aceita.
-  if (body.length > 1024 && acceptsGzip(req)) {
+  // JSON grande (state com fotos) vai comprimido quando o cliente aceita:
+  // brotli (qualidade 5, rápido) ganha do gzip; gzip é a reserva.
+  if (body.length > 1024 && acceptsBrotli(req)) {
+    body = zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } });
+    headers['Content-Encoding'] = 'br';
+  } else if (body.length > 1024 && acceptsGzip(req)) {
     body = zlib.gzipSync(body, { level: 6 });
     headers['Content-Encoding'] = 'gzip';
   }
@@ -6207,6 +6212,9 @@ function loadStaticAssets() {
     byFile.set(spec.file, content && {
       content,
       gzipped: spec.gzip ? zlib.gzipSync(content, { level: 9 }) : null,
+      // Brotli pré-computado no boot (qualidade máxima, custo único):
+      // app.js+styles.css caem ~35 KB a menos que no gzip.
+      brotlied: spec.gzip ? zlib.brotliCompressSync(content, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }) : null,
       etag: `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 32)}"`,
       version: versions[spec.file] || null,
     });
@@ -6237,8 +6245,11 @@ function serveStatic(req, res, pathname, searchParams) {
     return res.end();
   }
   let body = asset.content;
-  if (asset.gzipped && acceptsGzip(req)) {
-    body = asset.gzipped; // nunca gzipa o jpg (já comprimido)
+  if (asset.brotlied && acceptsBrotli(req)) {
+    body = asset.brotlied; // nunca comprime o jpg/mp3 (já comprimidos)
+    headers['Content-Encoding'] = 'br';
+  } else if (asset.gzipped && acceptsGzip(req)) {
+    body = asset.gzipped;
     headers['Content-Encoding'] = 'gzip';
   }
   headers['Content-Length'] = body.length;

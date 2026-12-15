@@ -576,7 +576,12 @@ let celebrationSoundsPreloaded = false;
 function preloadCelebrationSounds() {
   if (celebrationSoundsPreloaded || !celebrationSoundOn()) return;
   celebrationSoundsPreloaded = true;
-  try { for (const kind of Object.keys(CELEBRATION_SOUND_FILES)) celebrationAudioEl(kind).load(); } catch (e) { /* sem áudio: comemoração segue visual */ }
+  const load = () => {
+    try { for (const kind of Object.keys(CELEBRATION_SOUND_FILES)) celebrationAudioEl(kind).load(); } catch (e) { /* sem áudio: comemoração segue visual */ }
+  };
+  /* Em idle: os ~500 KB de mp3 não competem com a primeira tela. */
+  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 4000 });
+  else setTimeout(load, 1500);
 }
 /* Destrava o áudio DENTRO do clique que dispara a ação (registrar venda
    de teste / aprovar venda): toca mudo e pausa na hora, para o play de
@@ -2488,12 +2493,14 @@ function tvDateText() {
   const iso = todaySP();
   return iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
 }
+let tvLastSlideHtml = null;
 function renderTvSlide() {
   const rootEl = document.querySelector(".tv-mode");
   if (!rootEl) return;
   const stage = rootEl.querySelector(".tv-stage");
   if (stage) {
-    stage.innerHTML = tvSlideHtml();
+    const html = tvSlideHtml();
+    if (html !== tvLastSlideHtml) { stage.innerHTML = html; tvLastSlideHtml = html; }
     stage.setAttribute("aria-label", TV_SLIDES[tvSlide].label);
   }
   $$(".tv-dot", rootEl).forEach((dot, i) => {
@@ -2590,6 +2597,7 @@ async function enterTvMode() {
   }
   tvMode = true;
   tvSlide = 0;
+  tvLastSlideHtml = null;
   tvReturnFocus = document.activeElement;
   const overlay = document.createElement("div");
   overlay.className = "tv-mode";
@@ -2632,9 +2640,11 @@ async function enterTvMode() {
   tvRefreshTimer = setInterval(tvRefreshData, TV_REFRESH_MS);
   tvClockTimer = setInterval(() => {
     const clock = document.querySelector(".tv-clock");
-    if (clock) clock.textContent = tvClockText();
+    const clockText = tvClockText();
+    if (clock && clock.textContent !== clockText) clock.textContent = clockText;
     const date = document.querySelector(".tv-date");
-    if (date) date.textContent = tvDateText();
+    const dateText = tvDateText();
+    if (date && date.textContent !== dateText) date.textContent = dateText;
   }, 20000);
   tvRequestWakeLock();
   try {

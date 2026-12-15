@@ -300,6 +300,27 @@ function normalizeAdministradoras(list) {
   }
   return adms;
 }
+/* Limpeza de órfãos em uploads (B4): arquivo sem metadado no banco
+ * (crash entre gravar e apagar/substituir) é removido na subida do
+ * servidor — só com mais de 24 h, só arquivo comum da pasta de
+ * uploads e nunca com o banco bloqueado (aí não se sabe o que é
+ * órfão). Referenciado no banco nunca é tocado. */
+function cleanupOrphanUploads() {
+  if (dbBlocked) return;
+  let entries;
+  try { entries = fs.readdirSync(UPLOADS_DIR, { withFileTypes: true }); }
+  catch { return; }
+  const referenced = new Set((db.documents || [])
+    .map((d) => d && d.storedName && path.basename(d.storedName)).filter(Boolean));
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  for (const entry of entries) {
+    if (!entry.isFile() || referenced.has(entry.name)) continue;
+    const filePath = path.join(UPLOADS_DIR, entry.name);
+    try {
+      if (fs.statSync(filePath).mtimeMs < cutoff) fs.unlinkSync(filePath);
+    } catch { /* já sumiu/sem permissão: próximo boot tenta de novo */ }
+  }
+}
 function loadDb() {
   ensureDataDirs(); // mkdir só aqui, não a cada save
   if (fs.existsSync(DB_BLOCK_FILE)) {
@@ -384,6 +405,7 @@ function loadDb() {
     }
   }
   if (!Number.isInteger(db.celebrationSeq) || db.celebrationSeq < 0) db.celebrationSeq = 0;
+  cleanupOrphanUploads();
   db.administradoras = normalizeAdministradoras(db.administradoras);
   db.commissionSettings = normalizeCommissionSettings(db.commissionSettings);
   /* Venda real já aprovada antes do módulo de Comissões ganha a comissão
@@ -411,13 +433,40 @@ function saveDb() {
 }
 
 // ------------------------------------------------------------- autenticação
+/* Parâmetros do scrypt gravados com o hash (M5): hash novo nasce
+ * versionado (passParams) e hash antigo, sem o campo, continua
+ * conferindo pelos padrões históricos do Node (N=16384, r=8, p=1,
+ * 64 bytes) — ninguém perde o login. Tetos na leitura: parâmetro
+ * adulterado no banco não vira travamento do servidor no login. */
+const SCRYPT_PARAMS = { v: 1, N: 16384, r: 8, p: 1, keylen: 64 };
+function scryptParamsOf(user) {
+  const raw = user && user.passParams;
+  if (!raw || typeof raw !== 'object') return SCRYPT_PARAMS; // legado
+  const { N, r, p, keylen } = raw;
+  const ok = Number.isInteger(N) && N >= 1024 && N <= 65536
+    && (N & (N - 1)) === 0
+    && Number.isInteger(r) && r >= 1 && r <= 16
+    && Number.isInteger(p) && p >= 1 && p <= 4
+    && Number.isInteger(keylen) && keylen >= 32 && keylen <= 128
+    && 128 * N * r * p <= 128 * 1024 * 1024;
+  return ok ? { N, r, p, keylen } : null; // adulterado: não confere
+}
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
-  const passHash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, passHash };
+  const { N, r, p, keylen } = SCRYPT_PARAMS;
+  const passHash = crypto.scryptSync(password, salt, keylen,
+    { N, r, p, maxmem: 64 * 1024 * 1024 }).toString('hex');
+  return { salt, passHash, passParams: { ...SCRYPT_PARAMS } };
 }
 function verifyPassword(password, user) {
-  const candidate = crypto.scryptSync(password, user.salt, 64);
+  const params = scryptParamsOf(user);
+  if (!params || typeof user.salt !== 'string' || typeof user.passHash !== 'string') return false;
+  const { N, r, p, keylen } = params;
+  let candidate;
+  try {
+    candidate = crypto.scryptSync(password, user.salt, keylen,
+      { N, r, p, maxmem: 256 * 1024 * 1024 });
+  } catch { return false; }
   const stored = Buffer.from(user.passHash, 'hex');
   return stored.length === candidate.length && crypto.timingSafeEqual(stored, candidate);
 }
@@ -512,7 +561,7 @@ function validateNewPassword(password, label = 'A senha') {
 
 function publicUser(user, { omitPhoto = false } = {}) {
   if (!user) return null;
-  const { passHash, salt, ...rest } = user;
+  const { passHash, salt, passParams, ...rest } = user;
   if (omitPhoto) {
     // Dedupe: em users[] a foto de quem tem sellerId já viaja em sellers[].
     delete rest.photo;
@@ -599,7 +648,9 @@ function requireNotAdministrativo(user) {
  */
 function assertOwns(user, sellerId) {
   if (isVendedor(user) && (!user.sellerId || !sellerId || sellerId !== user.sellerId)) {
-    throw forbidden('Você só pode acessar os seus próprios registros.');
+    /* 404, não 403 (B3): registro de outro vendedor responde igual a
+     * registro inexistente — não confirma que o cliente existe. */
+    throw notFound('Registro não encontrado.');
   }
 }
 /** Acesso de vendedor sem vínculo não opera registros (legado/corrompido). */
@@ -2268,8 +2319,11 @@ route('POST', '/api/login', (req, res, body) => {
     throw new HttpError(401, 'E-mail ou senha incorretos.');
   }
   if (!user.active) {
+    /* Mesma resposta de senha errada (B3): senha certa em conta
+     * desativada não confirma e-mail+senha para quem está sondando.
+     * O motivo real fica só na auditoria. */
     audit('login.failure', user, { email, reason: 'inactive' });
-    throw forbidden('Este acesso está desativado. Fale com o gestor.');
+    throw new HttpError(401, 'E-mail ou senha incorretos.');
   }
   for (const key of keys) loginFailures.delete(key);
   createSession(res, req, user.id);

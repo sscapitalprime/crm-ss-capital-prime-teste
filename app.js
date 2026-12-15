@@ -133,6 +133,18 @@ const S = {
 const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* URL segura p/ src/href (B7): só caminho relativo da própria origem,
+ * https ou foto em data URL (jpeg/png/webp). javascript:, data:text,
+ * http e //outro-site caem no reserva — escape sozinho não basta
+ * quando a URL um dia vier de cadastro editável. */
+function safeUrl(v, fallback) {
+  const raw = String(v == null ? "" : v).trim();
+  if (!raw || /[\u0000-\u0020\\]/.test(raw)) return fallback || "";
+  if (/^data:image\/(?:png|jpe?g|webp);base64,/i.test(raw)) return raw;
+  if (/^https:\/\//i.test(raw)) return raw;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) return fallback || "";
+  return raw;
+}
 
 /* ---------- Formatação pt-BR ---------- */
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -436,7 +448,7 @@ function laurelSvg(metal) {
    funciona em public/ e na raiz achatada. */
 function brandLogoUrl() {
   const link = document.querySelector("link[data-brand-logo]");
-  return (link && link.getAttribute("href")) || "logo-ss-empreendimentos.png";
+  return safeUrl(link && link.getAttribute("href"), "logo-ss-empreendimentos.png");
 }
 /* Luz dourada varrendo a logo (pedido do Flavio, 2026-12-14): uma
    cópia iluminada da própria logo por cima, recortada por uma faixa
@@ -456,7 +468,7 @@ function brandLogoHtml(cls, opts) {
 }
 function bannerPhotoUrl() {
   const link = document.querySelector('link[rel="preload"][as="image"]');
-  return (link && link.getAttribute("href")) || "banner-predio.jpg";
+  return safeUrl(link && link.getAttribute("href"), "banner-predio.jpg");
 }
 function bannerArtHtml() {
   return `<div class="banner-photo" aria-hidden="true"><img src="${esc(bannerPhotoUrl())}" alt="" decoding="async"></div>
@@ -899,7 +911,7 @@ function nextCelebrationMessage() {
    cadastrada, as iniciais elegantes ocupam a mesma moldura. */
 function celebrationHeroHtml(opts) {
   const seller = opts.sellerId ? sellerById(opts.sellerId) : null;
-  const photo = opts.sellerPhoto || (seller && seller.photo) || null;
+  const photo = safeUrl(opts.sellerPhoto || (seller && seller.photo)) || null;
   const name = opts.sellerName || (seller && seller.name) || "Vendedor";
   return `<div class="celebration-hero" aria-hidden="true">
     <span class="celebration-hero-crown">${crownSvg("celebration-crown")}</span>
@@ -1258,7 +1270,7 @@ const isGestor = () => S.user && S.user.role === "gestor";
 const isAdmin = () => S.user && S.user.role === "administrativo";
 const canReview = () => isGestor() || isAdmin();
 function avatarHtml(person, cls) {
-  const photo = person && (person.photo || person.logo);
+  const photo = safeUrl(person && (person.photo || person.logo)) || null;
   const name = person ? person.name : "?";
   return `<span class="avatar ${cls || ""}">${photo ? `<img src="${esc(photo)}" alt="Foto de ${esc(name)}">` : esc(initials(name))}</span>`;
 }
@@ -1411,14 +1423,12 @@ function docsPanelInnerHtml(leadId, opts) {
       <p class="doc-hint">${esc(cat.hint)}</p>
       ${doc ? `<p class="doc-meta" title="${esc(doc.fileName)}">${esc(doc.fileName)}<br>
         <span class="muted">${fmtBytes(doc.size)} · ${fmtDateTime(doc.uploadedAt)}${doc.uploadedByName ? " · " + esc(doc.uploadedByName) : ""}</span></p>
-        ${cat.audio ? `<audio class="doc-audio" controls preload="metadata" src="${esc(doc.url)}"></audio>` : ""}`
+        ${cat.audio ? `<audio class="doc-audio" controls preload="metadata" src="${esc(safeUrl(doc.url))}"></audio>` : ""}`
         : `<p class="doc-meta muted">Nenhum arquivo fixado ainda.</p>`}
       <div class="doc-actions">
-        ${doc ? `<a class="btn btn-royal btn-sm" href="${esc(doc.url)}" target="_blank" rel="noopener">Abrir</a>` : ""}
-        ${canUpload ? `<label class="btn ${doc ? "btn-ghost" : "btn-gold"} btn-sm doc-upload-label">
-          ${doc ? "Substituir" : cat.audio ? "Enviar áudio" : "Enviar arquivo"}
-          <input type="file" class="doc-file-input" data-doc-upload="${esc(cat.key)}" accept="${accept}" hidden>
-        </label>` : ""}
+        ${doc ? `<a class="btn btn-royal btn-sm" href="${esc(safeUrl(doc.url))}" target="_blank" rel="noopener">Abrir</a>` : ""}
+        ${canUpload ? `<button type="button" class="btn ${doc ? "btn-ghost" : "btn-gold"} btn-sm doc-upload-label" data-doc-upload-btn="${esc(cat.key)}">${doc ? "Substituir" : cat.audio ? "Enviar áudio" : "Enviar arquivo"}</button>
+          <input type="file" class="doc-file-input" data-doc-upload="${esc(cat.key)}" accept="${accept}" hidden aria-label="${esc(cat.label)}: escolher arquivo">` : ""}
         ${canUpload && cat.audio ? `<button type="button" class="btn btn-ghost btn-sm" data-doc-record>● Gravar áudio</button>` : ""}
         ${doc && isGestor() && !opts.readOnly
           ? `<button type="button" class="btn btn-danger btn-sm" data-doc-delete="${esc(doc.id)}" data-doc-label="${esc(cat.label)}">Excluir</button>` : ""}
@@ -1527,6 +1537,12 @@ function wireDocsPanel(root, leadId, opts) {
     wireDocsPanel(root, leadId, opts);
     if (opts.onChange) opts.onChange();
   };
+  $$("[data-doc-upload-btn]", panel).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const input = panel.querySelector(`[data-doc-upload="${btn.dataset.docUploadBtn}"]`);
+      if (input) input.click();
+    });
+  });
   $$("[data-doc-upload]", panel).forEach((input) => {
     input.addEventListener("change", async () => {
       const file = input.files && input.files[0];
@@ -1541,10 +1557,8 @@ function wireDocsPanel(root, leadId, opts) {
           : "Arquivo muito grande. O limite é 8 MB por documento (PDF ou foto).", true);
         return;
       }
-      const label = input.closest(".doc-upload-label");
-      const labelText = label ? label.firstChild : null;
-      if (label) { label.classList.add("doc-uploading"); }
-      if (labelText) labelText.textContent = "Enviando… ";
+      const label = panel.querySelector(`[data-doc-upload-btn="${category}"]`);
+      if (label) { label.classList.add("doc-uploading"); label.disabled = true; label.textContent = "Enviando…"; }
       docOpStart(leadId, "upload");
       try {
         const result = await uploadDocument(leadId, category, file, file.name);
@@ -1556,9 +1570,9 @@ function wireDocsPanel(root, leadId, opts) {
         toast(userErrorMessage(e), true);
         /* Só restaura o rótulo se ele ainda é o painel deste cliente. */
         if (label && label.isConnected && panelStillCurrent()) {
-          label.classList.remove("doc-uploading");
-          if (labelText) labelText.textContent = docOf(leadId, category)
-            ? "Substituir " : cat && cat.audio ? "Enviar áudio " : "Enviar arquivo ";
+          label.classList.remove("doc-uploading"); label.disabled = false;
+          label.textContent = docOf(leadId, category)
+            ? "Substituir" : cat && cat.audio ? "Enviar áudio" : "Enviar arquivo";
         }
       } finally {
         docOpEnd(leadId, "upload");
@@ -2364,7 +2378,7 @@ function top3PosterHtml(opts) {
      iniciais elegantes; lugar aberto mantém a placa do número. */
   const medalHtml = (m, r) => {
     const seller = r && r.sellerId ? sellerById(r.sellerId) : null;
-    const photo = seller && seller.photo ? seller.photo : null;
+    const photo = seller && seller.photo ? (safeUrl(seller.photo) || null) : null;
     if (!r) return `<div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque"><span class="podium-pos">${m.pos}</span><span class="podium-stars" aria-hidden="true">★★★</span></div></div>`;
     return `<div class="podium-medal">${laurelSvg(m.metal)}<div class="podium-plaque podium-plaque-photo">${photo
       ? `<img src="${esc(photo)}" alt="Foto de ${esc(r.name)}">`

@@ -3438,3 +3438,54 @@ body:has(.auth-wrap){padding-bottom:0}
 @media (max-width:760px){
   .banner-compact .banner-topbar{padding:8px 14px}
 }
+
+/* ---------- MODO TV TELA INTEIRA, UMA LOGO SÓ (2026-12-15) ----------
+   Pedido do Flavio vendo o Dashboard e o Top 3 no notebook: duas
+   logos na mesma tela é desnecessário e o card tem que pegar a
+   tela inteira. No Modo TV fica só a logo do topo da TV (com a luz
+   dourada aprovada); as logos internas do Dashboard/Top 3 saem no
+   app.js (opts.tv) e o rodapé do cartaz fica sem logo. O card
+   ocupa 100% da tela, sem margem nem canto arredondado, e os
+   controles da TV (logo, AO VIVO, relógio, Sair e a navegação
+   Dashboard/Top 3/Corrida) flutuam sobre ele nas bordas, com o
+   conteúdo reservando respiro no topo e embaixo para nada ficar
+   escondido atrás deles. Corrida da Meta segue o mesmo desenho. */
+.tv-mode .tv-head{position:absolute;top:0;left:0;right:0;z-index:20;
+  padding:14px 30px 0;pointer-events:none}
+.tv-mode .tv-head .tv-exit{pointer-events:auto}
+.tv-mode .tv-ss{width:clamp(118px,11vw,168px)}
+.tv-mode .tv-foot{position:absolute;bottom:0;left:0;right:0;z-index:20;
+  padding:26px 30px 12px;pointer-events:none;
+  background:linear-gradient(180deg,transparent,rgba(1,6,26,.72) 55%)}
+.tv-mode .tv-foot button{pointer-events:auto}
+.tv-mode .tv-stage{padding:0}
+.tv-mode .tv-stage>*{height:100%;margin:0;border:0;border-radius:0;
+  display:flex;flex-direction:column}
+.tv-mode .cine,.tv-mode .poster,.tv-mode .race{
+  padding:clamp(104px,14.5dvh,154px) 48px 86px}
+.tv-mode .cine-main{flex:1 1 auto;min-height:0;width:100%;
+  display:flex;align-items:center;justify-content:center}
+.tv-mode .cine-numbers{width:100%}
+.tv-mode .poster .podium{flex:0 1 auto;min-height:0;width:100%}
+.tv-mode .poster-empty{margin-bottom:auto}
+.tv-mode .race-grid{flex:1 1 auto;min-height:0;align-content:start}
+.tv-mode .poster-foot{margin:auto -48px -86px;padding:12px 48px 96px}
+.tv-mode .poster-foot-trophy .trophy{width:46px}
+.tv-mode .poster-foot .poster-phrase{font-size:clamp(19px,2.2vw,27px)}
+.tv-mode .race-foot{margin-top:auto;padding-bottom:6px}
+.poster-brand-tv-spacer{min-height:1px}
+.tv-mode .cine-head .poster-brand-tv-spacer::after{display:none}
+@media (max-height:850px){
+  .tv-mode .tv-head{padding:9px 24px 0}
+  .tv-mode .tv-ss{width:104px}
+  .tv-mode .tv-foot{padding:18px 24px 8px}
+  .tv-mode .cine,.tv-mode .poster,.tv-mode .race{padding:82px 30px 64px}
+  .tv-mode .poster-foot{margin:auto -30px -64px;padding:9px 30px 70px}
+  .tv-mode .poster-foot-trophy .trophy{width:38px}
+  .tv-mode .poster-foot .poster-phrase{font-size:20px}
+}
+@media (max-height:600px){
+  .tv-mode .tv-ss{width:84px}
+  .tv-mode .cine,.tv-mode .poster,.tv-mode .race{padding:68px 20px 54px}
+  .tv-mode .poster-foot{margin:auto -20px -54px;padding:7px 20px 58px}
+}

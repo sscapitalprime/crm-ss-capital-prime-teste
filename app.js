@@ -2151,7 +2151,9 @@ function activityRankingsHtml() {
 /* ============================================================
    PAINEL
    ============================================================ */
-/* Dashboard cinematográfico (Painel e Modo TV reaproveitam o mesmo). */
+/* Dashboard cinematográfico (Painel e Modo TV reaproveitam o mesmo).
+   No Modo TV (opts.tv) as logos internas do card saem: fica só a logo
+   do topo da TV, sem duplicar (decisão do Flavio, 2026-12-15). */
 function cineDashboardHtml(opts) {
   const d = D(), db = d.dashboard;
   const fu = d.followUps || { overdue: [], today: [], next7: [], noDate: [] };
@@ -2172,7 +2174,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
     <header class="cine-head">
-      <div class="poster-brand">${brandLogoHtml("poster-brand-logo")}</div>
+      ${opts && opts.tv ? `<div class="poster-brand poster-brand-tv-spacer" aria-hidden="true"></div>` : `<div class="poster-brand">${brandLogoHtml("poster-brand-logo")}</div>`}
       <div class="cine-title-wrap">
         ${crownSvg("cine-crown")}
         <div class="poster-plaque cine-title-plaque"><h2><span class="poster-title-silver">Dashboard</span> <span class="poster-title-gold">do Ciclo</span></h2></div>
@@ -2203,7 +2205,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-foot cine-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
       <p class="poster-phrase">Excelência <em>em resultados!</em></p>
-      <div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo")}</div>
+      ${opts && opts.tv ? "" : `<div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo")}</div>`}
     </div>
   </section>
 `;
@@ -2270,7 +2272,9 @@ function rankRowHtml(r, i) {
 /* ============================================================
    GAMIFICAÇÃO — cartaz premium TOP 3 DO CICLO
    ============================================================ */
-/* Cartaz Top 3 do Ciclo (Gamificação e Modo TV reaproveitam o mesmo). */
+/* Cartaz Top 3 do Ciclo (Gamificação e Modo TV reaproveitam o mesmo).
+   No Modo TV (opts.tv) as logos internas do cartaz saem: fica só a
+   logo do topo da TV, sem duplicar (decisão do Flavio, 2026-12-15). */
 function top3PosterHtml(opts) {
   const d = D();
   const ranking = d.ranking || [];
@@ -2363,7 +2367,7 @@ function top3PosterHtml(opts) {
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
     <div class="poster-head">
-      <div class="poster-brand">${brandLogoHtml("poster-brand-logo")}</div>
+      ${opts && opts.tv ? `<div class="poster-brand poster-brand-tv-spacer" aria-hidden="true"></div>` : `<div class="poster-brand">${brandLogoHtml("poster-brand-logo")}</div>`}
       <div class="poster-title-wrap">
         ${crownSvg("poster-crown")}
         <div class="poster-plaque"><h2 aria-label="Top 3 do Ciclo"><span class="poster-title-silver">TOP</span> <span class="poster-title-gold">3 DO CICLO</span></h2></div>
@@ -2376,7 +2380,7 @@ function top3PosterHtml(opts) {
     <div class="poster-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
       <p class="poster-phrase">Excelência <em>em resultados!</em></p>
-      <div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo")}</div>
+      ${opts && opts.tv ? "" : `<div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo")}</div>`}
     </div>
   </section>
 `;

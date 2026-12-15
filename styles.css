@@ -3617,3 +3617,56 @@ body:has(.auth-wrap){padding-bottom:0}
   .tv-mode .tv-date{font-size:16px}
   .tv-mode .tv-head-right{gap:13px}
 }
+
+/* ---------- MODO TV SEM CORTES (2026-12-15) ----------
+   Foto do Flavio no notebook: medalhas 1º/2º/3º cortadas pela
+   borda de cima dos cards, "Lugar aberto" atrás da medalha, logo
+   do topo cortada na esquerda e botão Sair cortado na direita.
+   Causas: (1) o overflow:hidden do pódio (correção anterior do
+   rodapé) recortava a medalha, que sobe acima do card para fora
+   da caixa do pódio — margem não protege de overflow; o respiro
+   da medalha agora é padding DENTRO do pódio e o overflow volta
+   a ser visível, com o card reservando altura para o nome ficar
+   abaixo da medalha; (2) o topo da TV não encolhia: com a data
+   completa somada, logo + AO VIVO + mês + data + hora + Sair
+   estouravam a largura e cortavam nas duas pontas. Agora o topo
+   encolhe por largura (mês some em tela estreita, pois a data
+   completa já diz o mês) e logo/Sair nunca saem da tela. */
+.tv-mode{overflow:hidden}
+.tv-mode .tv-head{gap:clamp(10px,2vw,24px);
+  padding-left:max(24px,env(safe-area-inset-left));
+  padding-right:max(24px,env(safe-area-inset-right))}
+.tv-mode .tv-brand{flex:0 1 auto}
+.tv-mode .tv-brand .logo-shine{flex:0 1 auto;min-width:0}
+.tv-mode .tv-ss{max-width:100%}
+.tv-mode .tv-head-right{flex:0 1 auto;min-width:0;gap:clamp(8px,1.4vw,18px)}
+.tv-mode .tv-live,.tv-mode .tv-month,.tv-mode .tv-date,.tv-mode .tv-clock{flex:0 0 auto}
+.tv-mode .tv-exit{flex:0 0 auto;white-space:nowrap}
+@media (max-width:1180px){
+  .tv-mode .tv-month{display:none}
+}
+@media (max-width:820px){
+  .tv-mode .tv-ss{width:84px}
+  .tv-mode .tv-live{padding:5px 11px;font-size:12px}
+  .tv-mode .tv-date{font-size:14.5px}
+  .tv-mode .tv-clock{font-size:19px}
+  .tv-mode .tv-exit{padding:8px 14px;font-size:14.5px}
+}
+@media (max-width:620px){
+  .tv-mode .tv-live{display:none}
+  .tv-mode .tv-ss{width:72px}
+}
+/* Pódio: medalha inteira dentro da caixa, nome abaixo dela */
+.tv-mode .poster .podium{overflow:visible;padding-top:82px;margin-top:0}
+@media (max-height:950px){
+  .tv-mode .poster .podium{padding-top:56px;margin-top:2px}
+  .tv-mode .podium-card{padding-top:44px}
+  .tv-mode .podium-card.first{padding-top:50px}
+}
+@media (max-height:700px){
+  .tv-mode .poster .podium{padding-top:52px;margin-top:0}
+  .tv-mode .podium-card{padding-top:36px}
+  .tv-mode .podium-card.first{padding-top:42px}
+  .tv-mode .podium-medal{top:-38px}
+  .tv-mode .podium-card.first .podium-medal{top:-42px}
+}

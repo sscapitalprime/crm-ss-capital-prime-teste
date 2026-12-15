@@ -92,6 +92,13 @@ function pagedSlice(key, signature, items) {
   listLimits[key] = { signature, limit };
   return items.slice(0, limit);
 }
+/* Redesenha devolvendo o foco ao controle equivalente (M10):
+ * filtro e "Mostrar mais" não jogam o foco de teclado no corpo. */
+function renderKeepingFocus(selector) {
+  renderApp();
+  const again = selector ? $(selector) : null;
+  if (again && typeof again.focus === "function") again.focus({ preventScroll: true });
+}
 function showMoreHtml(key, total) {
   const cur = listLimits[key];
   if (!cur || total <= cur.limit) return "";
@@ -443,9 +450,9 @@ function brandLogoUrl() {
    entrada, Modo TV e cartaz da Gamificação mantêm a animação. */
 function brandLogoHtml(cls, opts) {
   const url = brandLogoUrl();
-  const img = `<img class="${cls}" src="${url}" alt="${esc(companyName())}" width="880" height="673" decoding="async">`;
+  const img = `<img class="${cls}" src="${esc(url)}" alt="${esc(companyName())}" width="880" height="673" decoding="async">`;
   if (opts && opts.static) return `<span class="logo-static">${img}</span>`;
-  return `<span class="logo-shine">${img}<img class="logo-shine-copy" src="${url}" alt="" aria-hidden="true" width="880" height="673" decoding="async"></span>`;
+  return `<span class="logo-shine">${img}<img class="logo-shine-copy" src="${esc(url)}" alt="" aria-hidden="true" width="880" height="673" decoding="async"></span>`;
 }
 function bannerPhotoUrl() {
   const link = document.querySelector('link[rel="preload"][as="image"]');
@@ -1172,6 +1179,43 @@ function connectLive() {
     }
   };
 }
+/* Encerramento local único (M2/B10): logout e sessão expirada
+ * (401) limpam a tela do mesmo jeito — estado com clientes/
+ * comissões, modal aberto (ficha com CPF), última impressão,
+ * festa na fila, filtros e simulação do usuário anterior não
+ * ficam visíveis nem herdados por quem sentar no aparelho. */
+function endLocalSession() {
+  exitTvMode();
+  disconnectLive(true);
+  stopCelebrationSound();
+  const overlay = document.querySelector(".celebration-overlay");
+  if (overlay) overlay.remove();
+  celebrationQueue.length = 0;
+  seenCelebrations.clear();
+  liveSeq = null;
+  if (typeof closeModal === "function") closeModal(true, { skipHook: true });
+  const printRoot = $("#print-root");
+  if (printRoot) printRoot.innerHTML = "";
+  document.body.classList.remove("printing-ficha", "printing-bordero");
+  S.user = null; S.data = null; S.tab = "painel";
+  S.month = todaySP().slice(0, 7);
+  S.leadSearch = ""; S.leadStage = ""; S.leadSegment = ""; S.leadSeller = "";
+  S.comSeller = ""; S.comTeam = ""; S.comAdm = ""; S.comCode = ""; S.comStatus = "";
+  S.comPeriod = "semana"; S.comWeek = todaySP();
+  S.borSeller = ""; S.borTeam = ""; S.borAdm = ""; S.borCode = ""; S.borStatus = "";
+  S.borPeriod = "semana"; S.borWeek = todaySP();
+  S.paySeller = ""; S.payPeriod = "semana"; S.payWeek = todaySP();
+  S.borderoData = null; S.folhaData = null; S.borderoKey = ""; S.folhaKey = "";
+  S.payrollMonth = shiftMonth(todaySP().slice(0, 7), -1);
+  S.payrollData = null; S.payrollKey = "";
+  S.simSeller = ""; S.simAdm = ""; S.simSegment = "imoveis"; S.simCode = "4";
+  S.simCard = 350000; S.simSoldMonth = 350000; S.simSoldLinear = 0; S.simDate = todaySP();
+  S.borderoError = ""; S.borderoOverride = "";
+  for (const key of Object.keys(listLimits)) delete listLimits[key];
+  dataIndexCache = { data: null, index: null };
+  invalidateBordero();
+  renderAuth(false);
+}
 function disconnectLive(resetBackoff) {
   if (liveReconnectTimer) { clearTimeout(liveReconnectTimer); liveReconnectTimer = null; }
   if (resetBackoff) liveReconnectDelayMs = 3000;
@@ -1703,8 +1747,12 @@ async function boot() {
     bindScreen();
   }
 }
+let loadStateSeq = 0;
 async function loadState() {
-  S.data = await api("/api/state?month=" + encodeURIComponent(S.month));
+  const seq = ++loadStateSeq;
+  const data = await api("/api/state?month=" + encodeURIComponent(S.month));
+  if (seq !== loadStateSeq) return; /* resposta velha: descarta */
+  S.data = data;
   if (S.data.user) S.user = S.data.user;
   /* Cursor da comemoração ao vivo: só festa depois daqui (atualizar a
      página não repete festa antiga). */
@@ -2541,7 +2589,7 @@ async function tvRefreshData() {
     renderTvSlide();
   } catch (e) {
     S.month = previousMonth; /* falha não dessincroniza mês x dados na tela */
-    if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
+    if (e && e.status === 401) { endLocalSession(); }
     /* sem rede por um instante: mantém o último slide e tenta no próximo ciclo */
   }
 }
@@ -2571,6 +2619,20 @@ function tvReleaseWakeLock() {
 function onTvKeydown(e) {
   if (!tvMode) return;
   if (document.querySelector(".celebration-overlay")) return; /* Esc fecha a festa primeiro */
+  if (e.key === "Tab") {
+    /* Foco preso nos controles da TV (M10): Tab não passeia
+     * invisível pelo CRM atrás do overlay. */
+    const overlay = document.querySelector(".tv-mode");
+    const items = overlay ? $$("button:not([disabled])", overlay) : [];
+    if (!items.length) { e.preventDefault(); return; }
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !overlay.contains(document.activeElement))) {
+      e.preventDefault(); last.focus({ preventScroll: true });
+    } else if (!e.shiftKey && (document.activeElement === last || !overlay.contains(document.activeElement))) {
+      e.preventDefault(); first.focus({ preventScroll: true });
+    }
+    return;
+  }
   if (e.key === "Escape") { e.preventDefault(); exitTvMode(); }
   else if (e.key === "ArrowRight") { e.preventDefault(); tvAdvance(1); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); tvAdvance(-1); }
@@ -2627,6 +2689,10 @@ async function enterTvMode() {
     </footer>`;
   document.body.appendChild(overlay);
   document.body.classList.add("tv-open");
+  /* CRM atrás da TV fora do Tab/leitor de tela enquanto a TV
+   * está aberta (M10); a festa, fora do #app, continua por cima. */
+  const appBehind = $("#app");
+  if (appBehind && "inert" in appBehind) appBehind.inert = true;
   overlay.querySelector("[data-tv-exit]").addEventListener("click", exitTvMode);
   overlay.querySelector("[data-tv-prev]").addEventListener("click", () => tvAdvance(-1));
   overlay.querySelector("[data-tv-next]").addEventListener("click", () => tvAdvance(1));
@@ -2672,6 +2738,8 @@ function exitTvMode() {
   const overlay = document.querySelector(".tv-mode");
   if (overlay) overlay.remove();
   document.body.classList.remove("tv-open");
+  const appBehind = $("#app");
+  if (appBehind && "inert" in appBehind) appBehind.inert = false;
   if (tvFullscreen && document.fullscreenElement) {
     tvFullscreen = false;
     try { document.exitFullscreen(); } catch (e) { /* já saiu */ }
@@ -2911,7 +2979,7 @@ function wireForm(formId, collect, submit, successMsg) {
         toast(successMsg + " (A tela não recarregou; atualize a página para ver.)", true);
         return;
       }
-      if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); return; }
+      if (e && e.status === 401) { endLocalSession(); return; }
       if (errBox) {
         errBox.innerHTML = formErrorHtml(e);
         if (e && e.focusEl && e.focusEl.isConnected) {
@@ -2940,7 +3008,7 @@ function confirmModal(title, text, confirmLabel, onConfirm, opts) {
     try { await onConfirm(); confirmed = true; closeModal(); await refresh(true); }
     catch (err) {
       if (confirmed) { toast("Feito. A tela não recarregou; atualize a página para ver.", true); return; }
-      if (err && err.status === 401) { exitTvMode(); S.user = null; renderAuth(false); return; }
+      if (err && err.status === 401) { endLocalSession(); return; }
       $("#form-error", root).innerHTML = formErrorHtml(err);
       btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = label;
     }
@@ -3999,7 +4067,7 @@ function printFicha(root, data) {
     <th>${esc(doc.label)}</th>
     <td>${doc.status === "fixado" ? "Fixado no cliente" : doc.status === "pendente" ? "Pendente (alerta ativo)" : "Faltando"}</td></tr>`).join("");
   printRoot.innerHTML = `<div class="print-sheet">
-    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673"></div>
+    <header><div class="print-logo"><img src="${esc(brandLogoUrl())}" alt="${esc(companyName())}" width="880" height="673"></div>
       <p>Ficha cadastral</p></header>
     <h1>${esc(fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "Cliente")}</h1>
     <p class="print-sub">Ficha da SS Capital Prime para preenchimento junto à administradora · Emitida em ${esc(fmtDateTime(new Date().toISOString()))}</p>
@@ -4390,7 +4458,7 @@ function confirmCommissionDraftLeave(onProceed) {
       const result = onProceed();
       if (result && result.catch) result.catch((e) => {
         toast(userErrorMessage(e), true);
-        if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
+        if (e && e.status === 401) { endLocalSession(); }
       });
     } catch (e) {
       toast(userErrorMessage(e), true);
@@ -5023,6 +5091,9 @@ function ensureBorderoData() {
     folhaSellerId() ? api("/api/bordero/folha?" + fKey) : Promise.resolve(null),
     api("/api/bordero/folha-mensal?month=" + encodeURIComponent(pKey))
   ]).then(([bordero, folha, payroll]) => {
+    /* Filtro/mês mudou durante a busca: resposta velha descarta e
+     * o finally rebusca com as chaves atuais (sem tela errada). */
+    if (bKey !== borderoQueryString() || fKey !== folhaQueryString() || pKey !== S.payrollMonth) return;
     S.borderoData = bordero; S.folhaData = folha; S.payrollData = payroll;
     S.borderoKey = bKey; S.folhaKey = fKey; S.payrollKey = pKey; S.borderoError = "";
   }).catch((e) => {
@@ -5032,6 +5103,7 @@ function ensureBorderoData() {
     .finally(() => {
       borderoLoading = false;
       if (S.tab === "bordero" && isGestor()) renderApp();
+      else scheduleBorderoPrefetch();
     });
 }
 function invalidateBordero() {
@@ -5058,7 +5130,7 @@ function doPrintSheet(html) {
 }
 function printSheetShell(title, sub, meta, bodyHtml, footNote, signLabel) {
   return `<div class="print-sheet print-bordero-sheet">
-    <header><div class="print-logo"><img src="${brandLogoUrl()}" alt="${esc(companyName())}" width="880" height="673"></div></header>
+    <header><div class="print-logo"><img src="${esc(brandLogoUrl())}" alt="${esc(companyName())}" width="880" height="673"></div></header>
     <h1>${esc(title)}</h1>
     <p class="print-sub">${esc(sub)}</p>
     <table class="print-meta">${meta.map(([k, v]) =>
@@ -6143,7 +6215,7 @@ function backupModal() {
       toast("Backup baixado. Guarde o arquivo em local seguro, fora de computador público.");
     } catch (e) {
       toast(userErrorMessage(e), true);
-      if (e && e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); return; }
+      if (e && e.status === 401) { endLocalSession(); return; }
       go.disabled = false;
       go.removeAttribute("aria-busy");
       go.textContent = "Baixar backup";
@@ -6173,7 +6245,7 @@ function bindScreen() {
         case "show-more": {
           const cur = listLimits[el.dataset.list];
           if (cur) cur.limit += LIST_PAGE;
-          renderApp();
+          renderKeepingFocus(`[data-action="show-more"][data-list="${el.dataset.list}"]`);
           break;
         }
         case "toggle-sidebar": {
@@ -6220,14 +6292,8 @@ function bindScreen() {
           /* Só desconecta (TV/SSE) depois que o logout dá certo: se a
              chamada falhar, a sessão continua viva e conectada. */
           await post("/api/logout", {});
-          exitTvMode();
-          disconnectLive(true);
-          S.user = null; S.data = null; S.tab = "painel";
-          S.borderoData = null; S.folhaData = null; S.payrollData = null;
-          invalidateBordero(); S.borderoError = ""; S.borderoOverride = "";
-          seenCelebrations.clear(); celebrationQueue.length = 0; liveSeq = null;
-          commissionDrafts.clear(); reviewDrafts.clear();
-          renderAuth(false); toast("Você saiu do CRM. Até logo!");
+          endLocalSession();
+          toast("Você saiu do CRM. Até logo!");
           break;
         case "change-password": changePasswordModal(); break;
         case "change-my-photo": {
@@ -6563,7 +6629,7 @@ function bindScreen() {
       }
     } catch (e) {
       toast(userErrorMessage(e), true);
-      if (e.status === 401) { exitTvMode(); S.user = null; renderAuth(false); }
+      if (e.status === 401) { endLocalSession(); }
     }
   };
   /* Troca de etapa direto no cartão do lead (a trava do fechado_ganho vale aqui também). */
@@ -6608,7 +6674,7 @@ function bindScreen() {
           toast("Foto atualizada. Ficou premium!");
         } catch (e) {
           toast(userErrorMessage(e), true);
-          if (e.status === 401) { S.user = null; renderAuth(false); }
+          if (e.status === 401) { endLocalSession(); }
         }
       });
     });
@@ -6629,9 +6695,9 @@ function bindScreen() {
     });
   }
   const stageF = $("#lead-stage", app), segmentF = $("#lead-segment", app), sellerF = $("#lead-seller", app);
-  if (stageF) stageF.addEventListener("change", () => { S.leadStage = stageF.value; renderApp(); });
-  if (segmentF) segmentF.addEventListener("change", () => { S.leadSegment = segmentF.value; renderApp(); });
-  if (sellerF) sellerF.addEventListener("change", () => { S.leadSeller = sellerF.value; renderApp(); });
+  if (stageF) stageF.addEventListener("change", () => { S.leadStage = stageF.value; renderKeepingFocus("#lead-stage"); });
+  if (segmentF) segmentF.addEventListener("change", () => { S.leadSegment = segmentF.value; renderKeepingFocus("#lead-segment"); });
+  if (sellerF) sellerF.addEventListener("change", () => { S.leadSeller = sellerF.value; renderKeepingFocus("#lead-seller"); });
   /* Filtros de comissões. */
   const comFilters = [
     ["#com-seller", "comSeller"], ["#com-team", "comTeam"], ["#com-adm", "comAdm"],
@@ -6639,7 +6705,7 @@ function bindScreen() {
   ];
   for (const [selector, key] of comFilters) {
     const sel = $(selector, app);
-    if (sel) sel.addEventListener("change", () => { S[key] = sel.value; renderApp(); });
+    if (sel) sel.addEventListener("change", () => { S[key] = sel.value; renderKeepingFocus(selector); });
   }
   /* Meta/salário da premiação com máscara de dinheiro (digitar
      400000 vira 400.000,00, nunca R$ 4.000,00). */
@@ -6696,10 +6762,10 @@ function bindScreen() {
   });
   const comPeriodScope = $("#com-period-scope", app);
   if (comPeriodScope) comPeriodScope.addEventListener("change", () => {
-    S.comPeriod = comPeriodScope.value; renderApp();
+    S.comPeriod = comPeriodScope.value; renderKeepingFocus("#com-period-scope");
   });
   const comWeek = $("#com-week", app);
-  if (comWeek) comWeek.addEventListener("change", () => { S.comWeek = comWeek.value || todaySP(); renderApp(); });
+  if (comWeek) comWeek.addEventListener("change", () => { S.comWeek = comWeek.value || todaySP(); renderKeepingFocus("#com-week"); });
   /* Filtros do borderô/folha (só gestor; servidor também recusa os demais). */
   const borFilters = [
     ["#bor-seller", "borSeller"], ["#bor-team", "borTeam"], ["#bor-adm", "borAdm"],
@@ -6707,24 +6773,24 @@ function bindScreen() {
   ];
   for (const [selector, key] of borFilters) {
     const sel = $(selector, app);
-    if (sel) sel.addEventListener("change", () => { S[key] = sel.value; renderApp(); });
+    if (sel) sel.addEventListener("change", () => { S[key] = sel.value; renderKeepingFocus(selector); });
   }
   const borPeriodScope = $("#bor-period-scope", app);
   if (borPeriodScope) borPeriodScope.addEventListener("change", () => {
-    S.borPeriod = borPeriodScope.value; renderApp();
+    S.borPeriod = borPeriodScope.value; renderKeepingFocus("#bor-period-scope");
   });
   const borWeek = $("#bor-week", app);
-  if (borWeek) borWeek.addEventListener("change", () => { S.borWeek = borWeek.value || todaySP(); renderApp(); });
+  if (borWeek) borWeek.addEventListener("change", () => { S.borWeek = borWeek.value || todaySP(); renderKeepingFocus("#bor-week"); });
   const payPeriodScope = $("#pay-period-scope", app);
   if (payPeriodScope) payPeriodScope.addEventListener("change", () => {
-    S.payPeriod = payPeriodScope.value; renderApp();
+    S.payPeriod = payPeriodScope.value; renderKeepingFocus("#pay-period-scope");
   });
   const payWeek = $("#pay-week", app);
-  if (payWeek) payWeek.addEventListener("change", () => { S.payWeek = payWeek.value || todaySP(); renderApp(); });
+  if (payWeek) payWeek.addEventListener("change", () => { S.payWeek = payWeek.value || todaySP(); renderKeepingFocus("#pay-week"); });
   const payrollMonth = $("#payroll-month", app);
   if (payrollMonth) payrollMonth.addEventListener("change", () => {
     if (/^\d{4}-\d{2}$/.test(payrollMonth.value)) S.payrollMonth = payrollMonth.value;
-    renderApp();
+    renderKeepingFocus("#payroll-month");
   });
 }
 

@@ -47,10 +47,16 @@ const COMPANY_NAME_LEGACY = 'SS Capital Prime — Soluções em Consórcio';
    (keepalive autenticado), mas com teto absoluto desde a criação —
    login esquecido na TV não vira acesso eterno. */
 const SESSION_MAX_DAYS = 90;
-const MAX_BODY_BYTES = Math.max(1024, Number(process.env.CRM_MAX_BODY_BYTES) || 10 * 1024 * 1024);
+/* Tetos de sanidade (B5): variável de ambiente errada não pode
+ * desligar o limite de corpo nem o de tentativas de login. */
+const clampEnvInt = (raw, fallback, min, max) => {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
+};
+const MAX_BODY_BYTES = clampEnvInt(process.env.CRM_MAX_BODY_BYTES, 10 * 1024 * 1024, 1024, 32 * 1024 * 1024);
 const MAX_VALUE = 999999999; // teto são para crédito/metas/valores (R$)
-const LOGIN_MAX_FAILURES = Math.max(1, Number(process.env.CRM_LOGIN_MAX_FAILURES) || 10);
-const LOGIN_WINDOW_MS = Math.max(1000, Number(process.env.CRM_LOGIN_WINDOW_MS) || 10 * 60 * 1000);
+const LOGIN_MAX_FAILURES = clampEnvInt(process.env.CRM_LOGIN_MAX_FAILURES, 10, 3, 100);
+const LOGIN_WINDOW_MS = clampEnvInt(process.env.CRM_LOGIN_WINDOW_MS, 10 * 60 * 1000, 60 * 1000, 24 * 60 * 60 * 1000);
 /* Setup inicial: decisão do Flavio (dono/gestor) em 2026-12-13 — o
  * primeiro acesso é SEM token por padrão: nome, e-mail e senha bastam.
  * A trava com token vira proteção OPCIONAL: só existe quando
@@ -227,7 +233,7 @@ function seedDemo(db) {
   /* Documentos fictícios da demonstração (arquivos reais na área privada,
    * para a trava e a abertura funcionarem também no seed). */
   try {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    ensureDataDirs();
     const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n'
       + '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
       + '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\n'
@@ -251,7 +257,7 @@ function seedDemo(db) {
     ];
     for (const [category, fileName, mime, bytes, ext] of demoDocs) {
       const storedName = `${uid()}.${ext}`;
-      fs.writeFileSync(path.join(UPLOADS_DIR, storedName), bytes);
+      fs.writeFileSync(path.join(UPLOADS_DIR, storedName), bytes, { mode: 0o600 });
       db.documents.push({
         id: uid(), leadId: lead.id, category, fileName, mime,
         size: bytes.length, storedName, uploadedBy: 'demo', uploadedAt: nowIso(),
@@ -261,6 +267,16 @@ function seedDemo(db) {
 }
 
 let db;
+/* Dados pessoais em repouso (M6): pastas 0700 e arquivos 0600, sem
+ * depender da permissão padrão da hospedagem. Best-effort: sistema
+ * que não aceita chmod não derruba o CRM. */
+function ensureDataDirs() {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  try { fs.mkdirSync(UPLOADS_DIR, { recursive: true, mode: 0o700 }); } catch { /* upload tenta de novo */ }
+  for (const dir of [DATA_DIR, UPLOADS_DIR]) {
+    try { fs.chmodSync(dir, 0o700); } catch { /* hospedagem sem chmod */ }
+  }
+}
 /** Marca explícita da administradora principal da premiação (A4):
  *  o papel NÃO depende mais do nome. Banco antigo sem o campo em
  *  nenhum registro herda a marca uma única vez se o nome contiver
@@ -285,8 +301,7 @@ function normalizeAdministradoras(list) {
   return adms;
 }
 function loadDb() {
-  fs.mkdirSync(DATA_DIR, { recursive: true }); // mkdir só aqui, não a cada save
-  try { fs.mkdirSync(UPLOADS_DIR, { recursive: true }); } catch { /* upload tenta de novo */ }
+  ensureDataDirs(); // mkdir só aqui, não a cada save
   if (fs.existsSync(DB_BLOCK_FILE)) {
     // Bloqueio manual pendente: não lê nem sobrescreve nada até remoção manual.
     dbBlocked = true;
@@ -343,7 +358,7 @@ function loadDb() {
     fs.writeFileSync(DB_BLOCK_FILE,
       `db.json ilegível em ${nowIso()} (${err.message}).\n`
       + `Original preservado como ${path.basename(backup)}.\n`
-      + 'Para voltar: restaure um db.json válido nesta pasta e apague este marcador.\n');
+      + 'Para voltar: restaure um db.json válido nesta pasta e apague este marcador.\n', { mode: 0o600 });
     dbBlocked = true;
     db = emptyDb();
     console.error(`db.json ilegível (${err.message}); preservado em ${backup}; API bloqueada (503).`);
@@ -381,7 +396,7 @@ function loadDb() {
 function saveDb() {
   if (dbBlocked) throw new HttpError(503, DB_BLOCKED_MSG);
   const tmp = `${DB_FILE}.tmp-${process.pid}`;
-  const fd = fs.openSync(tmp, 'w');
+  const fd = fs.openSync(tmp, 'w', 0o600);
   try {
     fs.writeSync(fd, JSON.stringify(db)); // compacto
     fs.fsyncSync(fd); // garante os bytes em disco antes do rename
@@ -425,7 +440,7 @@ function audit(event, user, details = {}) {
     ...safe,
   };
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    ensureDataDirs();
     fs.appendFileSync(AUDIT_FILE, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
   } catch (err) {
     console.error('Falha ao gravar auditoria:', err.message);
@@ -685,12 +700,29 @@ function enumOr(value, allowed, fallback, label) {
   return value;
 }
 const MAX_IMAGE_CHARS = 1000000;
+/* Assinatura real da imagem (B1): o tipo declarado na data URL tem
+ * que bater com os magic bytes — foto/logo disfarçada não entra. */
+function imageBytesMatch(kind, bytes) {
+  if (!bytes || bytes.length < 12) return false;
+  if (kind === 'jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (kind === 'png') return bytes[0] === 0x89 && bytes.subarray(1, 4).toString('latin1') === 'PNG';
+  if (kind === 'webp') return bytes.subarray(0, 4).toString('latin1') === 'RIFF'
+    && bytes.subarray(8, 12).toString('latin1') === 'WEBP';
+  return false;
+}
+function decodeImageDataUrl(value) {
+  const match = typeof value === 'string'
+    ? value.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
+    : null;
+  if (!match || match[2].length % 4 !== 0) return null;
+  const bytes = Buffer.from(match[2], 'base64');
+  return imageBytesMatch(match[1], bytes) ? bytes : null;
+}
 function imageOrNull(value, label) {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
   // Só data URL JPG/PNG/WebP em base64: sem https (SSRF/rastreio) e sem SVG (script).
-  if (typeof value !== 'string' || value.length > MAX_IMAGE_CHARS
-    || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+  if (typeof value !== 'string' || value.length > MAX_IMAGE_CHARS || !decodeImageDataUrl(value)) {
     throw bad(`${label} inválida. Envie uma imagem JPG, PNG ou WebP.`);
   }
   return value;
@@ -704,16 +736,16 @@ const MAX_PROFILE_PHOTO_BYTES = 750 * 1024;
 function profilePhotoOrNull(value) {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
-  const match = typeof value === 'string'
-    ? value.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
-    : null;
-  if (!match) {
+  /* Tamanho antes da assinatura: foto enorme mantém a mensagem
+   * de tamanho mesmo se o conteúdo também for inválido. */
+  const approxBytes = typeof value === 'string' ? Math.floor(value.length * 3 / 4) : 0;
+  if (approxBytes > MAX_PROFILE_PHOTO_BYTES) {
+    throw bad('Foto muito grande. Escolha uma imagem menor (até 750 KB depois da redução).');
+  }
+  const bytes = decodeImageDataUrl(value);
+  if (!bytes) {
     throw bad('Foto inválida. Envie uma imagem JPG, PNG ou WebP.');
   }
-  const base64 = match[2];
-  if (base64.length % 4 !== 0) throw bad('Foto inválida. Envie uma imagem JPG, PNG ou WebP.');
-  const bytes = Buffer.from(base64, 'base64');
-  if (!bytes.length) throw bad('Foto inválida. Envie uma imagem JPG, PNG ou WebP.');
   if (bytes.length > MAX_PROFILE_PHOTO_BYTES) {
     throw bad('Foto muito grande. Escolha uma imagem menor (até 750 KB depois da redução).');
   }
@@ -2743,8 +2775,8 @@ async function handleDocumentUpload(req, res, leadId) {
   };
   let reopenedReview = false;
   try {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-    fs.writeFileSync(path.join(UPLOADS_DIR, storedName), bytes);
+    ensureDataDirs();
+    fs.writeFileSync(path.join(UPLOADS_DIR, storedName), bytes, { mode: 0o600 });
     if (previous) db.documents = db.documents.filter((d) => d.id !== previous.id);
     db.documents.push(doc);
     if (cat.audio) {
@@ -4921,9 +4953,16 @@ function securityHeaders(req) {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
+    /* Microfone liberado só p/ a própria origem (gravação da
+     * pré-checagem); câmera/localização/pagamento/USB desligados. */
+    'Permissions-Policy': 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
   };
   const proto = str(req && req.headers['x-forwarded-proto']).split(',')[0].trim().toLowerCase();
-  if (proto === 'https') {
+  /* HSTS também quando CRM_COOKIE_SECURE=1 declara produção HTTPS
+   * (M3), sem depender só do header do proxy. */
+  if (proto === 'https' || process.env.CRM_COOKIE_SECURE === '1') {
     headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
   }
   return headers;
@@ -6328,8 +6367,15 @@ function serveLiveEvents(req, res, searchParams) {
   });
   res.write('retry: 3000\n\n');
   res.write(`event: hello\ndata: ${JSON.stringify({ seq: db.celebrationSeq || 0 })}\n\n`);
+  /* Replay com corte por idade (M11): TV offline a tarde inteira
+   * não enfileira dezenas de festas velhas ao reconectar — só
+   * comemora o que aconteceu nos últimos 2 minutos. O cursor
+   * continua avançando pelo hello/seq, sem repetir depois. */
+  const replayCutoff = Date.now() - 2 * 60 * 1000;
   for (const event of db.celebrations || []) {
-    if (event.id > cursor && !(tab && event.originTab === tab)) {
+    const at = Date.parse(event.at || '');
+    if (event.id > cursor && Number.isFinite(at) && at >= replayCutoff
+      && !(tab && event.originTab === tab)) {
       res.write(`id: ${event.id}\nevent: celebration\ndata: ${JSON.stringify(publicCelebration(event))}\n\n`);
     }
   }
@@ -6354,6 +6400,31 @@ function serveLiveEvents(req, res, searchParams) {
   if (heartbeat.unref) heartbeat.unref();
   req.on('close', () => { clearInterval(heartbeat); liveClients.delete(client); });
   return undefined;
+}
+
+/* CSRF (M4): além do SameSite=Lax, mutação na API exige
+ * Content-Type JSON (upload binário é a exceção, com cabeçalhos
+ * próprios) e, quando o navegador manda Origin/Referer, ele tem
+ * que ser da mesma origem. Formulário de outro site não consegue
+ * mandar JSON sem preflight — e preflight aqui não é liberado. */
+function assertSameOriginMutation(req, { json = true } = {}) {
+  if (json) {
+    const type = str(req.headers['content-type']).split(';')[0].trim().toLowerCase();
+    if (type !== 'application/json') {
+      throw new HttpError(415, 'Formato de envio não aceito. Atualize a página e tente de novo.');
+    }
+  }
+  const host = str(req.headers.host).toLowerCase();
+  for (const header of ['origin', 'referer']) {
+    const raw = str(req.headers[header]);
+    if (!raw) continue;
+    let originHost = '';
+    try { originHost = new URL(raw).host.toLowerCase(); } catch { originHost = ''; }
+    if (!originHost || (host && originHost !== host)) {
+      throw forbidden('Pedido recusado por segurança. Atualize a página e tente de novo.');
+    }
+    break; /* Origin presente e válido basta */
+  }
 }
 
 async function handle(req, res) {
@@ -6382,7 +6453,10 @@ async function handle(req, res) {
   /* Upload binário e abertura de arquivo têm corpo/resposta próprios. */
   const uploadMatch = req.method === 'POST'
     && pathname.match(/^\/api\/leads\/([^/]+)\/documents$/);
-  if (uploadMatch) return handleDocumentUpload(req, res, uploadMatch[1]);
+  if (uploadMatch) {
+    assertSameOriginMutation(req, { json: false });
+    return handleDocumentUpload(req, res, uploadMatch[1]);
+  }
   const fileMatch = (req.method === 'GET' || req.method === 'HEAD')
     && pathname.match(/^\/api\/documents\/([^/]+)\/file$/);
   if (fileMatch) return serveDocumentFile(req, res, fileMatch[1]);
@@ -6394,6 +6468,7 @@ async function handle(req, res) {
   }
   const matched = routes.find((r) => r.method === req.method && r.regex.test(pathname));
   if (!matched) return sendJson(req, res, 404, { error: 'Esta página não foi encontrada.' });
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) assertSameOriginMutation(req);
   const params = {};
   matched.keys.forEach((key, i) => { params[key] = matched.regex.exec(pathname)[i + 1]; });
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};

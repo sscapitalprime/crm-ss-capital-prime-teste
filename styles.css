@@ -3353,6 +3353,15 @@ body.tv-open .poster-brand-logo{width:196px}
 @media (max-width:760px){
   .poster-brand .logo-shine{display:block;width:fit-content;margin:0 auto}
 }
+/* Logo estática (decisão do Flavio, 2026-12-15): só a logo do card
+   do dashboard no Painel fica parada, sem a cópia iluminada nem a
+   varredura — mesmo enquadramento da .logo-shine, sem animação.
+   Menu lateral, entrada, Modo TV e Gamificação seguem com a luz. */
+.logo-static{position:relative;display:inline-block;line-height:0;max-width:100%}
+.poster-brand-foot .logo-static{display:block;width:fit-content;margin-left:auto}
+@media (max-width:760px){
+  .poster-brand .logo-static{display:block;width:fit-content;margin:0 auto}
+}
 
 /* ---------- ENTRADA COMPACTA SEM ROLAGEM (2026-12-14) ----------
    Pedido do Flavio: login e primeiro acesso cabendo inteiros na

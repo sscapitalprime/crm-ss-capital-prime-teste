@@ -436,10 +436,16 @@ function brandLogoUrl() {
    diagonal de máscara que atravessa o desenho — o brilho só aparece
    sobre o SS e as letras, nunca como faixa sobre o fundo. A cópia é
    decorativa (aria-hidden, alt vazio); quem lê a tela ouve só a logo
-   de verdade. Ritmo e intensidade ficam no CSS (.logo-shine). */
-function brandLogoHtml(cls) {
+   de verdade. Ritmo e intensidade ficam no CSS (.logo-shine).
+   Exceção (decisão do Flavio, 2026-12-15): a logo do card do
+   dashboard no Painel fica ESTÁTICA, sem a luz — { static: true }
+   devolve só a logo, sem a cópia animada. Menu lateral, tela de
+   entrada, Modo TV e cartaz da Gamificação mantêm a animação. */
+function brandLogoHtml(cls, opts) {
   const url = brandLogoUrl();
-  return `<span class="logo-shine"><img class="${cls}" src="${url}" alt="${esc(companyName())}" width="880" height="673" decoding="async"><img class="logo-shine-copy" src="${url}" alt="" aria-hidden="true" width="880" height="673" decoding="async"></span>`;
+  const img = `<img class="${cls}" src="${url}" alt="${esc(companyName())}" width="880" height="673" decoding="async">`;
+  if (opts && opts.static) return `<span class="logo-static">${img}</span>`;
+  return `<span class="logo-shine">${img}<img class="logo-shine-copy" src="${url}" alt="" aria-hidden="true" width="880" height="673" decoding="async"></span>`;
 }
 function bannerPhotoUrl() {
   const link = document.querySelector('link[rel="preload"][as="image"]');
@@ -2183,7 +2189,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-beams" aria-hidden="true"></div>
     <div class="poster-confetti" aria-hidden="true">${confetti}</div>
     <header class="cine-head">
-      ${opts && opts.tv ? `<div class="poster-brand poster-brand-tv-spacer" aria-hidden="true"></div>` : `<div class="poster-brand">${brandLogoHtml("poster-brand-logo")}</div>`}
+      ${opts && opts.tv ? `<div class="poster-brand poster-brand-tv-spacer" aria-hidden="true"></div>` : `<div class="poster-brand">${brandLogoHtml("poster-brand-logo", { static: true })}</div>`}
       <div class="cine-title-wrap">
         ${crownSvg("cine-crown")}
         <div class="poster-plaque cine-title-plaque"><h2><span class="poster-title-silver">Dashboard</span> <span class="poster-title-gold">do Ciclo</span></h2></div>
@@ -2214,7 +2220,7 @@ function cineDashboardHtml(opts) {
     <div class="poster-foot cine-foot">
       <span class="poster-foot-trophy">${trophySvg("gold")}</span>
       <p class="poster-phrase">Excelência <em>em resultados!</em></p>
-      ${opts && opts.tv ? "" : `<div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo")}</div>`}
+      ${opts && opts.tv ? "" : `<div class="poster-brand poster-brand-foot">${brandLogoHtml("poster-brand-logo", { static: true })}</div>`}
     </div>
   </section>
 `;

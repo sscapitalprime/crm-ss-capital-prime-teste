@@ -3609,3 +3609,11 @@ body:has(.auth-wrap){padding-bottom:0}
   .tv-mode .race-track{height:27px}
   .tv-mode .race-foot{margin-left:-24px;margin-right:-24px;padding:8px 24px 2px;font-size:14.5px}
 }
+
+/* Data completa no topo da TV, ao lado da hora (2026-12-15). */
+.tv-date{font-size:19px;font-weight:700;color:#dbe6f7;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+@media (max-height:950px){
+  .tv-mode .tv-date{font-size:16px}
+  .tv-mode .tv-head-right{gap:13px}
+}

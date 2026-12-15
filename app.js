@@ -2467,6 +2467,12 @@ function tvClockText() {
   return new Date().toLocaleTimeString("pt-BR",
     { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 }
+/* Data completa ao lado da hora no topo da TV (pedido do Flavio,
+   2026-12-15): dia/mês/ano, ex. 15/12/2026, no fuso de São Paulo. */
+function tvDateText() {
+  const iso = todaySP();
+  return iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
+}
 function renderTvSlide() {
   const rootEl = document.querySelector(".tv-mode");
   if (!rootEl) return;
@@ -2481,6 +2487,8 @@ function renderTvSlide() {
   });
   const clock = rootEl.querySelector(".tv-clock");
   if (clock) clock.textContent = tvClockText();
+  const date = rootEl.querySelector(".tv-date");
+  if (date) date.textContent = tvDateText();
   const month = rootEl.querySelector(".tv-month");
   if (month) month.textContent = monthLabel(S.month);
 }
@@ -2580,6 +2588,7 @@ async function enterTvMode() {
       <div class="tv-head-right">
         <span class="tv-live"><span class="tv-live-dot" aria-hidden="true"></span> AO VIVO</span>
         <span class="tv-month">${esc(monthLabel(S.month))}</span>
+        <span class="tv-date">${esc(tvDateText())}</span>
         <span class="tv-clock">${esc(tvClockText())}</span>
         <button type="button" class="tv-exit" data-tv-exit title="Sair do Modo TV (Esc)">✕ Sair</button>
       </div>
@@ -2609,6 +2618,8 @@ async function enterTvMode() {
   tvClockTimer = setInterval(() => {
     const clock = document.querySelector(".tv-clock");
     if (clock) clock.textContent = tvClockText();
+    const date = document.querySelector(".tv-date");
+    if (date) date.textContent = tvDateText();
   }, 20000);
   tvRequestWakeLock();
   try {

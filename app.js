@@ -2012,6 +2012,15 @@ function raceLaneHtml(r, i, kind) {
     <div class="race-status">${status}</div>
   </div>`;
 }
+/* Ritmo para bater a meta da empresa no mês: por dia e por semana
+   (pedido do Flavio, 2026-12-15). O ritmo semanal é o diário × 7,
+   limitado ao que falta: na última semana, é vender o restante nela. */
+function goalPaceText(goalMissing, daysLeft, withMonth) {
+  if (!daysLeft) return "";
+  const perDay = goalMissing / daysLeft;
+  const perWeek = Math.min(goalMissing, perDay * 7);
+  return ` · ${plural(daysLeft, "dia restante", "dias restantes")}${withMonth ? " no mês" : ""} · ritmo de ${fmtMoney(perDay)} por dia · ${fmtMoney(perWeek)} por semana`;
+}
 function corridaMetaHtml(opts) {
   const d = D(), db = d.dashboard;
   const sellers = raceOrder(d.ranking || []);
@@ -2038,7 +2047,7 @@ function corridaMetaHtml(opts) {
           <span style="width:${pct(db.goalPct)}%"></span></div>
         <small>${db.goal > 0
           ? goalMissing > 0
-            ? `Faltam <strong>${fmtMoney(goalMissing)}</strong> para a meta${daysLeft ? ` · ${plural(daysLeft, "dia restante", "dias restantes")} · ritmo de ${fmtMoney(goalMissing / daysLeft)} por dia` : ""} · ${fmtPct(db.goalPct)} alcançado`
+            ? `Faltam <strong>${fmtMoney(goalMissing)}</strong> para a meta${goalPaceText(goalMissing, daysLeft)} · ${fmtPct(db.goalPct)} alcançado`
             : `🏁 Meta da empresa batida · ${fmtPct(db.goalPct)} alcançado`
           : "Meta da empresa ainda não cadastrada."}${db.testCount ? ` · <span class="badge badge-test">🧪 inclui ${plural(db.testCount, "venda de teste", "vendas de teste")}</span>` : ""}</small>
       </div>
@@ -2165,7 +2174,7 @@ function cineDashboardHtml(opts) {
     : null;
   const goalLine = !(db.goal > 0) ? "Meta da empresa ainda não cadastrada."
     : goalMissing > 0
-      ? `Faltam <strong>${fmtMoney(goalMissing)}</strong> para a meta${daysLeft ? ` · ${plural(daysLeft, "dia restante", "dias restantes")} no mês · ritmo de ${fmtMoney(goalMissing / daysLeft)} por dia` : ""}.`
+      ? `Faltam <strong>${fmtMoney(goalMissing)}</strong> para a meta${goalPaceText(goalMissing, daysLeft, true)}.`
       : `🏁 Meta batida${db.approvedTotal > db.goal ? `, com <strong>${fmtMoney(db.approvedTotal - db.goal)}</strong> acima dela` : ""}. Pra cima!`;
   const confetti = Array.from({ length: 18 }, (_, i) =>
     `<span style="--x:${(i * 41) % 100}%;--d:${(i % 7) * 0.8}s;--t:${6 + (i % 4)}s;--r:${(i * 67) % 360}deg"></span>`).join("");

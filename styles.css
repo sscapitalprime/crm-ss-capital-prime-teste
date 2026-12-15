@@ -3489,3 +3489,123 @@ body:has(.auth-wrap){padding-bottom:0}
   .tv-mode .cine,.tv-mode .poster,.tv-mode .race{padding:68px 20px 54px}
   .tv-mode .poster-foot{margin:auto -20px -54px;padding:7px 20px 58px}
 }
+
+/* ---------- MODO TV: RODAPÉ SEM SOBREPOSIÇÃO (2026-12-15) ----------
+   Foto do Flavio no notebook: "EXCELÊNCIA EM RESULTADOS!" e a linha
+   "Líder do ciclo: pódio aberto..." estavam misturados na parte de
+   baixo do Dashboard, perto da navegação. Causa: o miolo flexível
+   encolhia abaixo da altura do conteúdo e o excedente vazava por
+   cima do rodapé. Correção: o miolo de cada slide (Dashboard,
+   Top 3 e Corrida) fica contido na faixa dele, o rodapé é faixa
+   fixa acima da navegação e, em altura de notebook/TV menor, o
+   conjunto encolhe por dvh para caber sem cortar nem sobrepor. */
+.tv-mode .cine-main{overflow:hidden}
+.tv-mode .poster .podium{overflow:hidden}
+.tv-mode .poster-empty{min-height:0;overflow:hidden}
+.tv-mode .race-grid{overflow:hidden}
+.tv-mode .poster-foot,.tv-mode .race-foot{flex:0 0 auto}
+.tv-mode .cine-leader{margin-bottom:4px}
+@media (max-height:950px){
+  .tv-mode .tv-head{padding:9px 24px 0}
+  .tv-mode .tv-ss{width:104px}
+  .tv-mode .tv-clock{font-size:23px}
+  .tv-mode .tv-month{font-size:16px}
+  .tv-mode .tv-foot{padding:16px 24px 8px}
+  .tv-mode .tv-nav{width:38px;height:38px;font-size:23px}
+  .tv-mode .tv-dot{padding:7px 14px;font-size:13.5px}
+  .tv-mode .tv-hint{display:none}
+  .tv-mode .cine,.tv-mode .poster,.tv-mode .race{padding:80px 32px 62px}
+  .tv-mode .poster-foot{margin:auto -32px -62px;padding:8px 32px 68px}
+  .tv-mode .poster-foot-trophy .trophy{width:34px}
+  .tv-mode .poster-foot .poster-phrase{font-size:19px}
+  /* Dashboard: título, número e linhas encolhem juntos */
+  .tv-mode .cine-crown{width:62px}
+  .tv-mode .cine-title-wrap{padding-top:24px}
+  .tv-mode .cine-title-plaque h2{padding:10px 30px 12px;font-size:clamp(30px,4.6dvh,42px)}
+  .tv-mode .poster-ribbon{padding:5px 22px;margin-top:-10px}
+  .tv-mode .poster-ribbon .poster-sub{font-size:13px}
+  .tv-mode .poster-kicker{margin-top:6px;font-size:10.5px}
+  .tv-mode .poster-script{display:none}
+  .tv-mode .cine-main{margin-top:4px}
+  .tv-mode .cine-label{font-size:13.5px}
+  .tv-mode .cine-label svg{width:18px;height:18px}
+  .tv-mode .cine-value{margin-top:2px;font-size:min(66px,9.2dvh,calc((100cqi - 6px)/13)) !important}
+  .tv-mode .cine-goal-line{margin-top:7px;font-size:17px;line-height:1.35}
+  .tv-mode .cine-progress{height:14px;margin-top:10px}
+  .tv-mode .cine-missing{margin-top:8px;font-size:16.5px;line-height:1.4}
+  .tv-mode .cine-chips{margin-top:11px;gap:8px}
+  .tv-mode .cine-chips span{padding:6px 13px;font-size:14px}
+  .tv-mode .cine-leader{margin-top:12px;padding:9px 18px;font-size:15.5px;line-height:1.4}
+  .tv-mode .cine-leader-avatar{width:36px;height:36px;font-size:14px}
+  /* Top 3: pódio e aviso de pódio aberto cabem acima do rodapé */
+  .tv-mode .poster-crown{width:52px}
+  .tv-mode .poster-title-wrap{padding-top:22px}
+  .tv-mode .poster-plaque h2{padding:10px 32px 12px;font-size:clamp(30px,4.6dvh,42px)}
+  .tv-mode .poster-chips{margin-top:9px}
+  .tv-mode .poster-chips span{padding:6px 13px;font-size:13px}
+  .tv-mode .podium{margin:42px auto 16px;gap:18px}
+  .tv-mode .podium-card{padding:38px 18px 12px}
+  .tv-mode .podium-card.first{padding:42px 20px 14px}
+  .tv-mode .podium-medal{width:88px;height:88px;top:-38px}
+  .tv-mode .podium-card.first .podium-medal{width:98px;height:98px;top:-42px}
+  .tv-mode .podium-name{font-size:22px}
+  .tv-mode .podium-card.first .podium-name{font-size:25px}
+  .tv-mode .podium-team{font-size:14px}
+  .tv-mode .podium-value-label{margin-top:10px;font-size:11.5px}
+  .tv-mode .podium-value{padding:8px 8px}
+  .tv-mode .podium-details{font-size:13.5px;gap:4px;margin-top:10px}
+  .tv-mode .poster-empty{margin-top:12px}
+  .tv-mode .poster-empty strong{font-size:21px}
+  .tv-mode .poster-empty p{margin-top:6px;font-size:15.5px;line-height:1.45}
+  /* Corrida: pistas e rodapé sem invadir a navegação */
+  .tv-mode .race-head h3{font-size:clamp(30px,4.6dvh,42px)}
+  .tv-mode .race-head p{display:none}
+  .tv-mode .race-kicker{font-size:12px}
+  .tv-mode .race-company{padding:10px 18px}
+  .tv-mode .race-company>span{font-size:12.5px}
+  .tv-mode .race-company>strong{font-size:clamp(22px,3.4dvh,32px)}
+  .tv-mode .race-company>small{font-size:13.5px;margin-top:6px}
+  .tv-mode .race-company-track{height:11px;margin-top:8px}
+  .tv-mode .race-grid{gap:20px;margin-top:11px}
+  .tv-mode .race-col{padding:12px 18px 6px}
+  .tv-mode .race-col>h4{font-size:18px}
+  .tv-mode .race-lane{padding:6px 6px 5px}
+  .tv-mode .race-who{grid-template-columns:40px 42px minmax(0,1fr) auto;gap:11px}
+  .tv-mode .race-pos{width:40px;height:40px;font-size:16px}
+  .tv-mode .race-avatar{width:42px;height:42px;font-size:16px}
+  .tv-mode .race-name strong{font-size:17px}
+  .tv-mode .race-name small{font-size:13px}
+  .tv-mode .race-amount strong{font-size:18px}
+  .tv-mode .race-amount small{font-size:12.5px}
+  .tv-mode .race-track{height:32px;margin-top:5px}
+  .tv-mode .race-car-wrap{width:64px}
+  .tv-mode .race-status{margin-top:4px;font-size:14px}
+  .tv-mode .race-foot{margin-left:-32px;margin-right:-32px;padding:10px 32px 4px;font-size:16px}
+}
+@media (max-height:700px){
+  .tv-mode .tv-ss{width:84px}
+  .tv-mode .tv-foot{padding:12px 20px 6px}
+  .tv-mode .cine,.tv-mode .poster,.tv-mode .race{padding:64px 24px 54px}
+  .tv-mode .poster-foot{margin:auto -24px -54px;padding:6px 24px 60px}
+  .tv-mode .poster-foot-trophy .trophy{width:28px}
+  .tv-mode .poster-foot .poster-phrase{font-size:16.5px}
+  .tv-mode .cine-crown,.tv-mode .poster-crown{width:44px}
+  .tv-mode .cine-title-wrap,.tv-mode .poster-title-wrap{padding-top:18px}
+  .tv-mode .cine-title-plaque h2,.tv-mode .poster-plaque h2{padding:8px 24px 10px;font-size:29px}
+  .tv-mode .cine-value{font-size:min(52px,8.6dvh,calc((100cqi - 6px)/13)) !important}
+  .tv-mode .cine-goal-line{font-size:15.5px}
+  .tv-mode .cine-missing{font-size:15px}
+  .tv-mode .cine-chips span{padding:5px 11px;font-size:13px}
+  .tv-mode .cine-leader{margin-top:10px;padding:7px 15px;font-size:14.5px}
+  .tv-mode .podium{margin:36px auto 12px}
+  .tv-mode .podium-card{padding:32px 14px 10px}
+  .tv-mode .podium-card.first{padding:36px 16px 12px}
+  .tv-mode .podium-medal{width:76px;height:76px;top:-33px}
+  .tv-mode .podium-card.first .podium-medal{width:84px;height:84px;top:-37px}
+  .tv-mode .poster-empty strong{font-size:19px}
+  .tv-mode .poster-empty p{font-size:14.5px}
+  .tv-mode .race-head h3{font-size:29px}
+  .tv-mode .race-lane{padding:4px 6px}
+  .tv-mode .race-track{height:27px}
+  .tv-mode .race-foot{margin-left:-24px;margin-right:-24px;padding:8px 24px 2px;font-size:14.5px}
+}

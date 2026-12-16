@@ -467,7 +467,12 @@ function brandLogoHtml(cls, opts) {
   return `<span class="logo-shine">${img}<img class="logo-shine-copy" src="${esc(url)}" alt="" aria-hidden="true" width="880" height="673" decoding="async"></span>`;
 }
 function bannerPhotoUrl() {
-  const link = document.querySelector('link[rel="preload"][as="image"]');
+  /* Seletor específico da foto do prédio: o <link> de preload de
+     imagem do index é o da LOGO (data-brand-logo); buscar por
+     rel=preload devolvia a logo e ela aparecia gigante e cortada
+     na metade direita do banner, sobreposta ao slogan e aos
+     botões do topo (foto do notebook do Flavio, 2026-12-16). */
+  const link = document.querySelector("link[data-banner-photo]");
   return safeUrl(link && link.getAttribute("href"), "banner-predio.jpg");
 }
 function bannerArtHtml() {

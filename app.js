@@ -60,6 +60,26 @@ const saleNetCredit = (sale) => {
 const saleCodeOptions = (selected) => `<option value="">Selecione o código</option>`
   + Object.entries(SALE_CODES).map(([v, label]) =>
     `<option value="${v}" ${String(selected || "") === v ? "selected" : ""}>${label}</option>`).join("");
+/* Indicação (pedido do Flavio, 2026-12-18): origem + quem indicou
+   acompanham o cliente e a venda fechada, com selo visível. */
+const referralOfLead = (lead) => ({
+  source: (lead && SOURCES[lead.source]) ? lead.source : "captacao_propria",
+  referredByName: lead && lead.source === "indicacao" ? String(lead.referredByName || "") : "",
+  referredByLeadId: lead && lead.source === "indicacao" ? (lead.referredByLeadId || null) : null
+});
+const referralOfSale = (sale, lead) => {
+  if (sale && SOURCES[sale.source]) return {
+    source: sale.source,
+    referredByName: sale.source === "indicacao" ? String(sale.referredByName || "") : "",
+    referredByLeadId: sale.source === "indicacao" ? (sale.referredByLeadId || null) : null
+  };
+  return referralOfLead(lead);
+};
+const referralBadgeHtml = (ref) => ref && ref.source === "indicacao"
+  ? `<span class="badge badge-gold">🤝 Indicação${ref.referredByName ? " de " + esc(ref.referredByName) : ""}</span>` : "";
+const referrerOptions = (selected, excludeLeadId) => `<option value="">Quem indicou não está cadastrado</option>`
+  + (D().leads || []).filter((l) => l.id !== excludeLeadId)
+    .map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? "selected" : ""}>${esc(l.name)}</option>`).join("");
 const TABS = [
   ["painel", "Painel"], ["gamificacao", "Gamificação"], ["graficos", "Gráficos"], ["leads", "Leads"],
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
@@ -121,7 +141,7 @@ function todaySP() {
 const S = {
   user: null, data: null, tab: "painel", companyName: null,
   month: todaySP().slice(0, 7),
-  leadSearch: "", leadStage: "", leadSegment: "", leadSeller: "",
+  leadSearch: "", leadStage: "", leadSegment: "", leadSeller: "", leadSource: "", saleSource: "",
   comSeller: "", comTeam: "", comAdm: "", comCode: "", comStatus: "", comPeriod: "semana", comWeek: todaySP(),
   borSeller: "", borTeam: "", borAdm: "", borCode: "", borStatus: "", borPeriod: "semana", borWeek: todaySP(),
   paySeller: "", payPeriod: "semana", payWeek: todaySP(), borderoData: null, folhaData: null, borderoKey: "", folhaKey: "",
@@ -1221,7 +1241,7 @@ function endLocalSession() {
   document.body.classList.remove("printing-ficha", "printing-bordero");
   S.user = null; S.data = null; S.tab = "painel";
   S.month = todaySP().slice(0, 7);
-  S.leadSearch = ""; S.leadStage = ""; S.leadSegment = ""; S.leadSeller = "";
+  S.leadSearch = ""; S.leadStage = ""; S.leadSegment = ""; S.leadSeller = ""; S.leadSource = ""; S.saleSource = "";
   S.comSeller = ""; S.comTeam = ""; S.comAdm = ""; S.comCode = ""; S.comStatus = "";
   S.comPeriod = "semana"; S.comWeek = todaySP();
   S.borSeller = ""; S.borTeam = ""; S.borAdm = ""; S.borCode = ""; S.borStatus = "";
@@ -2339,7 +2359,8 @@ function viewPainel() {
           <div><div>${esc(r.label)}</div><small class="muted">${fmtDateTime(r.at)}</small></div></div>`).join("")
         : emptyState("Nada por aqui ainda", canWrite() ? "Registre o primeiro lead, uma atividade ou um fechamento e o movimento aparece aqui." : "Quando leads, vendas e atividades forem registrados, o movimento aparece aqui.", "relogio", canWrite() ? ctaAction("new-lead", "+ Novo lead") : ctaTab("leads", "Ver os leads"))}
     </section>
-  </div>`;
+  </div>
+  <div style="margin-top:16px">${referralsHtml()}</div>`;
 }
 
 function levelBadge(level) {
@@ -3006,6 +3027,27 @@ function viewPublicacoes() {
   ${pauseHtml}`;
 }
 
+/* Quem mais fecha por indicação (2026-12-18): ranking por vendedor
+   com fechamentos e valor aprovado no ciclo + quem mais indica.
+   Vendedor vê só o dele (o servidor já filtra); gestão vê todos. */
+function referralsHtml() {
+  const ref = D().referrals || { bySeller: [], topReferrers: [], totalCount: 0, totalValue: 0 };
+  const rows = ref.bySeller || [];
+  const max = Math.max(1, ...rows.map((r) => r.count || 0));
+  const leader = rows.find((r) => r.count > 0);
+  return `<section class="card" aria-label="Quem mais fecha por indicação">
+    <h3>🤝 Quem mais fecha por indicação</h3>
+    <p class="hint">Fechamentos por indicação aprovados em ${esc(monthLabel(S.month))} — só venda aprovada conta, igual ao ranking.${ref.scope === "proprio" ? " Você está vendo só os seus." : ""} ${ref.totalCount ? `<strong>${plural(ref.totalCount, "fechamento por indicação", "fechamentos por indicação")} · ${fmtMoney(ref.totalValue)}</strong>${leader ? ` · Líder: <strong>${esc(leader.name)}</strong>` : ""}` : ""}</p>
+    ${rows.some((r) => r.count > 0) ? rows.map((r, i) => `<div class="chart-row">
+        <span class="chart-name">${i + 1}º ${esc(r.name)}</span>
+        <div class="chart-track" role="img" aria-label="${esc(r.name)}: ${plural(r.count, "fechamento por indicação", "fechamentos por indicação")}, ${fmtMoney(r.total)}"><div class="chart-fill gold" style="width:${((r.count || 0) / max) * 100}%"></div></div>
+        <span class="chart-val" title="${esc(r.name)}: ${plural(r.count, "fechamento por indicação", "fechamentos por indicação")} · ${fmtMoney(r.total)}">${plural(r.count, "fechamento", "fechamentos")} <span class="muted">· ${fmtMoneyShort(r.total)}</span></span>
+      </div>`).join("")
+      : emptyState("Nenhum fechamento por indicação aprovado neste mês", "Quando um cliente indicado fechar e o administrativo aprovar, o ranking de indicação ganha vida aqui. Marque a captação como Indicação e quem indicou no cadastro do cliente.", "leads", canWrite() ? ctaAction("new-lead", "+ Novo lead") : ctaTab("leads", "Ver os leads"))}
+    ${(ref.topReferrers || []).length ? `<h4 style="margin:16px 0 8px">Quem mais indica</h4>
+      <div class="record-meta">${ref.topReferrers.map((who, i) => `<span class="badge ${i === 0 ? "badge-gold" : "badge-gray"}">${i + 1}º ${esc(who.name)} · ${plural(who.count, "fechamento", "fechamentos")} · ${fmtMoneyShort(who.total)}</span>`).join("")}</div>` : ""}
+  </section>`;
+}
 function viewGraficos() {
   const c = D().charts || { bySeller: [], byTeam: [], bySegment: [], evolution: [], leadsWeekly: [] };
   const evo = c.evolution || [];
@@ -3042,6 +3084,7 @@ function viewGraficos() {
     <section class="card"><h3>Vendas por segmento</h3><p class="hint">Veículos, imóveis, pesados, crédito rural e outros.</p>
       ${barChart((c.bySegment || []).map((s) => ({ name: SEGMENTS[s.segment] || s.segment, total: s.total, count: s.count })))}</section>
   </div>
+  <div style="margin-top:16px">${referralsHtml()}</div>
   <div style="margin-top:16px">${pubChartHtml()}</div>`;
 }
 
@@ -3295,11 +3338,12 @@ function viewLeads() {
   const q = normalizeText(S.leadSearch.trim());
   const qDigits = onlyDigits(S.leadSearch);
   if (q) leads = leads.filter((l) =>
-    normalizeText([l.name, l.email, maskPhone(l.phone), maskCpf(l.cpf)].join(" ")).includes(q) ||
+    normalizeText([l.name, l.email, maskPhone(l.phone), maskCpf(l.cpf), l.referredByName || ""].join(" ")).includes(q) ||
     (qDigits && (onlyDigits(l.phone).includes(qDigits) || onlyDigits(l.cpf).includes(qDigits))));
   if (S.leadStage) leads = leads.filter((l) => l.stage === S.leadStage);
   if (S.leadSegment) leads = leads.filter((l) => l.segment === S.leadSegment);
   if (S.leadSeller) leads = leads.filter((l) => l.sellerId === S.leadSeller);
+  if (S.leadSource) leads = leads.filter((l) => referralOfLead(l).source === S.leadSource);
   const prePendingLeadIds = new Set((d.sales || []).filter((s) => s.preCheckPending).map((s) => s.leadId));
   return `
   <h2 class="section-title" style="margin-top:2px">Clientes e interessados <span class="badge badge-royal">${fmtNum((d.leads || []).length)}</span></h2>
@@ -3308,10 +3352,11 @@ function viewLeads() {
     <select class="select-pill" id="lead-stage" aria-label="Filtrar por etapa">${optionsHtml(STAGES, S.leadStage, "Todas as etapas")}</select>
     <select class="select-pill" id="lead-segment" aria-label="Filtrar por segmento">${optionsHtml(SEGMENTS, S.leadSegment, "Todos os segmentos")}</select>
     ${d.sellers.length ? `<select class="select-pill" id="lead-seller" aria-label="Filtrar por vendedor">${sellerOptions(S.leadSeller, "Todos os vendedores")}</select>` : ""}
+    <select class="select-pill" id="lead-source" aria-label="Filtrar por captação">${optionsHtml(SOURCES, S.leadSource, "Todas as captações")}</select>
     <span class="spacer"></span>
     ${canWrite() ? `<button class="btn btn-gold" data-action="new-lead">Novo lead</button>` : ""}
   </div>
-  ${leads.length ? `<div class="grid grid-2">${pagedSlice("leads", [S.leadSearch, S.leadStage, S.leadSegment, S.leadSeller].join("|"), leads).map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>${showMoreHtml("leads", leads.length)}`
+  ${leads.length ? `<div class="grid grid-2">${pagedSlice("leads", [S.leadSearch, S.leadStage, S.leadSegment, S.leadSeller, S.leadSource].join("|"), leads).map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>${showMoreHtml("leads", leads.length)}`
     : (d.leads || []).length
       ? emptyState("Nenhum lead com esses filtros", "Ajuste a busca ou limpe os filtros para ver os demais leads.", "busca",
           `<button class="btn btn-gold btn-sm" data-action="clear-lead-filters">Limpar filtros</button>`)
@@ -3332,7 +3377,7 @@ function leadCardHtml(l, prePending) {
     <div class="record-meta">
       <span class="badge badge-royal">${esc(SEGMENTS[l.segment] || l.segment || "Segmento a definir")}</span>
       ${l.maritalStatus && MARITAL[l.maritalStatus] ? `<span class="badge badge-gray">${esc(MARITAL[l.maritalStatus])}</span>` : ""}
-      ${l.source ? `<span class="badge badge-gray">Captação: ${esc(SOURCES[l.source] || l.source)}</span>` : ""}
+      ${referralOfLead(l).source === "indicacao" ? referralBadgeHtml(referralOfLead(l)) : (l.source ? `<span class="badge badge-gray">Captação: ${esc(SOURCES[l.source] || l.source)}</span>` : "")}
       ${l.sellerId ? `<span class="badge badge-gray">Vendedor: ${esc(sellerName(l.sellerId))}</span>` : `<span class="badge badge-warn">Sem vendedor</span>`}
       ${isGestor() && Array.isArray(l.sellerHistory) && l.sellerHistory.length ? `<span class="badge badge-dark" title="Redistribuído por ${esc(l.sellerHistory[l.sellerHistory.length - 1].byName || "gestor")} em ${esc(fmtDate(String(l.sellerHistory[l.sellerHistory.length - 1].at || "").slice(0, 10)))}">Veio de ${esc(l.sellerHistory[l.sellerHistory.length - 1].fromSellerName || sellerName(l.sellerHistory[l.sellerHistory.length - 1].fromSellerId))}</span>` : ""}
       ${adm ? `<span class="badge badge-gray">${esc(adm.name)}</span>` : ""}
@@ -3375,7 +3420,11 @@ function leadFormModal(lead) {
       ${field("Estado civil", selectIn("lf-marital", optionsHtml(MARITAL, l.maritalStatus || "solteiro")), { id: "lf-marital" })}
       ${field("Segmento", selectIn("lf-segment", optionsHtml(SEGMENTS, l.segment || "veiculos")), { id: "lf-segment" })}
       ${field("Crédito desejado (R$)", moneyIn("lf-credit", l.credit), { id: "lf-credit", money: true, help: "Digite só os números: vira 300.000,00 automaticamente." })}
-      ${field("Captação", selectIn("lf-source", optionsHtml(SOURCES, l.source || "captacao_propria")), { id: "lf-source" })}
+      ${field("Captação", selectIn("lf-source", optionsHtml(SOURCES, l.source || "captacao_propria")), { id: "lf-source", help: "Cliente veio por indicação? Marque Indicação e quem indicou: entra no controle de quem mais fecha por indicação." })}
+      <div id="lf-referral-fields" style="display:none;grid-column:1/-1"><div class="form-grid">
+        ${field("Indicado por (cliente cadastrado)", selectIn("lf-referred-lead", referrerOptions(l.referredByLeadId || "", l.id || "")), { id: "lf-referred-lead", help: "Se quem indicou já é cliente, selecione aqui." })}
+        ${field("Indicado por (nome)", textIn("lf-referred-name", l.referredByName, "Nome de quem indicou"), { id: "lf-referred-name", help: "Ou escreva o nome de quem indicou." })}
+      </div></div>
       ${field("Etapa", selectIn("lf-stage", optionsHtml(STAGES, l.stage || "novo")), { id: "lf-stage" })}
       ${field("Vendedor responsável", selectIn("lf-seller", sellerOptions(l.sellerId || (S.user.sellerId || ""), "Selecione o vendedor", true)), { id: "lf-seller" })}
       ${field("Administradora", selectIn("lf-adm", admOptions(l.administradoraId)), { id: "lf-adm" })}
@@ -3401,6 +3450,15 @@ function leadFormModal(lead) {
     $("#spouse-title", root).style.display = show ? "" : "none";
   };
   marital.addEventListener("change", toggleSpouse); toggleSpouse();
+  const sourceSel = $("#lf-source", root);
+  const toggleReferral = () => {
+    $("#lf-referral-fields", root).style.display = sourceSel.value === "indicacao" ? "" : "none";
+  };
+  sourceSel.addEventListener("change", toggleReferral); toggleReferral();
+  $("#lf-referred-lead", root).addEventListener("change", (e) => {
+    const who = leadById(e.target.value);
+    if (who) $("#lf-referred-name", root).value = who.name;
+  });
   $("[data-cancel]", root).addEventListener("click", requestCloseModal);
   wireForm("lead-form", (form) => {
     const married = ["casado", "uniao_estavel"].includes(val(form, "lf-marital"));
@@ -3409,6 +3467,8 @@ function leadFormModal(lead) {
       cpf: onlyDigits(val(form, "lf-cpf")), maritalStatus: val(form, "lf-marital"),
       spouse: married ? { name: val(form, "lf-sp-name"), phone: onlyDigits(val(form, "lf-sp-phone")), email: val(form, "lf-sp-email"), cpf: onlyDigits(val(form, "lf-sp-cpf")) } : null,
       segment: val(form, "lf-segment"), credit: moneyVal(form, "lf-credit"), source: val(form, "lf-source"),
+      referredByLeadId: val(form, "lf-source") === "indicacao" ? (val(form, "lf-referred-lead") || null) : null,
+      referredByName: val(form, "lf-source") === "indicacao" ? val(form, "lf-referred-name") : "",
       stage: val(form, "lf-stage"), sellerId: val(form, "lf-seller") || null,
       administradoraId: val(form, "lf-adm") || null, group: val(form, "lf-group"), quota: val(form, "lf-quota"),
       nextContact: val(form, "lf-next") || null, notes: val(form, "lf-notes")
@@ -3584,6 +3644,7 @@ function saleCardHtml(sale, opts) {
     <div class="record-meta">
       <span class="badge ${statusCls}">${esc(statusLabel)}</span>
       <span class="badge badge-royal">${esc(SEGMENTS[sale.segment] || sale.segment || "")}</span>
+      ${sale.isTest ? "" : referralBadgeHtml(referralOfSale(sale, lead))}
       ${sale.isTest ? `<span class="badge badge-test">Sem documentos · só para testar a Gamificação</span>` : `<span class="badge badge-dark">Grupo ${esc(sale.group || "—")} · Cota ${esc(sale.quota || "—")}${saleCodeLabel(sale.code) ? " · " + esc(saleCodeLabel(sale.code)) : ""}</span>`}
       <span class="badge badge-gray">1 cota</span>
       ${sale.isTest ? "" : sale.preCheckPending ? `<span class="badge badge-warn">⚠ Pré-checagem pendente</span>` : `<span class="badge badge-ok">Pré-checagem fixada</span>`}
@@ -3623,12 +3684,20 @@ function saleCardHtml(sale, opts) {
   </article>`;
 }
 function viewVendas() {
-  const sales = (D().sales || []).slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  const allSales = (D().sales || []).slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  const sales = S.saleSource
+    ? allSales.filter((s) => !s.isTest && referralOfSale(s, leadById(s.leadId)).source === S.saleSource)
+    : allSales;
+  const referralApproved = allSales.filter((s) => !s.isTest && s.status === "aprovada"
+    && String(s.date || "").startsWith(S.month)
+    && referralOfSale(s, leadById(s.leadId)).source === "indicacao");
   const counts = { aguardando: 0, aprovada: 0, devolvida: 0 };
   sales.forEach((s) => { if (counts[s.status] != null) counts[s.status]++; });
   return `
   <h2 class="section-title" style="margin-top:2px">Vendas registradas <span class="badge badge-royal">${fmtNum(sales.length)}</span></h2>
   <div class="toolbar">
+    <select class="select-pill" id="sale-source" aria-label="Filtrar vendas por captação">${optionsHtml(SOURCES, S.saleSource, "Todas as captações")}</select>
+    <span class="badge badge-gold">🤝 ${plural(referralApproved.length, "fechamento por indicação aprovado", "fechamentos por indicação aprovados")} em ${esc(monthLabel(S.month))}</span>
     <span class="badge badge-warn">${fmtNum(counts.aguardando)} aguardando conferência</span>
     <span class="badge badge-ok">${plural(counts.aprovada, "aprovada", "aprovadas")}</span>
     <span class="badge badge-bad">${plural(counts.devolvida, "devolvida", "devolvidas")}</span>
@@ -3639,7 +3708,7 @@ function viewVendas() {
   </div>
   ${sales.some((s) => s.isTest) ? `<div class="test-sale-warning" role="alert">⚠ Há venda de teste nesta lista, contando na Gamificação só para o teste. Exclua a venda de teste quando terminar — ela não é resultado real.</div>` : ""}
   <p class="muted small" style="margin:0 0 16px">Toda venda nasce <strong>aguardando conferência do administrativo</strong> e só entra na Gamificação, no ranking e nas metas depois de aprovada. Para aprovar, são obrigatórios: <strong>documentação conferida, pagamento conferido e comprovante de pagamento conferido</strong>. A pré-checagem pode chegar depois (2 a 4 dias após o contrato): a venda pode ser aprovada sem o áudio, mas o alerta continua até ele ser fixado.</p>
-  ${sales.length ? `<div class="grid grid-2">${pagedSlice("vendas", S.month, sales).map((s) => saleCardHtml(s)).join("")}</div>${showMoreHtml("vendas", sales.length)}`
+  ${sales.length ? `<div class="grid grid-2">${pagedSlice("vendas", S.month + "|" + S.saleSource, sales).map((s) => saleCardHtml(s)).join("")}</div>${showMoreHtml("vendas", sales.length)}`
     : emptyState("Nenhuma venda registrada ainda", canWrite() ? "Feche a primeira venda: ela vai para a conferência do administrativo e, aprovada, entra no pódio." : "Ainda não há vendas registradas. Quando um vendedor fechar, a venda aparece aqui e na fila de conferência do administrativo.", "vendas",
         canWrite() ? ctaAction("new-sale", "Fechamento ganho") : "")}`;
 }
@@ -3730,6 +3799,11 @@ function saleFormModal(sale, presetLeadId) {
       ${field("Vendedor", selectIn("vf-seller", sellerOptions(s.sellerId || (lead && lead.sellerId) || S.user.sellerId || "", "Selecione o vendedor", true)), { id: "vf-seller", required: true })}
       ${field("Carta total / contratada (R$)", moneyIn("vf-value", s.value || (lead && lead.credit)), { id: "vf-value", money: true, required: true, help: "É a carta que está sendo vendida. A carta líquida do cliente sai dela menos o lance embutido." })}
       ${field("Segmento", selectIn("vf-segment", optionsHtml(SEGMENTS, s.segment || (lead && lead.segment) || "veiculos")), { id: "vf-segment" })}
+      ${field("Captação", selectIn("vf-source", optionsHtml(SOURCES, referralOfSale(s, lead).source)), { id: "vf-source", help: "Vem do cadastro do cliente. Fechou por indicação? Confira quem indicou abaixo." })}
+      <div id="vf-referral-fields" style="display:none;grid-column:1/-1"><div class="form-grid">
+        ${field("Indicado por (cliente cadastrado)", selectIn("vf-referred-lead", referrerOptions(referralOfSale(s, lead).referredByLeadId || "", leadId)), { id: "vf-referred-lead" })}
+        ${field("Indicado por (nome)", textIn("vf-referred-name", referralOfSale(s, lead).referredByName, "Nome de quem indicou"), { id: "vf-referred-name" })}
+      </div></div>
       ${field("Data da venda", dateIn("vf-date", s.date || todaySP()), { id: "vf-date", required: true })}
       ${field("Administradora", selectIn("vf-adm", admOptions(s.administradoraId || (lead && lead.administradoraId))), { id: "vf-adm", required: true })}
       ${field("Grupo", textIn("vf-group", s.group || (lead && lead.group), "Ex.: 1234"), { id: "vf-group", required: true })}
@@ -3763,6 +3837,15 @@ function saleFormModal(sale, presetLeadId) {
       : sale.status === "aprovada" ? "Salvar e enviar para nova conferência"
       : "Salvar alterações"}</button></div></form>`, { wide: true });
   const form = $("#sale-form", root);
+  const saleSourceSel = $("#vf-source", form);
+  const toggleSaleReferral = () => {
+    $("#vf-referral-fields", form).style.display = saleSourceSel.value === "indicacao" ? "" : "none";
+  };
+  saleSourceSel.addEventListener("change", toggleSaleReferral); toggleSaleReferral();
+  $("#vf-referred-lead", form).addEventListener("change", (e) => {
+    const who = leadById(e.target.value);
+    if (who) $("#vf-referred-name", form).value = who.name;
+  });
   const bidPercent = () => {
     const chosen = $("input[name=vf-bid]:checked", form);
     if (!chosen) return 0;
@@ -3816,6 +3899,11 @@ function saleFormModal(sale, presetLeadId) {
       if (l.segment) $("#vf-segment", form).value = l.segment;
       if (l.administradoraId) $("#vf-adm", form).value = l.administradoraId;
       if (l.credit && !parseMoney($("#vf-value", form).value)) $("#vf-value", form).value = moneyInputValue(l.credit);
+      const ref = referralOfLead(l);
+      saleSourceSel.value = ref.source;
+      $("#vf-referred-name", form).value = ref.referredByName;
+      $("#vf-referred-lead", form).innerHTML = referrerOptions(ref.referredByLeadId || "", l.id);
+      toggleSaleReferral();
       if (l.group && !$("#vf-group", form).value) $("#vf-group", form).value = l.group;
       if (l.quota && !$("#vf-quota", form).value) $("#vf-quota", form).value = l.quota;
       updateEstimate();
@@ -3831,6 +3919,9 @@ function saleFormModal(sale, presetLeadId) {
     const value = moneyVal(f, "vf-value");
     return {
       leadId: val(f, "vf-lead") || null, sellerId: val(f, "vf-seller") || null,
+      source: val(f, "vf-source"),
+      referredByLeadId: val(f, "vf-source") === "indicacao" ? (val(f, "vf-referred-lead") || null) : null,
+      referredByName: val(f, "vf-source") === "indicacao" ? val(f, "vf-referred-name") : "",
       value, segment: val(f, "vf-segment"), date: val(f, "vf-date"),
       group: val(f, "vf-group"), quota: val(f, "vf-quota"),
       administradoraId: val(f, "vf-adm") || null,
@@ -4165,6 +4256,8 @@ function fichaSections(data) {
       { path: saleOrLead("administradoraId"), label: "Administradora", type: "adm" },
       { path: saleOrLead("segment"), label: "Segmento", type: "select", options: SEGMENTS },
       { path: "lead.credit", label: "Crédito desejado (R$)", type: "money" },
+      { path: "lead.source", label: "Captação", type: "select", options: SOURCES },
+      { path: "lead.referredByName", label: "Indicado por", type: "text" },
       ...(sale ? [
         { path: "sale.value", label: "Carta total / contratada (R$)", type: "money", highlight: true },
         { path: "sale.netCredit", label: "Carta líquida que o cliente pega (R$)", type: "money", highlight: true },
@@ -4370,6 +4463,7 @@ function renderFicha(root, data) {
       ${data.seller ? " · Vendedor: " + esc(data.seller.name) : ""}</small></div>
     ${sale && saleCodeLabel(sale.code) ? `<span class="ficha-code-badge" title="Código da tabela para preencher na administradora">${esc(saleCodeLabel(sale.code))}</span>` : ""}
     ${sale && saleNetCredit(sale) != null ? `<span class="ficha-net-badge" title="Carta líquida que o cliente pega">Cliente pega ${esc(fmtMoney(saleNetCredit(sale)))}</span>` : ""}
+    ${referralBadgeHtml(referralOfSale(sale, lead))}
     ${statusBadge}
   </div>
   <p class="form-note">Ficha da <strong>SS Capital Prime</strong>: use os dados abaixo como guia enquanto preenche no sistema da administradora. Copie campo a campo ou a ficha inteira, sem redigitar.${data.canEdit ? " Complete o que faltar (RG, nascimento, endereço…) e salve: fica guardado no cadastro do cliente." : " Você está vendo a ficha do seu cliente em leitura."}</p>
@@ -6550,7 +6644,7 @@ function bindScreen() {
             }, { destructive: true });
           break;
         case "clear-lead-filters":
-          S.leadSearch = ""; S.leadStage = ""; S.leadSegment = ""; S.leadSeller = "";
+          S.leadSearch = ""; S.leadStage = ""; S.leadSegment = ""; S.leadSeller = ""; S.leadSource = "";
           renderApp();
           break;
         case "new-lead": leadFormModal(null); break;
@@ -6957,6 +7051,10 @@ function bindScreen() {
   if (stageF) stageF.addEventListener("change", () => { S.leadStage = stageF.value; renderKeepingFocus("#lead-stage"); });
   if (segmentF) segmentF.addEventListener("change", () => { S.leadSegment = segmentF.value; renderKeepingFocus("#lead-segment"); });
   if (sellerF) sellerF.addEventListener("change", () => { S.leadSeller = sellerF.value; renderKeepingFocus("#lead-seller"); });
+  const leadSourceF = $("#lead-source", app);
+  if (leadSourceF) leadSourceF.addEventListener("change", () => { S.leadSource = leadSourceF.value; renderKeepingFocus("#lead-source"); });
+  const saleSourceF = $("#sale-source", app);
+  if (saleSourceF) saleSourceF.addEventListener("change", () => { S.saleSource = saleSourceF.value; renderKeepingFocus("#sale-source"); });
   /* Filtros de comissões. */
   const comFilters = [
     ["#com-seller", "comSeller"], ["#com-team", "comTeam"], ["#com-adm", "comAdm"],

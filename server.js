@@ -997,6 +997,25 @@ function applyLeadFields(lead, body, user, opts = {}) {
   set('credit', body.credit !== undefined ? (numField(body.credit, 'Crédito') ?? 0) : undefined);
   set('source', body.source !== undefined
     ? enumOr(body.source, SOURCES, 'captacao_propria', 'Captação') : undefined);
+  /* Indicação (pedido do Flavio, 2026-12-18): quem indicou fica no
+     cadastro do cliente — nome livre e, quando der, vínculo com um
+     cliente já cadastrado — e acompanha a venda fechada. */
+  set('referredByName', body.referredByName !== undefined
+    ? capStr(body.referredByName, 160, 'Indicado por') : undefined);
+  set('referredByLeadId', body.referredByLeadId !== undefined
+    ? (str(body.referredByLeadId) || null) : undefined);
+  if (lead.referredByLeadId) {
+    if (lead.id && lead.referredByLeadId === lead.id) {
+      throw bad('O cliente não pode ser indicado por ele mesmo. Confira quem indicou.');
+    }
+    const referrer = db.leads.find((x) => x.id === lead.referredByLeadId);
+    if (!referrer) throw bad('Cliente que indicou não encontrado. Confira o cadastro de quem indicou.');
+    if (!str(lead.referredByName)) lead.referredByName = referrer.name;
+  }
+  if (body.source !== undefined && lead.source !== 'indicacao') {
+    lead.referredByName = '';
+    lead.referredByLeadId = null;
+  }
   set('stage', body.stage !== undefined
     ? enumOr(body.stage, STAGES, 'novo', 'Etapa') : undefined);
   set('administradoraId', body.administradoraId !== undefined
@@ -1031,6 +1050,7 @@ function newLead(body, user) {
     address: '', addressNumber: '', addressComplement: '', neighborhood: '',
     city: '', state: '', zipCode: '', maritalStatus: 'solteiro',
     spouse: null, segment: 'outros', credit: 0, source: 'captacao_propria',
+    referredByName: '', referredByLeadId: null,
     stage: 'novo', sellerId: null, administradoraId: null, group: '', quota: '',
     nextContact: null, notes: '', originalSellerId: null, sellerHistory: [],
     createdAt: nowIso(), updatedAt: nowIso(),
@@ -1143,6 +1163,31 @@ function backfillSaleFromLead(sale, lead) {
   }
   return sale;
 }
+/* Origem/indicação da venda: fotografia do cadastro do cliente no
+ * fechamento (source + quem indicou), p/ o controle de quem mais
+ * fecha por indicação não depender de edição posterior do lead.
+ * Venda antiga sem fotografia herda a origem atual do lead. */
+function referralOfLead(lead) {
+  if (!lead) return { source: 'captacao_propria', referredByName: '', referredByLeadId: null };
+  const source = SOURCES.includes(lead.source) ? lead.source : 'captacao_propria';
+  return {
+    source,
+    referredByName: source === 'indicacao' ? str(lead.referredByName) : '',
+    referredByLeadId: source === 'indicacao' ? (str(lead.referredByLeadId) || null) : null,
+  };
+}
+function referralOfSale(sale, leadByIdMap) {
+  if (sale && SOURCES.includes(sale.source)) {
+    return {
+      source: sale.source,
+      referredByName: sale.source === 'indicacao' ? str(sale.referredByName) : '',
+      referredByLeadId: sale.source === 'indicacao'
+        ? (str(sale.referredByLeadId) || null) : null,
+    };
+  }
+  const lead = sale && leadByIdMap ? leadByIdMap.get(sale.leadId) : null;
+  return referralOfLead(lead);
+}
 function applySaleFields(sale, body, lead) {
   // Ausência (undefined) preserva; null explícito volta a "faltando" na trava
   // (entrada zerada de propósito é aceita, ausente não; DM saiu da
@@ -1188,6 +1233,38 @@ function applySaleFields(sale, body, lead) {
   if (sale.netCredit !== null && sale.netCredit !== undefined
     && num(sale.value) > 0 && sale.netCredit > num(sale.value)) {
     throw bad('Carta líquida não pode ser maior que a carta contratada. Confira os valores.');
+  }
+  /* Origem/indicação: o fechamento pode corrigir (source/indicado
+   * por no corpo); sem isso, a venda carrega a origem do cliente. */
+  if (body.source !== undefined || body.referredByName !== undefined
+      || body.referredByLeadId !== undefined) {
+    sale.source = body.source !== undefined
+      ? enumOr(body.source, SOURCES, referralOfLead(lead).source, 'Captação')
+      : (SOURCES.includes(sale.source) ? sale.source : referralOfLead(lead).source);
+    if (body.referredByName !== undefined) {
+      sale.referredByName = capStr(body.referredByName, 160, 'Indicado por');
+    } else if (sale.referredByName === undefined) {
+      sale.referredByName = referralOfLead(lead).referredByName;
+    }
+    if (body.referredByLeadId !== undefined) {
+      sale.referredByLeadId = str(body.referredByLeadId) || null;
+    } else if (sale.referredByLeadId === undefined) {
+      sale.referredByLeadId = referralOfLead(lead).referredByLeadId;
+    }
+    if (sale.referredByLeadId) {
+      if (lead && sale.referredByLeadId === lead.id) {
+        throw bad('O cliente não pode ser indicado por ele mesmo. Confira quem indicou.');
+      }
+      const referrer = db.leads.find((x) => x.id === sale.referredByLeadId);
+      if (!referrer) throw bad('Cliente que indicou não encontrado. Confira o cadastro de quem indicou.');
+      if (!str(sale.referredByName)) sale.referredByName = referrer.name;
+    }
+    if (sale.source !== 'indicacao') {
+      sale.referredByName = '';
+      sale.referredByLeadId = null;
+    }
+  } else {
+    Object.assign(sale, referralOfLead(lead));
   }
   backfillSaleFromLead(sale, lead);
   return sale;
@@ -2403,6 +2480,59 @@ function buildState(user, month) {
     leadsWeekly,
   };
 
+  /* Controle de indicação (pedido do Flavio, 2026-12-18): quem mais
+   * fecha por indicação no ciclo — só venda real APROVADA conta,
+   * igual ao ranking. Vendedor enxerga só o dele; gestor e
+   * administrativo veem todos (administrativo só lê). Também quem
+   * mais indica: clientes que mais trouxeram fechamento aprovado. */
+  const referrals = (() => {
+    const leadByIdMap = new Map(db.leads.map((l) => [l.id, l]));
+    const inScope = (sellerId) => !isVendedor(user)
+      || (!!user.sellerId && sellerId === user.sellerId);
+    const referralSales = approvedReal.filter((s) => inScope(s.sellerId)
+      && referralOfSale(s, leadByIdMap).source === 'indicacao');
+    const bySellerMap = new Map();
+    const referrerMap = new Map();
+    for (const sale of referralSales) {
+      const ref = referralOfSale(sale, leadByIdMap);
+      const row = bySellerMap.get(sale.sellerId)
+        || { count: 0, total: 0 };
+      row.count += 1;
+      row.total += numOr(sale.value, 0);
+      bySellerMap.set(sale.sellerId, row);
+      const referrerName = ref.referredByName || 'Indicação sem nome registrado';
+      /* Mesmo indicador com vínculo num cliente e só nome em outro
+         soma junto: a chave é o nome normalizado. */
+      const key = referrerName.toLocaleLowerCase('pt-BR');
+      const who = referrerMap.get(key)
+        || { name: referrerName, leadId: ref.referredByLeadId, count: 0, total: 0 };
+      who.count += 1;
+      who.total += numOr(sale.value, 0);
+      referrerMap.set(key, who);
+    }
+    const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR');
+    return {
+      month,
+      scope: isVendedor(user) ? 'proprio' : 'empresa',
+      totalCount: referralSales.length,
+      totalValue: referralSales.reduce((sum, s) => sum + numOr(s.value, 0), 0),
+      bySeller: db.sellers
+        .filter((seller) => inScope(seller.id)
+          && (seller.active || bySellerMap.has(seller.id)))
+        .map((seller) => {
+          const row = bySellerMap.get(seller.id) || { count: 0, total: 0 };
+          return {
+            sellerId: seller.id, name: seller.name, teamId: seller.teamId,
+            count: row.count, quotas: row.count, total: row.total,
+          };
+        })
+        .sort((a, b) => b.count - a.count || b.total - a.total || byName(a, b)),
+      topReferrers: [...referrerMap.values()]
+        .sort((a, b) => b.count - a.count || b.total - a.total || byName(a, b))
+        .slice(0, 10),
+    };
+  })();
+
   const today = todaySP();
   const in7 = addDays(today, 7);
   const open = leads.filter((l) => l.stage !== 'fechado_ganho' && l.stage !== 'fechado_perdido');
@@ -2443,7 +2573,7 @@ function buildState(user, month) {
       pendingCount: pending.length, preCheckPending, funnel, recent,
       indicators,
     },
-    ranking, teamRanking, activityRankings, charts, followUps,
+    ranking, teamRanking, activityRankings, charts, referrals, followUps,
     publications: publicationsPayload(user, month),
     live: { celebrationSeq: db.celebrationSeq || 0 },
     reviewQueue: pending.map((s) => s.id),
@@ -2838,7 +2968,8 @@ const FICHA_LEAD_KEYS = [
   'name', 'phone', 'email', 'cpf', 'rg', 'rgIssuer', 'birthDate', 'profession',
   'monthlyIncome', 'address', 'addressNumber', 'addressComplement',
   'neighborhood', 'city', 'state', 'zipCode', 'maritalStatus', 'spouse',
-  'segment', 'credit', 'administradoraId', 'group', 'quota', 'notes',
+  'segment', 'credit', 'source', 'referredByName', 'referredByLeadId',
+  'administradoraId', 'group', 'quota', 'notes',
 ];
 const FICHA_SALE_KEYS = [
   'value', 'netCredit', 'segment', 'date', 'group', 'quota', 'administradoraId',

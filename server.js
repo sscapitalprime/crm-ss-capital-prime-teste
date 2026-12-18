@@ -190,6 +190,7 @@ function emptyDb() {
     administradoras: [{ id: uid(), name: 'Promove Consórcio', linear: false, awardPrimary: true }],
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
+    publications: [], publicationPauses: [],
     celebrations: [], celebrationSeq: 0,
     /* Comissões: grade ÚNICA por administradora + código 1–7 (vale para
      * imóvel, autos, pesados e demais segmentos), com cronograma de
@@ -206,8 +207,8 @@ function emptyDb() {
 function seedDemo(db) {
   const team = { id: uid(), name: 'Equipe Demo', goal: 2000000, logo: null };
   const sellers = [
-    { id: uid(), name: 'Vendedora Demo', email: 'demo1@exemplo.invalid', phone: '11999990001', teamId: team.id, goal: 1000000, photo: null, active: true },
-    { id: uid(), name: 'Vendedor Demo', email: 'demo2@exemplo.invalid', phone: '11999990002', teamId: team.id, goal: 1000000, photo: null, active: true },
+    { id: uid(), name: 'Vendedora Demo', email: 'demo1@exemplo.invalid', phone: '11999990001', teamId: team.id, goal: 1000000, photo: null, active: true, createdAt: nowIso(), publicationsStartDate: todaySP() },
+    { id: uid(), name: 'Vendedor Demo', email: 'demo2@exemplo.invalid', phone: '11999990002', teamId: team.id, goal: 1000000, photo: null, active: true, createdAt: nowIso(), publicationsStartDate: todaySP() },
   ];
   const today = todaySP();
   const lead = {
@@ -344,7 +345,8 @@ function loadDb() {
     if (!db || typeof db !== 'object' || Array.isArray(db)) throw new Error('formato inesperado');
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
-      'commissions', 'payrollPayments', 'borderoChecks']) {
+      'commissions', 'payrollPayments', 'borderoChecks',
+      'publications', 'publicationPauses']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Usuário inválido na lista = banco adulterado/corrompido: bloqueia
@@ -366,7 +368,8 @@ function loadDb() {
        igual banco corrompido, até recuperação manual. Banco realmente
        vazio (sem dados) continua abrindo o primeiro acesso. */
     const hasBusinessData = ['leads', 'sales', 'documents', 'sellers', 'teams',
-      'surveys', 'activities', 'commissions', 'payrollPayments', 'borderoChecks']
+      'surveys', 'activities', 'commissions', 'payrollPayments', 'borderoChecks',
+      'publications', 'publicationPauses']
       .some((key) => Array.isArray(db[key]) && db[key].length > 0);
     if (hasBusinessData && (!Array.isArray(db.users) || db.users.length === 0)) {
       throw new Error('banco com dados mas sem usuários (setup não reabre)');
@@ -385,6 +388,12 @@ function loadDb() {
     console.error(`db.json ilegível (${err.message}); preservado em ${backup}; API bloqueada (503).`);
     return;
   }
+  /* Contagem de publicações (2026-12-17): banco anterior ao recurso
+     não gera dívida retroativa — a meta de 50/dia de quem já estava
+     cadastrado começa a contar da subida desta versão. Lançamento
+     atrasado anterior a essa data estende o início para trás. */
+  const publicationsFeatureNew = db.publications === undefined
+    && db.publicationPauses === undefined;
   // Garante as coleções esperadas mesmo em bancos antigos/parciais.
   const base = emptyDb();
   for (const key of Object.keys(base)) if (db[key] === undefined) db[key] = base[key];
@@ -402,6 +411,13 @@ function loadDb() {
       && num(sale.value) > 0) {
       sale.netCredit = Math.max(0,
         Math.round((num(sale.value) - (num(sale.bidValue) || 0)) * 100) / 100);
+    }
+  }
+  if (publicationsFeatureNew) {
+    for (const seller of db.sellers) {
+      if (seller && !isDateStr(seller.publicationsStartDate)) {
+        seller.publicationsStartDate = todaySP();
+      }
     }
   }
   if (!Number.isInteger(db.celebrationSeq) || db.celebrationSeq < 0) db.celebrationSeq = 0;
@@ -1861,6 +1877,172 @@ function weekStartMonday(dateStr) {
   return addDays(dateStr, dow === 0 ? -6 : 1 - dow);
 }
 
+
+/* ---------- Publicações dos vendedores (regra do Flavio, 2026-12-17) ----------
+ * Todo vendedor faz 50 publicações por dia útil, divididas entre
+ * TikTok, Facebook/Marketplace, Instagram, WhatsApp e Outras redes.
+ * No fim do dia ele lança quantas fez em cada canal; fica salvo com
+ * data, hora e nome, e vendedor não apaga. Não completou: o que
+ * faltou vira saldo devedor e a meta do próximo dia útil é
+ * 50 + saldo (fez 40 numa meta de 50 → amanhã a meta é 60; zerou o
+ * saldo, volta para 50). Excesso NÃO abate o dia seguinte.
+ * Fim de semana e dia pausado pela gestão (folga/férias/atestado)
+ * não geram meta nova, mas lançamento nesses dias abate o saldo.
+ * Lançamento de dia anterior entra marcado como atrasado; corrigir
+ * o mesmo dia guarda o lançamento anterior em `corrections` e na
+ * auditoria — o original nunca some. */
+const PUBLICATION_DAILY_GOAL = 50;
+const PUBLICATION_ALERT_BALANCE = 100;
+const PUBLICATION_CHANNELS = [
+  { id: 'tiktok', label: 'TikTok' },
+  { id: 'facebook', label: 'Facebook/Marketplace' },
+  { id: 'instagram', label: 'Instagram' },
+  { id: 'whatsapp', label: 'WhatsApp' },
+  { id: 'outras', label: 'Outras redes' },
+];
+const publicationEntriesOf = (sellerId) => (db.publications || [])
+  .filter((e) => e && e.sellerId === sellerId && isDateStr(e.date));
+const publicationPausesOf = (sellerId) => (db.publicationPauses || [])
+  .filter((e) => e && e.sellerId === sellerId && isDateStr(e.date));
+const isPublicationWorkday = (dateStr) => {
+  const dow = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
+  return dow >= 1 && dow <= 5; // segunda a sexta
+};
+function publicationStartDate(seller) {
+  const dates = [];
+  if (isDateStr(seller.publicationsStartDate)) dates.push(seller.publicationsStartDate);
+  const created = dateInSP(seller.createdAt);
+  if (isDateStr(created) && !isDateStr(seller.publicationsStartDate)) dates.push(created);
+  for (const e of publicationEntriesOf(seller.id)) dates.push(e.date);
+  for (const e of publicationPausesOf(seller.id)) dates.push(e.date);
+  dates.sort();
+  return dates[0] || todaySP();
+}
+/* Livro do saldo dia a dia, do início da contagem até `untilDate`:
+ * meta do dia = saldo anterior + 50 (0 em fim de semana/pausa);
+ * saldo no fim do dia = max(0, meta − feitas). Dia útil passado sem
+ * lançamento conta 0 feitas e acumula os 50. */
+function publicationLedger(seller, untilDate) {
+  const start = publicationStartDate(seller);
+  const byDate = new Map(publicationEntriesOf(seller.id).map((e) => [e.date, e]));
+  const pauseByDate = new Map(publicationPausesOf(seller.id).map((e) => [e.date, e]));
+  const rows = [];
+  let balance = 0;
+  let date = start <= untilDate ? start : untilDate;
+  for (let guard = 0; guard < 3660 && date <= untilDate; guard += 1) {
+    const entry = byDate.get(date) || null;
+    const pause = pauseByDate.get(date) || null;
+    const workday = isPublicationWorkday(date);
+    const base = workday && !pause ? PUBLICATION_DAILY_GOAL : 0;
+    const goal = balance + base;
+    const done = entry ? Math.max(0, Math.round(numOr(entry.total, 0))) : 0;
+    const balanceAfter = Math.max(0, goal - done);
+    rows.push({
+      date, workday, paused: !!pause,
+      pauseReason: pause ? str(pause.reason) : '',
+      base, goal, done,
+      launched: !!entry, late: !!(entry && entry.late),
+      missing: balanceAfter, excess: Math.max(0, done - goal),
+      balanceBefore: balance, balanceAfter,
+    });
+    balance = balanceAfter;
+    date = addDays(date, 1);
+  }
+  return rows;
+}
+function publicationSummaryRow(seller, today) {
+  const ledger = publicationLedger(seller, today);
+  const todayRow = ledger.find((r) => r.date === today) || {
+    date: today, workday: isPublicationWorkday(today), paused: false,
+    base: isPublicationWorkday(today) ? PUBLICATION_DAILY_GOAL : 0,
+    goal: 0, done: 0, launched: false, late: false, missing: 0,
+    balanceBefore: 0, balanceAfter: 0,
+  };
+  /* Saldo atual: o que já venceu. Hoje ainda não lançado não vira
+   * dívida antes do fim do dia — entra no saldo quando o dia fecha
+   * (ou quando o vendedor lança faltando). */
+  const balance = todayRow.launched ? todayRow.balanceAfter : todayRow.balanceBefore;
+  let streak = 0;
+  for (let i = ledger.length - 1; i >= 0; i -= 1) {
+    const row = ledger[i];
+    if (!row.base) continue; // fim de semana/pausa não quebra nem soma
+    if (row.date === today && !row.launched) continue; // dia ainda aberto
+    if (row.done >= row.goal) streak += 1;
+    else break;
+  }
+  return {
+    sellerId: seller.id, name: seller.name, teamId: seller.teamId || null,
+    active: seller.active !== false,
+    startDate: publicationStartDate(seller),
+    todayGoal: todayRow.goal, todayBase: todayRow.base,
+    todayDone: todayRow.done, todayLaunched: todayRow.launched,
+    todayPaused: todayRow.paused, todayWorkday: todayRow.workday,
+    balanceBeforeToday: todayRow.balanceBefore,
+    missingToday: Math.max(0, todayRow.goal - todayRow.done),
+    balance, nextGoal: PUBLICATION_DAILY_GOAL + Math.max(0, todayRow.goal - todayRow.done),
+    alert: balance >= PUBLICATION_ALERT_BALANCE,
+    streak,
+    history: ledger.slice(-21).reverse(),
+  };
+}
+function publicationChart(sellers, start, end) {
+  const rows = sellers.map((seller) => {
+    const channels = {};
+    for (const ch of PUBLICATION_CHANNELS) channels[ch.id] = 0;
+    let total = 0; let launchedDays = 0;
+    for (const entry of publicationEntriesOf(seller.id)) {
+      if (entry.date < start || entry.date > end) continue;
+      launchedDays += 1;
+      for (const ch of PUBLICATION_CHANNELS) {
+        const value = Math.max(0, Math.round(numOr(entry.channels && entry.channels[ch.id], 0)));
+        channels[ch.id] += value;
+        total += value;
+      }
+    }
+    return {
+      sellerId: seller.id, name: seller.name, teamId: seller.teamId || null,
+      active: seller.active !== false, channels, total, launchedDays,
+    };
+  }).sort((a, b) => b.total - a.total
+    || String(a.name).localeCompare(String(b.name), 'pt-BR'));
+  return { start, end, rows };
+}
+/* Payload da aba Publicações já filtrado por permissão: vendedor só
+ * o dele; gestão e administrativo veem todos (só contagem, nenhum
+ * dado de cliente). Quem não lançou aparece zerado no gráfico. */
+function publicationsPayload(user, month) {
+  const today = todaySP();
+  const visible = isVendedor(user)
+    ? db.sellers.filter((s) => s.id === user.sellerId)
+    : db.sellers.filter((s) => s.active !== false
+      || publicationEntriesOf(s.id).length > 0);
+  const visibleIds = new Set(visible.map((s) => s.id));
+  const weekStart = weekStartMonday(today);
+  const monthStart = `${month}-01`;
+  const monthEnd = addDays(`${shiftMonth(month, 1)}-01`, -1);
+  return {
+    dailyGoal: PUBLICATION_DAILY_GOAL,
+    alertBalance: PUBLICATION_ALERT_BALANCE,
+    channels: PUBLICATION_CHANNELS,
+    today,
+    entries: (db.publications || [])
+      .filter((e) => visibleIds.has(e.sellerId))
+      .slice().sort((a, b) => String(b.date).localeCompare(String(a.date))
+        || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))),
+    pauses: (db.publicationPauses || [])
+      .filter((e) => visibleIds.has(e.sellerId))
+      .slice().sort((a, b) => String(b.date).localeCompare(String(a.date))),
+    summary: visible.map((s) => publicationSummaryRow(s, today))
+      .sort((a, b) => b.balance - a.balance || b.missingToday - a.missingToday
+        || String(a.name).localeCompare(String(b.name), 'pt-BR')),
+    chart: {
+      dia: { period: 'dia', ...publicationChart(visible, today, today) },
+      semana: { period: 'semana', ...publicationChart(visible, weekStart, addDays(weekStart, 6)) },
+      mes: { period: 'mes', ...publicationChart(visible, monthStart, monthEnd) },
+    },
+  };
+}
+
 function approvedIn(month) {
   return db.sales.filter((s) => s.status === 'aprovada' && s.date && s.date.startsWith(month));
 }
@@ -2262,6 +2444,7 @@ function buildState(user, month) {
       indicators,
     },
     ranking, teamRanking, activityRankings, charts, followUps,
+    publications: publicationsPayload(user, month),
     live: { celebrationSeq: db.celebrationSeq || 0 },
     reviewQueue: pending.map((s) => s.id),
   };
@@ -3419,6 +3602,168 @@ route('DELETE', '/api/activities/:id', (req, res, body, params) => {
   return { ok: true };
 });
 
+
+// Publicações dos vendedores (50/dia, saldo acumula) -----------------------
+function publicationChannelCounts(body) {
+  const raw = body.channels && typeof body.channels === 'object' ? body.channels : body;
+  const channels = {};
+  let total = 0;
+  for (const ch of PUBLICATION_CHANNELS) {
+    const value = raw[ch.id];
+    if (value === undefined || value === null || value === '') { channels[ch.id] = 0; continue; }
+    const n = num(value);
+    if (n === null || !Number.isInteger(n) || n < 0 || n > 1000) {
+      throw bad(`Quantidade de publicações em ${ch.label} inválida. Use um número inteiro de 0 a 1000.`);
+    }
+    channels[ch.id] = n;
+    total += n;
+  }
+  return { channels, total };
+}
+/* Links opcionais das publicações: repetido no mesmo dia pelo mesmo
+ * vendedor não entra duas vezes (volta em repeatedLinks p/ a tela
+ * avisar), sem travar o lançamento pelos números. */
+function publicationLinks(body) {
+  let list = [];
+  if (Array.isArray(body.links)) list = body.links;
+  else if (typeof body.links === 'string') list = body.links.split(/[\n,;]+/);
+  if (list.length > 100) throw bad('Links demais. Cole no máximo 100 links por lançamento.');
+  const seen = new Set(); const links = []; const repeatedLinks = [];
+  for (const item of list) {
+    const link = capStr(item, 500, 'Link da publicação');
+    if (!link) continue;
+    if (!/^https?:\/\/[^\s]+$/i.test(link)) {
+      throw bad('Link de publicação inválido. Cole o endereço completo, começando com https://');
+    }
+    const key = link.toLowerCase().replace(/\/+$/, '');
+    if (seen.has(key)) { repeatedLinks.push(link); continue; }
+    seen.add(key);
+    links.push(link);
+  }
+  return { links, repeatedLinks };
+}
+function publicationSellerForWrite(user, body) {
+  requireNotAdministrativo(user);
+  if (isVendedor(user)) {
+    requireSellerLink(user);
+    if (body.sellerId && str(body.sellerId) !== user.sellerId) {
+      throw notFound('Registro não encontrado.');
+    }
+    return findOr404(db.sellers, user.sellerId, 'Vendedor');
+  }
+  const sellerId = str(body.sellerId);
+  if (!sellerId) throw bad('Selecione o vendedor do lançamento.');
+  return findOr404(db.sellers, sellerId, 'Vendedor');
+}
+route('POST', '/api/publications', (req, res, body) => {
+  const user = requireUser(req);
+  const seller = publicationSellerForWrite(user, body || {});
+  const today = todaySP();
+  const date = str(body.date) || today;
+  if (!isDateStr(date)) throw bad('Data do lançamento inválida.');
+  if (date > today) throw bad('Não dá para lançar publicação de dia futuro.');
+  if (date < addDays(today, -366)) throw bad('Lançamento muito antigo. Fale com o gestor para conferir.');
+  const existing = (db.publications || [])
+    .find((e) => e.sellerId === seller.id && e.date === date) || null;
+  if (seller.active === false && !existing) {
+    throw bad('Este vendedor está desligado e não recebe lançamento novo de publicações.');
+  }
+  const { channels, total } = publicationChannelCounts(body || {});
+  const { links, repeatedLinks } = publicationLinks(body || {});
+  const at = nowIso();
+  let entry;
+  if (existing) {
+    /* Correção do mesmo dia: o lançamento anterior fica guardado em
+     * corrections (quem corrigiu e quando) — nada é apagado. */
+    if (!Array.isArray(existing.corrections)) existing.corrections = [];
+    existing.corrections.push({
+      at, byUserId: user.id, byName: user.name,
+      previousChannels: existing.channels || {}, previousTotal: existing.total || 0,
+      previousLinks: existing.links || [],
+    });
+    existing.channels = channels;
+    existing.total = total;
+    existing.links = links;
+    existing.late = !!existing.late || date < today;
+    existing.updatedAt = at;
+    existing.updatedByUserId = user.id;
+    existing.updatedByName = user.name;
+    entry = existing;
+  } else {
+    entry = {
+      id: uid(), sellerId: seller.id, sellerName: seller.name, date,
+      channels, total, links, late: date < today, corrections: [],
+      createdByUserId: user.id, createdByName: user.name,
+      createdAt: at, updatedAt: at,
+      updatedByUserId: user.id, updatedByName: user.name,
+    };
+    if (!Array.isArray(db.publications)) db.publications = [];
+    db.publications.push(entry);
+  }
+  saveDb();
+  audit(existing ? 'publication.corrected' : 'publication.created', user, {
+    publicationId: entry.id, sellerId: seller.id, date, total, late: entry.late,
+  });
+  const ledger = publicationLedger(seller, today);
+  const dayRow = ledger.find((r) => r.date === date) || { goal: total, missing: 0 };
+  const summary = publicationSummaryRow(seller, today);
+  const missing = Math.max(0, dayRow.goal - total);
+  let nextDate = addDays(date, 1);
+  while (!isPublicationWorkday(nextDate)
+    || publicationPausesOf(seller.id).some((x) => x.date === nextDate)) {
+    nextDate = addDays(nextDate, 1);
+  }
+  const nextGoal = PUBLICATION_DAILY_GOAL + missing;
+  const message = date === today
+    ? (missing > 0
+      ? `Faltaram ${missing}. Sua meta de ${nextDate === addDays(today, 1) ? 'amanhã' : 'do próximo dia útil'} é ${nextGoal}.`
+      : `Meta batida! Sua meta de ${nextDate === addDays(today, 1) ? 'amanhã' : 'do próximo dia útil'} é ${nextGoal}.`)
+    : (missing > 0
+      ? `Lançamento atrasado salvo. Faltaram ${missing} naquele dia. Sua meta de hoje é ${summary.todayGoal}.`
+      : `Lançamento atrasado salvo. Meta daquele dia batida. Sua meta de hoje é ${summary.todayGoal}.`);
+  return {
+    status: existing ? 200 : 201,
+    body: {
+      entry, corrected: !!existing, goal: dayRow.goal, done: total,
+      missing, balance: summary.balance, nextGoal, nextDate,
+      todayGoal: summary.todayGoal, message, repeatedLinks,
+    },
+  };
+});
+route('POST', '/api/publications/pause', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor pausa a meta de publicações (folga, férias ou atestado).');
+  const seller = findOr404(db.sellers, str(body.sellerId), 'Vendedor');
+  const date = str(body.date) || todaySP();
+  if (!isDateStr(date)) throw bad('Data da pausa inválida.');
+  if (date > addDays(todaySP(), 366)) throw bad('Pausa muito distante. Confira a data.');
+  if (date < addDays(todaySP(), -366)) throw bad('Pausa muito antiga. Confira a data.');
+  if (!Array.isArray(db.publicationPauses)) db.publicationPauses = [];
+  if (db.publicationPauses.some((x) => x.sellerId === seller.id && x.date === date)) {
+    throw new HttpError(409, 'Este dia já está pausado para este vendedor.');
+  }
+  const pause = {
+    id: uid(), sellerId: seller.id, sellerName: seller.name, date,
+    reason: capStr(body.reason, 200, 'Motivo da pausa') || 'Folga/férias/atestado',
+    createdByUserId: user.id, createdByName: user.name, createdAt: nowIso(),
+  };
+  db.publicationPauses.push(pause);
+  saveDb();
+  audit('publication.paused', user, { pauseId: pause.id, sellerId: seller.id, date });
+  return { status: 201, body: pause };
+});
+route('DELETE', '/api/publications/pause/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor desfaz a pausa da meta de publicações.');
+  const pause = findOr404(db.publicationPauses || [], params.id, 'Pausa');
+  db.publicationPauses = db.publicationPauses.filter((x) => x.id !== pause.id);
+  saveDb();
+  audit('publication.pause_removed', user, {
+    pauseId: pause.id, sellerId: pause.sellerId, date: pause.date,
+  });
+  return { ok: true };
+});
+
 // Equipe: vendedores, equipes, administradoras, acessos, configurações ------
 /** Excluir/desativar vendedor desativa o login vinculado e derruba as sessões. */
 function deactivateSellerLogin(sellerId) {
@@ -3438,6 +3783,7 @@ route('POST', '/api/sellers', (req, res, body) => {
     phone: capStr(body.phone, 32, 'Telefone'), teamId: str(body.teamId) || null,
     goal: numField(body.goal, 'Meta') ?? 0, photo: imageOrNull(body.photo, 'Foto') ?? null,
     active: true, deactivatedAt: null, createdAt: nowIso(),
+    publicationsStartDate: todaySP(),
   };
   if (!seller.name) throw bad('Informe o nome do vendedor.');
   if (seller.email && !validEmail(seller.email)) throw bad('E-mail do vendedor inválido.');
@@ -3500,6 +3846,8 @@ route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
   const hasHistory = leadsCount > 0 || salesCount > 0
     || db.surveys.some((x) => x.sellerId === seller.id)
     || db.activities.some((x) => x.sellerId === seller.id)
+    || (db.publications || []).some((x) => x.sellerId === seller.id)
+    || (db.publicationPauses || []).some((x) => x.sellerId === seller.id)
     || (db.commissions || []).some((x) => x.sellerId === seller.id);
   if (hasHistory) {
     // Com histórico, desliga em vez de apagar: perfil, leads, vendas e
@@ -5069,7 +5417,8 @@ function serveBackup(req, res) {
   const counts = {};
   for (const key of ['users', 'sellers', 'teams', 'leads', 'sales', 'surveys',
     'activities', 'administradoras', 'documents', 'commissions',
-    'payrollPayments', 'borderoChecks', 'celebrations']) {
+    'payrollPayments', 'borderoChecks', 'celebrations',
+    'publications', 'publicationPauses']) {
     counts[key] = Array.isArray(database[key]) ? database[key].length : 0;
   }
   const payload = {

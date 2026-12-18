@@ -63,6 +63,7 @@ const saleCodeOptions = (selected) => `<option value="">Selecione o código</opt
 const TABS = [
   ["painel", "Painel"], ["gamificacao", "Gamificação"], ["graficos", "Gráficos"], ["leads", "Leads"],
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
+  ["publicacoes", "Publicações"],
   ["administrativo", "Administrativo"], ["comissoes", "Comissões"], ["bordero", "Borderô"],
   ["equipe", "Equipe"]
 ];
@@ -74,6 +75,7 @@ const TAB_SUB = {
   retornos: "Central de lembretes de retorno: quem precisa de contato e quando.",
   levantamento: "Levantamento de necessidade: o que o cliente quer, quanto pode e quem decide.",
   vendas: "Fechamento ganho e vendas registradas, aguardando conferência do administrativo ou já aprovadas.",
+  publicacoes: "Meta de 50 publicações por dia por vendedor: lançou no fim do dia, o que faltar acumula para o próximo dia útil.",
   administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
   comissoes: "Comissão de cada venda aprovada, pela grade única da administradora e código — vale para todos os segmentos — com parcelas de recebimento previstas, recebidas e pagas.",
   bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
@@ -128,6 +130,8 @@ const S = {
      da tela — nada é gravado, nenhuma venda/comissão nasce dela. */
   simSeller: "", simAdm: "", simSegment: "imoveis", simCode: "4",
   simCard: 350000, simSoldMonth: 350000, simSoldLinear: 0, simDate: todaySP(),
+  pubPeriod: "dia", pubDetailSeller: "", pubFormSeller: "", pubFormDate: todaySP(),
+  pubPauseSeller: "", pubPauseDate: todaySP(),
   loading: false
 };
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -300,6 +304,7 @@ const ICON_PATHS = {
   levantamento: "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v4H9zM9 12h6M9 16h4",
   vendas: "M12 2v20M17 6.5c-.8-1.4-2.6-2-5-2-3 0-5 1.3-5 3.2 0 4.6 10 2.6 10 7 0 2-2.2 3.3-5 3.3-2.6 0-4.4-.9-5.2-2.4",
   administrativo: "M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3zM9 12l2 2 4-4",
+  publicacoes: "M3 11v3l4 1 11 5V5L7 10H3zM7 15v4a2 2 0 0 0 4 0v-3M18 9a4 4 0 0 1 0 6",
   comissoes: "M19 5L5 19M7 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   bordero: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h6M9 17h6",
   atividades: "M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4",
@@ -2017,6 +2022,7 @@ function renderScreen() {
     case "levantamento": return viewLevantamento();
     case "vendas": return viewVendas();
     case "administrativo": return viewAdministrativo();
+    case "publicacoes": return viewPublicacoes();
     case "comissoes": return isGestor() ? viewComissoes() : viewPainel();
     case "bordero": return isGestor() ? viewBordero() : viewPainel();
     case "equipe": return viewEquipe();
@@ -2786,6 +2792,220 @@ function barChart(rows, gold) {
     <span class="chart-val" title="${esc(r.name)}: ${fmtMoney(r.total)} · ${fmtPct(share)} de participação">${fmtMoneyShort(r.total)} <span class="muted">· ${fmtPct(share)}${r.count != null ? ` (${plural(r.count, "cota", "cotas")})` : ""}</span></span></div>`;
   }).join("");
 }
+/* ============================================================
+   PUBLICAÇÕES — 50 por dia por vendedor (regra do Flavio,
+   2026-12-17). Vendedor lança no fim do dia por canal; o que
+   faltar vira saldo devedor e a meta do próximo dia útil é
+   50 + saldo. Gestão vê o gráfico por vendedor/canal.
+   ============================================================ */
+const PUB_CHANNELS = [
+  ["tiktok", "TikTok", "#111827"],
+  ["facebook", "Facebook/Marketplace", "#1877f2"],
+  ["instagram", "Instagram", "#d6336c"],
+  ["whatsapp", "WhatsApp", "#1fa855"],
+  ["outras", "Outras redes", "#d4af37"]
+];
+const pubData = () => (D() && D().publications) || {
+  dailyGoal: 50, channels: [], today: todaySP(), entries: [], pauses: [],
+  summary: [], chart: { dia: { rows: [] }, semana: { rows: [] }, mes: { rows: [] } }
+};
+const pubSummaryOf = (sellerId) => pubData().summary.find((r) => r.sellerId === sellerId) || null;
+const pubEntryOf = (sellerId, date) => pubData().entries
+  .find((e) => e.sellerId === sellerId && e.date === date) || null;
+function pubChartHtml() {
+  const pub = pubData();
+  const period = ["dia", "semana", "mes"].includes(S.pubPeriod) ? S.pubPeriod : "dia";
+  const chart = (pub.chart && pub.chart[period]) || { rows: [] };
+  const rows = chart.rows || [];
+  const max = Math.max(1, ...rows.map((r) => r.total || 0));
+  const periodLabel = period === "dia" ? "hoje, " + fmtDate(chart.start)
+    : period === "semana" ? "semana de " + fmtDate(chart.start) + " a " + fmtDate(chart.end)
+      : monthLabel(S.month);
+  const legend = PUB_CHANNELS.map(([, label, color]) =>
+    `<span class="pub-legend-item"><span class="pub-dot" style="background:${color}"></span>${esc(label)}</span>`).join("");
+  const body = rows.length ? rows.map((r, i) => {
+    const sum = pubSummaryOf(r.sellerId);
+    const segments = PUB_CHANNELS.map(([id, label, color]) => {
+      const value = (r.channels && r.channels[id]) || 0;
+      if (!value) return "";
+      return `<span class="pub-seg" style="width:${(value / max) * 100}%;background:${color}" title="${esc(label)}: ${fmtNum(value)}"></span>`;
+    }).join("");
+    const badges = [
+      sum && sum.alert ? `<span class="badge badge-bad">⚠ Saldo ${fmtNum(sum.balance)}</span>` : "",
+      sum && !sum.todayLaunched && sum.todayBase > 0
+        ? `<span class="badge badge-warn">Não lançou hoje</span>` : "",
+      sum && sum.todayLaunched && sum.missingToday > 0
+        ? `<span class="badge badge-warn">Faltaram ${fmtNum(sum.missingToday)} hoje</span>` : "",
+      sum && sum.todayLaunched && sum.missingToday === 0 && sum.todayGoal > 0
+        ? `<span class="badge badge-ok">Meta de hoje batida</span>` : ""
+    ].join(" ");
+    return `<button type="button" class="pub-row ${S.pubDetailSeller === r.sellerId ? "selected" : ""}"
+      data-action="pub-detail" data-id="${esc(r.sellerId)}"
+      aria-label="${esc(r.name)}: ${fmtNum(r.total)} publicações em ${esc(periodLabel)}. Toque para ver o detalhe.">
+      <span class="pub-rank">${i + 1}º</span>
+      <span class="pub-row-main">
+        <span class="pub-row-head"><strong>${esc(r.name)}</strong>${badges}</span>
+        <span class="pub-track" role="img" aria-hidden="true">${segments}</span>
+        <span class="pub-row-sub">${PUB_CHANNELS.map(([id, label]) =>
+          `${esc(label)}: <strong>${fmtNum((r.channels && r.channels[id]) || 0)}</strong>`).join(" · ")}</span>
+      </span>
+      <span class="pub-total">${fmtNum(r.total)}<small>publicações</small></span>
+    </button>`;
+  }).join("")
+    : emptyState("Nenhum vendedor para mostrar",
+      isGestor() ? "Cadastre os vendedores na aba Equipe e o gráfico de publicações começa aqui."
+        : "Quando houver vendedores cadastrados, o gráfico aparece aqui.",
+      "publicacoes", isGestor() ? ctaAction("new-seller", "+ Novo vendedor") : "");
+  return `<section class="card pub-chart-card">
+    <div class="pub-chart-head">
+      <div><h3>${isAdmin() || isGestor() ? "Gráfico de publicações por vendedor" : "Suas publicações"}</h3>
+      <p class="hint">Quem mais publica, dividido por canal — ${esc(periodLabel)}. Toque num vendedor para ver meta, saldo e histórico.</p></div>
+      <div class="pub-periods" role="group" aria-label="Período do gráfico de publicações">
+        ${[["dia", "Dia"], ["semana", "Semana"], ["mes", "Mês"]].map(([id, label]) =>
+          `<button type="button" class="btn btn-sm ${period === id ? "btn-gold" : "btn-ghost"}"
+            data-action="pub-period" data-period="${id}" aria-pressed="${period === id}">${label}</button>`).join("")}
+      </div>
+    </div>
+    <div class="pub-legend">${legend}</div>
+    <div class="pub-rows">${body}</div>
+  </section>`;
+}
+function pubDetailHtml() {
+  const pub = pubData();
+  const sellerId = S.pubDetailSeller
+    || (pub.summary[0] && pub.summary[0].sellerId) || "";
+  const sum = pubSummaryOf(sellerId);
+  if (!sum) return "";
+  const seller = sellerById(sellerId);
+  const entries = pub.entries.filter((e) => e.sellerId === sellerId).slice(0, 10);
+  const history = (sum.history || []).slice(0, 14).map((r) => `<div class="pub-history-row">
+      <span><strong>${esc(fmtDate(r.date))}</strong>
+      ${r.paused ? `<span class="badge badge-gray">Pausado${r.pauseReason ? " · " + esc(r.pauseReason) : ""}</span>` : ""}
+      ${!r.workday && !r.paused ? `<span class="badge badge-gray">Fim de semana</span>` : ""}
+      ${r.late ? `<span class="badge badge-warn">Lançamento atrasado</span>` : ""}
+      ${r.base > 0 && !r.launched && r.date < pub.today ? `<span class="badge badge-bad">Não lançou</span>` : ""}</span>
+      <span class="muted">Meta ${fmtNum(r.goal)} · fez <strong>${fmtNum(r.done)}</strong> · saldo ${fmtNum(r.balanceAfter)}</span>
+    </div>`).join("");
+  const entryRows = entries.length ? entries.map((e) => `<div class="pub-history-row">
+      <span><strong>${esc(fmtDate(e.date))}</strong> · ${fmtNum(e.total)} publicações
+      ${e.late ? `<span class="badge badge-warn">Atrasado</span>` : ""}
+      ${(e.corrections || []).length ? `<span class="badge badge-royal">Corrigido ${fmtNum(e.corrections.length)}x</span>` : ""}
+      <small class="muted" style="display:block">Lançado por ${esc(e.createdByName || "—")} em ${esc(fmtDate(e.createdAt))} às ${esc(TIME_SP_FMT.format(new Date(e.createdAt)))}
+      · ${PUB_CHANNELS.map(([id, label]) => `${esc(label)} ${fmtNum((e.channels || {})[id] || 0)}`).join(" · ")}</small>
+      ${(e.links || []).length ? `<small style="display:block">${e.links.map((link) =>
+        `<a href="${esc(safeUrl(link))}" target="_blank" rel="noopener noreferrer">Ver publicação</a>`).join(" · ")}</small>` : ""}</span>
+    </div>`).join("")
+    : `<p class="hint">Nenhum lançamento ainda. No fim do dia, o vendedor lança aqui quantas publicações fez em cada canal.</p>`;
+  return `<section class="card" style="margin-top:16px">
+    <h3>${esc(sum.name)}${seller && seller.teamId && teamById(seller.teamId) ? ` <span class="muted">· ${esc(teamById(seller.teamId).name)}</span>` : ""}</h3>
+    <p class="hint">Meta de hoje: <strong>${fmtNum(sum.todayGoal)}</strong> · fez hoje: <strong>${fmtNum(sum.todayDone)}</strong>
+    · saldo devedor: <strong>${fmtNum(sum.balance)}</strong> · próxima meta: <strong>${fmtNum(sum.nextGoal)}</strong>
+    · sequência batendo a meta: <strong>${plural(sum.streak, "dia", "dias")}</strong>
+    ${sum.alert ? ` · <span class="badge badge-bad">⚠ Saldo a partir de ${fmtNum(pub.alertBalance || 100)}: conversa de gestão</span>` : ""}</p>
+    <h4 class="pub-subtitle">Histórico do saldo</h4>
+    <div class="pub-history">${history || `<p class="hint">Sem histórico ainda.</p>`}</div>
+    <h4 class="pub-subtitle">Últimos lançamentos</h4>
+    <div class="pub-history">${entryRows}</div>
+  </section>`;
+}
+function viewPublicacoes() {
+  const pub = pubData();
+  const today = pub.today || todaySP();
+  const activeSellers = (D().sellers || []).filter((s) => s.active !== false);
+  let formHtml = "";
+  if (isAdmin()) {
+    formHtml = `<section class="card"><h3>Acompanhamento da gestão</h3>
+      <p class="hint">O administrativo acompanha o gráfico e o saldo de cada vendedor em leitura. Quem lança são os vendedores, no fim do dia, e a gestão pode lançar ou corrigir por eles.</p></section>`;
+  } else if (!isGestor() && !S.user.sellerId) {
+    formHtml = emptyState("Acesso sem vendedor vinculado",
+      "Seu login de vendedor ainda não está ligado a um cadastro. Fale com o gestor para vincular e liberar o lançamento das publicações.",
+      "publicacoes", "");
+  } else if (isGestor() && !activeSellers.length) {
+    formHtml = emptyState("Nenhum vendedor cadastrado ainda",
+      "Cadastre os vendedores na aba Equipe. Depois, cada um lança as 50 publicações do dia aqui, no celular ou no notebook.",
+      "publicacoes", ctaAction("new-seller", "+ Novo vendedor"));
+  } else {
+    const formSellerId = isGestor()
+      ? (activeSellers.some((s) => s.id === S.pubFormSeller) ? S.pubFormSeller : activeSellers[0].id)
+      : S.user.sellerId;
+    const formDate = /^\d{4}-\d{2}-\d{2}$/.test(S.pubFormDate || "") ? S.pubFormDate : today;
+    const sum = pubSummaryOf(formSellerId);
+    const existing = pubEntryOf(formSellerId, formDate);
+    const dayRow = sum && (sum.history || []).find((r) => r.date === formDate);
+    const goal = formDate === today && sum ? sum.todayGoal
+      : dayRow ? dayRow.goal : (pub.dailyGoal || 50);
+    const done = existing ? existing.total : 0;
+    formHtml = `<section class="card pub-form-card">
+      <h3>${existing ? "Corrigir lançamento" : "Lançar publicações do dia"}</h3>
+      <p class="hint">No fim do dia, preencha quantas publicações fez em cada canal e salve. Fica guardado no CRM com data, hora e nome — e o que faltar acumula para o próximo dia útil.</p>
+      <div class="pub-goal" role="status">
+        <span>${formDate === today ? "Sua meta de hoje" : "Meta de " + esc(fmtDate(formDate))}</span>
+        <strong>${fmtNum(goal)} publicações</strong>
+        <small id="pub-goal-note">${existing
+          ? `Já lançado: ${fmtNum(done)} de ${fmtNum(goal)}${goal - done > 0 ? ` · faltaram ${fmtNum(goal - done)}` : " · meta batida"}`
+          : sum && sum.balanceBeforeToday > 0 && formDate === today
+            ? `50 do dia + ${fmtNum(sum.balanceBeforeToday)} de saldo devedor`
+            : "50 publicações divididas entre os canais"}</small>
+      </div>
+      <form id="pub-form" novalidate>
+        <div class="form-grid">
+          ${isGestor() ? field("Vendedor", `<select id="pub-seller" name="pub-seller">${sellerOptions(formSellerId, "", true)}</select>`, { id: "pub-seller" }) : ""}
+          ${field("Data", `<input id="pub-date" name="pub-date" type="date" value="${esc(formDate)}" max="${esc(today)}">`,
+            { id: "pub-date", help: formDate < today ? "Dia anterior: o lançamento entra marcado como atrasado." : "" })}
+          ${PUB_CHANNELS.map(([id, label, color]) => field(label,
+            `<input id="pub-${id}" name="pub-${id}" data-pub-channel="${id}" type="number" inputmode="numeric" min="0" max="1000" step="1"
+              value="${existing ? fmtNum((existing.channels || {})[id] || 0).replace(/\./g, "") : ""}" placeholder="0">`,
+            { id: "pub-" + id, className: "pub-channel-field" })).join("")}
+          ${field("Links das publicações (opcional)",
+            `<textarea id="pub-links" name="pub-links" placeholder="Cole um link por linha. Link repetido no mesmo dia não conta duas vezes.">${esc(existing ? (existing.links || []).join("\n") : "")}</textarea>`,
+            { id: "pub-links", full: true })}
+        </div>
+        <div class="pub-form-foot">
+          <p class="pub-live-total" role="status">Total lançado: <strong id="pub-total">${fmtNum(done)}</strong> de ${fmtNum(goal)}
+          <span id="pub-live-note" class="muted">${goal - done > 0 ? `· faltam ${fmtNum(goal - done)}` : "· meta batida"}</span></p>
+          <button type="submit" class="btn btn-gold" id="pub-save">${existing ? "Salvar correção" : "Salvar publicações"}</button>
+        </div>
+        <div id="pub-form-error" style="margin-top:12px"></div>
+      </form>
+    </section>`;
+  }
+  const summaryCards = (isGestor() || isAdmin()) && pub.summary.length
+    ? `<section class="card" style="margin-top:16px"><h3>Meta de hoje e saldo por vendedor</h3>
+      <p class="hint">Quem não lançou aparece destacado. Saldo a partir de ${fmtNum(pub.alertBalance || 100)} pede conversa de gestão.</p>
+      <div class="pub-summary-grid">${pub.summary.map((r) => `<button type="button" class="pub-summary ${r.alert ? "alert" : ""} ${!r.todayLaunched && r.todayBase > 0 ? "missing" : ""}"
+        data-action="pub-detail" data-id="${esc(r.sellerId)}">
+        <strong>${esc(r.name)}</strong>
+        <span>Meta hoje <b>${fmtNum(r.todayGoal)}</b> · fez <b>${fmtNum(r.todayDone)}</b></span>
+        <span>Saldo devedor <b>${fmtNum(r.balance)}</b> · próxima meta <b>${fmtNum(r.nextGoal)}</b></span>
+        ${r.alert ? `<span class="badge badge-bad">⚠ Saldo alto</span>`
+          : !r.todayLaunched && r.todayBase > 0 ? `<span class="badge badge-warn">Não lançou hoje</span>`
+          : r.missingToday > 0 ? `<span class="badge badge-warn">Faltaram ${fmtNum(r.missingToday)} hoje</span>`
+          : r.todayGoal > 0 ? `<span class="badge badge-ok">Meta de hoje batida</span>` : `<span class="badge badge-gray">Sem meta hoje</span>`}
+      </button>`).join("")}</div></section>`
+    : "";
+  const pauseHtml = isGestor() && activeSellers.length ? `<section class="card" style="margin-top:16px">
+      <h3>Pausar meta (folga, férias ou atestado)</h3>
+      <p class="hint">Dia pausado não gera os 50 novos; o saldo que já existia continua e lançamento nesse dia abate o saldo. Sem pausa e sem justificativa, o dia acumula.</p>
+      <form id="pub-pause-form" novalidate><div class="form-grid">
+        ${field("Vendedor", `<select id="pub-pause-seller" name="pub-pause-seller">${sellerOptions(
+          activeSellers.some((s) => s.id === S.pubPauseSeller) ? S.pubPauseSeller : activeSellers[0].id, "", true)}</select>`, { id: "pub-pause-seller" })}
+        ${field("Data da pausa", `<input id="pub-pause-date" name="pub-pause-date" type="date" value="${esc(S.pubPauseDate || today)}">`, { id: "pub-pause-date" })}
+        ${field("Motivo", `<input id="pub-pause-reason" name="pub-pause-reason" placeholder="Ex.: folga, férias, atestado">`, { id: "pub-pause-reason", full: true })}
+      </div>
+      <div class="pub-form-foot"><span></span><button type="submit" class="btn btn-royal">Pausar este dia</button></div>
+      <div id="pub-pause-error" style="margin-top:12px"></div></form>
+      ${pub.pauses.length ? `<h4 class="pub-subtitle">Dias pausados</h4><div class="pub-history">${pub.pauses.slice(0, 20).map((pause) =>
+        `<div class="pub-history-row"><span><strong>${esc(pause.sellerName || sellerName(pause.sellerId))}</strong> · ${esc(fmtDate(pause.date))}
+        <span class="badge badge-gray">${esc(pause.reason || "Pausado")}</span></span>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="pub-pause-remove" data-id="${esc(pause.id)}">Desfazer pausa</button></div>`).join("")}</div>` : ""}
+    </section>` : "";
+  return `${formHtml}
+  <div style="margin-top:16px">${pubChartHtml()}</div>
+  ${summaryCards}
+  ${pubDetailHtml()}
+  ${pauseHtml}`;
+}
+
 function viewGraficos() {
   const c = D().charts || { bySeller: [], byTeam: [], bySegment: [], evolution: [], leadsWeekly: [] };
   const evo = c.evolution || [];
@@ -2821,7 +3041,8 @@ function viewGraficos() {
       ${barChart(c.byTeam, true)}</section>
     <section class="card"><h3>Vendas por segmento</h3><p class="hint">Veículos, imóveis, pesados, crédito rural e outros.</p>
       ${barChart((c.bySegment || []).map((s) => ({ name: SEGMENTS[s.segment] || s.segment, total: s.total, count: s.count })))}</section>
-  </div>`;
+  </div>
+  <div style="margin-top:16px">${pubChartHtml()}</div>`;
 }
 
 /* ============================================================
@@ -6463,6 +6684,25 @@ function bindScreen() {
             "Excluir", async () => { await del("/api/administradoras/" + id); toast("Administradora excluída."); }, { destructive: true });
           break;
         }
+        case "pub-period":
+          S.pubPeriod = el.dataset.period || "dia";
+          renderKeepingFocus(`[data-action="pub-period"][data-period="${S.pubPeriod}"]`);
+          break;
+        case "pub-detail":
+          S.pubDetailSeller = id;
+          if (isGestor()) S.pubFormSeller = id;
+          renderApp();
+          break;
+        case "pub-pause-remove": {
+          const pause = (pubData().pauses || []).find((x) => x.id === id);
+          confirmModal("Desfazer pausa",
+            `Voltar a contar a meta de 50 publicações de ${pause ? (pause.sellerName || sellerName(pause.sellerId)) : "este vendedor"} em ${pause ? fmtDate(pause.date) : "este dia"}? O saldo é recalculado na hora.`,
+            "Desfazer pausa", async () => {
+              await del("/api/publications/pause/" + id);
+              toast("Pausa desfeita. Saldo recalculado.");
+            }, { destructive: true });
+          break;
+        }
         case "edit-goal": goalModal(); break;
         case "download-backup": backupModal(); break;
         case "commission-goto-rates": {
@@ -6806,6 +7046,83 @@ function bindScreen() {
   });
   const payWeek = $("#pay-week", app);
   if (payWeek) payWeek.addEventListener("change", () => { S.payWeek = payWeek.value || todaySP(); renderKeepingFocus("#pay-week"); });
+  /* Publicações: troca de vendedor/data recarrega meta e lançamento
+     já salvo daquele dia (correção sem apagar o original). */
+  const pubSeller = $("#pub-seller", app), pubDate = $("#pub-date", app);
+  if (pubSeller) pubSeller.addEventListener("change", () => {
+    S.pubFormSeller = pubSeller.value; S.pubDetailSeller = pubSeller.value;
+    renderKeepingFocus("#pub-seller");
+  });
+  if (pubDate) pubDate.addEventListener("change", () => {
+    S.pubFormDate = pubDate.value || todaySP();
+    renderKeepingFocus("#pub-date");
+  });
+  const pubInputs = $$("[data-pub-channel]", app);
+  if (pubInputs.length) {
+    const updatePubTotal = () => {
+      const total = pubInputs.reduce((sum, input) =>
+        sum + (Math.max(0, Math.round(Number(input.value) || 0))), 0);
+      const totalEl = $("#pub-total", app), noteEl = $("#pub-live-note", app);
+      const goalText = ($(".pub-goal strong", app) || {}).textContent || "";
+      const goal = Number(goalText.replace(/\D/g, "")) || 50;
+      if (totalEl) totalEl.textContent = fmtNum(total);
+      if (noteEl) noteEl.textContent = goal - total > 0
+        ? `· faltam ${fmtNum(goal - total)}` : "· meta batida";
+    };
+    pubInputs.forEach((input) => input.addEventListener("input", updatePubTotal));
+  }
+  const pubForm = $("#pub-form", app);
+  if (pubForm) pubForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = $("#pub-save", pubForm);
+    const errBox = $("#pub-form-error", pubForm);
+    const channels = {};
+    for (const [channelId] of PUB_CHANNELS) {
+      const input = $("#pub-" + channelId, pubForm);
+      channels[channelId] = input && input.value !== "" ? Number(input.value) : 0;
+    }
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = "Salvando…"; }
+    if (errBox) errBox.innerHTML = "";
+    try {
+      const r = await post("/api/publications", {
+        sellerId: isGestor() ? ($("#pub-seller", pubForm) || {}).value : undefined,
+        date: ($("#pub-date", pubForm) || {}).value || todaySP(),
+        channels,
+        links: ($("#pub-links", pubForm) || {}).value || ""
+      });
+      S.pubDetailSeller = r.entry.sellerId;
+      if (isGestor()) S.pubFormSeller = r.entry.sellerId;
+      await refresh(true);
+      toast(r.message + (r.repeatedLinks && r.repeatedLinks.length
+        ? ` ${plural(r.repeatedLinks.length, "link repetido foi ignorado", "links repetidos foram ignorados")}.` : ""));
+    } catch (e) {
+      if (e && e.status === 401) { endLocalSession(); return; }
+      if (errBox) errBox.innerHTML = formErrorHtml(e);
+      else toast(userErrorMessage(e), true);
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.textContent = "Salvar publicações"; }
+    }
+  });
+  const pubPauseForm = $("#pub-pause-form", app);
+  if (pubPauseForm) pubPauseForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errBox = $("#pub-pause-error", pubPauseForm);
+    const sellerId = ($("#pub-pause-seller", pubPauseForm) || {}).value || "";
+    const date = ($("#pub-pause-date", pubPauseForm) || {}).value || todaySP();
+    S.pubPauseSeller = sellerId; S.pubPauseDate = date;
+    try {
+      await post("/api/publications/pause", {
+        sellerId, date,
+        reason: ($("#pub-pause-reason", pubPauseForm) || {}).value || ""
+      });
+      S.pubDetailSeller = sellerId;
+      await refresh(true);
+      toast("Dia pausado. A meta daquele dia não acumula.");
+    } catch (e) {
+      if (e && e.status === 401) { endLocalSession(); return; }
+      if (errBox) errBox.innerHTML = formErrorHtml(e);
+      else toast(userErrorMessage(e), true);
+    }
+  });
   const payrollMonth = $("#payroll-month", app);
   if (payrollMonth) payrollMonth.addEventListener("change", () => {
     if (/^\d{4}-\d{2}$/.test(payrollMonth.value)) S.payrollMonth = payrollMonth.value;

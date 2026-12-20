@@ -4489,6 +4489,80 @@ function saleFormModal(sale, presetLeadId) {
 /* ============================================================
    ADMINISTRATIVO — fila de conferência
    ============================================================ */
+/* Relatório do ponto — fim de ciclo: cai aqui sozinho, vindo do
+   ponto eletrônico. Só gestor/administrativo recebem no estado
+   (vendedor recebe lista vazia e nem a seção aparece p/ ele). */
+const PONTO_REPORT_STATUS = {
+  pendente: ["Pendente de conferência", "badge-warn"],
+  aprovado: ["Aprovado", "badge-royal"],
+  enviado: ["Enviado ao contador", "badge-ok"]
+};
+const fmtMinutes = (min) => {
+  const n = Math.max(0, Math.round(Number(min) || 0));
+  if (n < 60) return fmtNum(n) + " min";
+  return fmtNum(Math.floor(n / 60)) + "h" + String(n % 60).padStart(2, "0");
+};
+function pontoReportCardHtml(report) {
+  const sum = report.summary || {};
+  const [statusLabel, statusClass] = PONTO_REPORT_STATUS[report.status]
+    || PONTO_REPORT_STATUS.pendente;
+  const details = Array.isArray(sum.inconsistencyDetails) ? sum.inconsistencyDetails : [];
+  const employees = Array.isArray(report.employees) ? report.employees : [];
+  const approvedLine = report.approvedByName
+    ? "Aprovado por " + esc(report.approvedByName) + " em " + esc(fmtDateTime(report.approvedAt)) : "";
+  const sentLine = report.sentByName
+    ? "Enviado por " + esc(report.sentByName) + " em " + esc(fmtDateTime(report.sentAt)) : "";
+  return `<div class="card ponto-report">
+    <div class="ponto-report-head">
+      <strong>${esc(monthLabel(report.cycle))}</strong>
+      <span class="badge ${statusClass}">${esc(statusLabel)}</span>
+      <span class="muted small">Recebido em ${esc(fmtDateTime(report.receivedAt))}</span>
+    </div>
+    <dl class="kv">
+      <div><dt>Funcionários</dt><dd>${fmtNum(sum.employees)}</dd></div>
+      <div><dt>Horas trabalhadas</dt><dd>${esc(sum.worked || fmtMinutes(sum.workedMinutes))}</dd></div>
+      <div><dt>Faltas</dt><dd>${fmtNum(sum.absences)}</dd></div>
+      <div><dt>Atrasos</dt><dd>${esc(fmtMinutes(sum.lateMinutes))}</dd></div>
+      <div><dt>Horas extras</dt><dd>${esc(sum.overtime || fmtMinutes(sum.overtimeMinutes))}</dd></div>
+      <div><dt>Inconsistências</dt><dd>${fmtNum(sum.inconsistencies)}</dd></div>
+    </dl>
+    ${details.length ? `<p class="ponto-report-sub"><strong>Inconsistências a conferir</strong></p>
+    <ul class="ponto-inconsistencies">${details.slice(0, 10).map((item) =>
+      `<li>${esc(item.employeeName || "Funcionário")} · ${esc(fmtDate(item.date))} · ${esc(item.label || item.type || "Inconsistência")}</li>`).join("")}</ul>
+    ${details.length > 10 ? `<p class="muted small">+${fmtNum(details.length - 10)} inconsistência(s) no arquivo do contador.</p>` : ""}` : ""}
+    ${employees.length ? `<div class="ponto-table-wrap"><table class="ponto-table">
+      <thead><tr><th>Funcionário</th><th>Horas</th><th>Faltas</th><th>Atrasos</th><th>Extras</th><th>Inconsist.</th></tr></thead>
+      <tbody>${employees.map((e) => `<tr>
+        <td>${esc(e.name || "—")}</td>
+        <td>${esc(e.worked || fmtMinutes(e.workedMinutes))}</td>
+        <td>${fmtNum(e.absences)}</td>
+        <td>${esc(fmtMinutes(e.lateMinutes))}</td>
+        <td>${esc(e.overtime || fmtMinutes(e.overtimeMinutes))}</td>
+        <td>${fmtNum(e.inconsistencies)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    ${approvedLine || sentLine ? `<p class="muted small ponto-report-meta">${[approvedLine, sentLine].filter(Boolean).join(" · ")}</p>` : ""}
+    <div class="record-actions">
+      <a class="btn btn-royal btn-sm" href="/api/ponto-reports/${esc(report.id)}/file.csv" download>Baixar arquivo do contador</a>
+      ${report.status === "pendente"
+        ? `<button class="btn btn-gold btn-sm" data-action="ponto-report-approve" data-id="${esc(report.id)}">Aprovar conferência</button>` : ""}
+      ${report.status === "aprovado"
+        ? `<button class="btn btn-gold btn-sm" data-action="ponto-report-sent" data-id="${esc(report.id)}">Registrar envio ao contador</button>` : ""}
+    </div>
+  </div>`;
+}
+function pontoReportsHtml() {
+  if (!canReview()) return "";
+  const reports = D().pontoReports || [];
+  const title = `<h2 class="section-title" style="margin-top:0">Relatório do ponto — fim de ciclo${reports.length ? ` <span class="badge badge-warn">${fmtNum(reports.length)}</span>` : ""}</h2>`;
+  if (!reports.length) {
+    return `${title}<p class="muted small" style="margin:-4px 0 18px 18px">Nenhum relatório ainda. No fim do ciclo, o relatório do ponto eletrônico cai aqui automaticamente para conferir, baixar o arquivo do contador e registrar o envio.</p>`;
+  }
+  const pending = reports.filter((r) => r.status === "pendente").length;
+  return `${title}
+  ${pending ? `<div class="alert-amber" role="alert"><div><strong>Relatório do ponto aguardando conferência</strong>
+    <p>${plural(pending, "relatório pendente", "relatórios pendentes")} de conferência. Confira as inconsistências, aprove e registre o envio ao contador.</p></div></div>` : ""}
+  ${reports.slice(0, 12).map(pontoReportCardHtml).join("")}
+  ${reports.length > 12 ? `<p class="muted small">+${fmtNum(reports.length - 12)} relatório(s) de ciclos anteriores guardados.</p>` : ""}`;
+}
 function viewAdministrativo() {
   const d = D();
   const queue = (d.reviewQueue || []).map(saleById).filter(Boolean);
@@ -4501,6 +4575,7 @@ function viewAdministrativo() {
   const decided = (d.sales || []).filter((s) => s.status !== "aguardando").sort(byRecent).slice(0, 8);
   const awaitingAssembly = approved.filter((s) => !s.isTest && !assemblyConfirmedSale(s));
   return `
+  ${pontoReportsHtml()}
   <section class="admin-hero">${icon("administrativo")}
     <div><h3>Conferência do administrativo</h3>
     <p>Antes de a venda entrar na Gamificação, no ranking e nas metas, o administrativo confere três itens <strong>obrigatórios para aprovar</strong>: <strong>documentação</strong>, <strong>pagamento feito</strong> e <strong>comprovante de pagamento</strong>. A <strong>pré-checagem</strong> pode chegar depois (2 a 4 dias após o contrato): dá para aprovar sem o áudio, e o alerta continua até ele ser fixado. Devolvida, a venda volta ao vendedor com o motivo para corrigir e reenviar. A <strong>ficha cadastral</strong> é da SS Capital Prime: abra aqui e use os dados como guia enquanto preenche no sistema da administradora.</p></div>
@@ -7467,6 +7542,18 @@ function bindScreen() {
           if (!sale) { toast("Esta venda não está mais na lista. Atualize a página.", true); break; }
           assemblyModal(sale); break;
         }
+        case "ponto-report-approve":
+          el.disabled = true;
+          await post("/api/ponto-reports/" + id + "/approve", {});
+          await refresh(true);
+          toast("Relatório do ponto aprovado. Agora é baixar o arquivo e enviar ao contador.");
+          break;
+        case "ponto-report-sent":
+          el.disabled = true;
+          await post("/api/ponto-reports/" + id + "/sent", {});
+          await refresh(true);
+          toast("Envio ao contador registrado. ✓");
+          break;
         case "followup-done": {
           const lead = leadById(id);
           if (!lead) { toast("Este cliente não está mais na lista. Atualize a página.", true); break; }

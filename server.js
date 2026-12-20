@@ -64,6 +64,13 @@ const LOGIN_WINDOW_MS = clampEnvInt(process.env.CRM_LOGIN_WINDOW_MS, 10 * 60 * 1
  * link oficial). Sem a variável, nenhum token é pedido nem gerado. */
 const SETUP_TOKEN_ENV = typeof process.env.CRM_SETUP_TOKEN === 'string'
   ? process.env.CRM_SETUP_TOKEN.trim() : '';
+/* Integração ponto → CRM (relatório de fim de ciclo): segredo
+ * compartilhado servidor→servidor, MESMO valor no CRM e no ponto,
+ * só no ambiente do servidor — nunca no código, no banco, na API
+ * nem no log de auditoria. Sem a variável (ou curta demais), a
+ * rota de integração responde 503 e nada entra. */
+const SS_INTEGRATION_SECRET = typeof process.env.SS_INTEGRATION_SECRET === 'string'
+  ? process.env.SS_INTEGRATION_SECRET.trim() : '';
 /* X-Forwarded-For só é confiável atrás de proxy conhecido (A5):
  * sem CRM_TRUST_PROXY=1 vale o endereço real da conexão (socket).
  * Com proxy, vale o ÚLTIMO IP da lista: é o que o proxy anexa ao
@@ -299,6 +306,10 @@ function emptyDb() {
      * cadastrada como ponto de partida editável; outras administradoras
      * começam em branco. */
     commissions: [], commissionSettings: {}, payrollPayments: [], borderoChecks: [],
+    /* Relatórios do ponto eletrônico (fim de ciclo), recebidos pela
+     * integração servidor→servidor: um por ciclo (AAAA-MM), com o
+     * CSV do contador guardado p/ download na aba Administrativo. */
+    pontoReports: [],
   };
 }
 
@@ -445,7 +456,7 @@ function loadDb() {
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
       'commissions', 'payrollPayments', 'borderoChecks',
-      'publications', 'publicationPauses', 'rankNotifications']) {
+      'publications', 'publicationPauses', 'rankNotifications', 'pontoReports']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Elemento mínimo de cada coleção: item que não é objeto (null,
@@ -463,7 +474,7 @@ function loadDb() {
     for (const key of ['sellers', 'teams', 'leads', 'sales', 'surveys',
       'activities', 'administradoras', 'documents', 'commissions',
       'payrollPayments', 'borderoChecks', 'publications',
-      'publicationPauses', 'rankNotifications']) {
+      'publicationPauses', 'rankNotifications', 'pontoReports']) {
       if (!Array.isArray(db[key])) continue;
       for (const item of db[key]) {
         if (!isRecord(item) || !isId(item.id)) invalidCollection(key);
@@ -552,7 +563,7 @@ function loadDb() {
        vazio (sem dados) continua abrindo o primeiro acesso. */
     const hasBusinessData = ['leads', 'sales', 'documents', 'sellers', 'teams',
       'surveys', 'activities', 'commissions', 'payrollPayments', 'borderoChecks',
-      'publications', 'publicationPauses']
+      'publications', 'publicationPauses', 'pontoReports']
       .some((key) => Array.isArray(db[key]) && db[key].length > 0);
     if (hasBusinessData && (!Array.isArray(db.users) || db.users.length === 0)) {
       throw new Error('banco com dados mas sem usuários (setup não reabre)');
@@ -797,6 +808,10 @@ function pruneAccessAttempts(now = Date.now()) {
 async function accessGate(req, res, pathname) {
   if (!ACCESS_CODE || accessCookieOk(req)) return false;
   if ((req.method === 'GET' || req.method === 'HEAD') && PWA_PUBLIC_PATHS.has(pathname)) return false;
+  /* Integração ponto → CRM: chamada servidor→servidor, sem cookie
+   * do código de acesso — quem protege é o segredo de integração
+   * conferido na própria rota. Só ESTA rota passa pela trava. */
+  if (req.method === 'POST' && pathname === '/api/integracao/ponto-relatorio') return false;
   /* Endereço direto da TV (/tv) atrás da trava: depois do código
      certo, cai no /tv, não na raiz. Destino só da whitelist interna
      ('/' ou '/tv') — nunca URL externa vinda do pedido. */
@@ -2966,6 +2981,104 @@ function rankNotificationsFor(user) {
   return [];
 }
 
+/* ---- Relatório do ponto eletrônico (integração ponto → CRM) ----
+ * No fim do ciclo o ponto envia o relatório (resumo + funcionários
+ * + CSV do contador) p/ POST /api/integracao/ponto-relatorio, com
+ * o segredo compartilhado no cabeçalho x-ss-integration-secret.
+ * Um relatório por ciclo: pendente pode ser atualizado por reenvio;
+ * aprovado/enviado nunca é sobrescrito. Gestor/administrativo
+ * conferem na aba Administrativo, aprovam e registram o envio ao
+ * contador. Vendedor nunca recebe (nem no estado, nem o arquivo). */
+const PONTO_REPORT_STATUSES = ['pendente', 'aprovado', 'enviado'];
+const PONTO_CSV_MAX_CHARS = 4 * 1024 * 1024;
+function pontoSecretOk(candidate) {
+  if (typeof candidate !== 'string' || !candidate) return false;
+  /* Compara hashes: tempo constante e sem vazar o tamanho. */
+  const a = crypto.createHash('sha256').update(candidate).digest();
+  const b = crypto.createHash('sha256').update(SS_INTEGRATION_SECRET).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+const pontoCut = (v, max) => str(v).slice(0, max);
+const pontoCount = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(10000000, Math.max(0, Math.round(n))) : 0;
+};
+function sanitizePontoSummary(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw bad('Resumo do relatório do ponto inválido.');
+  }
+  const details = Array.isArray(raw.inconsistencyDetails)
+    ? raw.inconsistencyDetails : [];
+  return {
+    employees: pontoCount(raw.employees),
+    workedMinutes: pontoCount(raw.workedMinutes),
+    worked: pontoCut(raw.worked, 40),
+    absences: pontoCount(raw.absences),
+    lateMinutes: pontoCount(raw.lateMinutes),
+    overtimeMinutes: pontoCount(raw.overtimeMinutes),
+    overtime: pontoCut(raw.overtime, 40),
+    inconsistencies: pontoCount(raw.inconsistencies),
+    inconsistencyDetails: details.slice(0, 1000)
+      .filter((d) => d && typeof d === 'object' && !Array.isArray(d))
+      .map((d) => ({
+        employeeName: pontoCut(d.employeeName, 160),
+        date: isDateStr(d.date) ? d.date : pontoCut(d.date, 20),
+        type: pontoCut(d.type, 60),
+        label: pontoCut(d.label, 200),
+      })),
+  };
+}
+function sanitizePontoEmployees(raw) {
+  if (!Array.isArray(raw)) throw bad('Lista de funcionários do relatório do ponto inválida.');
+  return raw.slice(0, 500)
+    .filter((e) => e && typeof e === 'object' && !Array.isArray(e))
+    .map((e) => ({
+      name: pontoCut(e.name, 160),
+      email: pontoCut(e.email, 254),
+      worked: pontoCut(e.worked, 40),
+      workedMinutes: pontoCount(e.workedMinutes),
+      absences: pontoCount(e.absences),
+      lateMinutes: pontoCount(e.lateMinutes),
+      overtime: pontoCut(e.overtime, 40),
+      overtimeMinutes: pontoCount(e.overtimeMinutes),
+      inconsistencies: pontoCount(e.inconsistencies),
+      presentDays: pontoCount(e.presentDays),
+      scheduledWorkDays: pontoCount(e.scheduledWorkDays),
+      restDays: pontoCount(e.restDays),
+    }));
+}
+function sanitizePontoFileName(raw, cycle) {
+  const base = pontoCut(raw, 120).split(/[\\/]/).pop()
+    .replace(/[^A-Za-z0-9._-]/g, '-').replace(/^\.+/, '');
+  if (!base || !/\.csv$/i.test(base)) return `ponto-${cycle}.csv`;
+  return base;
+}
+/** Relatório p/ o frontend: tudo menos o CSV (que só sai no download). */
+function publicPontoReport(report) {
+  return {
+    id: report.id, cycle: report.cycle,
+    generatedAt: report.generatedAt || null,
+    receivedAt: report.receivedAt || null,
+    updatedAt: report.updatedAt || null,
+    summary: report.summary || null,
+    employees: Array.isArray(report.employees) ? report.employees : [],
+    fileName: report.fileName || `ponto-${report.cycle}.csv`,
+    status: PONTO_REPORT_STATUSES.includes(report.status) ? report.status : 'pendente',
+    approvedBy: report.approvedBy || null,
+    approvedByName: report.approvedByName || null,
+    approvedAt: report.approvedAt || null,
+    sentBy: report.sentBy || null,
+    sentByName: report.sentByName || null,
+    sentAt: report.sentAt || null,
+  };
+}
+function pontoReportsFor(user) {
+  if (!isGestor(user) && !isAdministrativo(user)) return [];
+  return [...(db.pontoReports || [])]
+    .sort((a, b) => String(b.cycle).localeCompare(String(a.cycle)))
+    .map(publicPontoReport);
+}
+
 function buildState(user, month) {
   // Vendedor: só os próprios; sellerId null (sem dono) fica invisível para ele.
   const mine = (sellerId) => !isVendedor(user) || (!!user.sellerId && !!sellerId && sellerId === user.sellerId);
@@ -3285,6 +3398,8 @@ function buildState(user, month) {
     },
     ranking, teamRanking, activityRankings, charts, referrals, followUps, reminders,
     rankNotifications: rankNotificationsFor(user),
+    /* Relatório do ponto: só gestor/administrativo, sem o CSV. */
+    pontoReports: pontoReportsFor(user),
     publications: publicationsPayload(user, month),
     live: { celebrationSeq: db.celebrationSeq || 0 },
     reviewQueue: pending.map((s) => s.id),
@@ -6482,6 +6597,129 @@ route('POST', '/api/commissions/pay-all', (req, res, body) => {
   return { paid: targets.length, total, paidAt, sellerId: seller.id };
 });
 
+// Relatório do ponto (integração ponto → CRM) -------------------------------
+/* Recebimento servidor→servidor (sem login, sem cookie do código de
+ * acesso e sem trava de mesma origem — ver accessGate/handle): quem
+ * autentica é o segredo compartilhado do ambiente. Idempotente por
+ * ciclo: pendente atualiza no reenvio; aprovado/enviado nunca é
+ * sobrescrito (responde duplicate:true p/ o ponto parar de tentar).
+ * Auditoria sem segredo e sem CSV. */
+route('POST', '/api/integracao/ponto-relatorio', (req, res, body) => {
+  if (SS_INTEGRATION_SECRET.length < 16) {
+    return {
+      status: 503,
+      body: {
+        error: 'Integração com o ponto não configurada no servidor.',
+        integrationNotConfigured: true,
+      },
+    };
+  }
+  if (!pontoSecretOk(req.headers['x-ss-integration-secret'])) {
+    return { status: 401, body: { error: 'Segredo de integração inválido.' } };
+  }
+  const cycle = str(body.cycle);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(cycle)) {
+    throw bad('Ciclo do relatório do ponto inválido (esperado AAAA-MM).');
+  }
+  if (typeof body.csv !== 'string' || !body.csv.trim()) {
+    throw bad('Arquivo CSV do relatório do ponto vazio ou inválido.');
+  }
+  if (body.csv.length > PONTO_CSV_MAX_CHARS) {
+    throw new HttpError(413, 'Arquivo CSV do relatório do ponto muito grande (limite de 4 MB).');
+  }
+  const summary = sanitizePontoSummary(body.summary);
+  const employees = sanitizePontoEmployees(body.employees);
+  const generatedAt = Number.isFinite(Date.parse(str(body.generatedAt)))
+    ? new Date(str(body.generatedAt)).toISOString() : nowIso();
+  const fileName = sanitizePontoFileName(body.fileName, cycle);
+  if (!Array.isArray(db.pontoReports)) db.pontoReports = [];
+  const existing = db.pontoReports.find((r) => r.cycle === cycle);
+  if (existing && existing.status !== 'pendente') {
+    audit('ponto-report.duplicate-ignored', null, {
+      reportId: existing.id, cycle, status: existing.status,
+    });
+    return { ok: true, duplicate: true, status: existing.status, cycle };
+  }
+  if (existing) {
+    existing.generatedAt = generatedAt;
+    existing.updatedAt = nowIso();
+    existing.summary = summary;
+    existing.employees = employees;
+    existing.fileName = fileName;
+    existing.csv = body.csv;
+    saveDb();
+    audit('ponto-report.updated', null, { reportId: existing.id, cycle });
+    return { ok: true, duplicate: false, updated: true, status: 'pendente', cycle };
+  }
+  const report = {
+    id: uid(), cycle, generatedAt, receivedAt: nowIso(), updatedAt: null,
+    summary, employees, fileName, csv: body.csv, status: 'pendente',
+    approvedBy: null, approvedByName: null, approvedAt: null,
+    sentBy: null, sentByName: null, sentAt: null,
+  };
+  db.pontoReports.push(report);
+  saveDb();
+  audit('ponto-report.received', null, { reportId: report.id, cycle });
+  return { status: 201, body: { ok: true, duplicate: false, status: 'pendente', cycle } };
+});
+/* Conferência na aba Administrativo: aprovar (pendente → aprovado)
+ * e registrar o envio ao contador (aprovado → enviado). Repetir a
+ * ação já feita é idempotente e não troca quem aprovou/enviou. */
+route('POST', '/api/ponto-reports/:id/approve', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'],
+    'Só gestor ou administrativo pode aprovar o relatório do ponto.');
+  const report = findOr404(db.pontoReports || [], params.id, 'Relatório do ponto');
+  if (report.status === 'pendente') {
+    report.status = 'aprovado';
+    report.approvedBy = user.id;
+    report.approvedByName = user.name;
+    report.approvedAt = nowIso();
+    saveDb();
+    audit('ponto-report.approved', user, { reportId: report.id, cycle: report.cycle });
+  }
+  return { ok: true, report: publicPontoReport(report) };
+});
+route('POST', '/api/ponto-reports/:id/sent', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'],
+    'Só gestor ou administrativo pode registrar o envio do relatório do ponto.');
+  const report = findOr404(db.pontoReports || [], params.id, 'Relatório do ponto');
+  if (report.status === 'pendente') {
+    throw new HttpError(409,
+      'Aprove a conferência do relatório do ponto antes de registrar o envio ao contador.');
+  }
+  if (report.status === 'aprovado') {
+    report.status = 'enviado';
+    report.sentBy = user.id;
+    report.sentByName = user.name;
+    report.sentAt = nowIso();
+    saveDb();
+    audit('ponto-report.sent', user, { reportId: report.id, cycle: report.cycle });
+  }
+  return { ok: true, report: publicPontoReport(report) };
+});
+/** Download do CSV do contador: só gestor/administrativo. */
+function servePontoReportFile(req, res, reportId) {
+  const user = requireUser(req);
+  requireRole(user, ['gestor', 'administrativo'],
+    'Só gestor ou administrativo pode baixar o relatório do ponto.');
+  const report = findOr404(db.pontoReports || [], reportId, 'Relatório do ponto');
+  const fileName = sanitizePontoFileName(report.fileName, report.cycle);
+  const bytes = Buffer.from(typeof report.csv === 'string' ? report.csv : '', 'utf8');
+  if (req.method === 'GET') {
+    audit('ponto-report.downloaded', user, { reportId: report.id, cycle: report.cycle });
+  }
+  res.writeHead(200, {
+    ...securityHeaders(req),
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Cache-Control': 'private, no-store',
+    'Content-Disposition': `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    'Content-Length': bytes.length,
+  });
+  return res.end(req.method === 'HEAD' ? undefined : bytes);
+}
+
 // Backup (A6) ---------------------------------------------------------------
 /** Backup baixável do banco (JSON + manifesto), só do gestor.
  *  Sessões NÃO vão no arquivo (ninguém restaura login junto).
@@ -6499,7 +6737,7 @@ function serveBackup(req, res) {
   for (const key of ['users', 'sellers', 'teams', 'leads', 'sales', 'surveys',
     'activities', 'administradoras', 'documents', 'commissions',
     'payrollPayments', 'borderoChecks', 'celebrations',
-    'publications', 'publicationPauses', 'rankNotifications']) {
+    'publications', 'publicationPauses', 'rankNotifications', 'pontoReports']) {
     counts[key] = Array.isArray(database[key]) ? database[key].length : 0;
   }
   const payload = {
@@ -10650,12 +10888,21 @@ async function handle(req, res) {
   if (req.method === 'GET' && pathname === '/api/backup') {
     return serveBackup(req, res);
   }
+  const pontoFileMatch = (req.method === 'GET' || req.method === 'HEAD')
+    && pathname.match(/^\/api\/ponto-reports\/([^/]+)\/file\.csv$/);
+  if (pontoFileMatch) return servePontoReportFile(req, res, pontoFileMatch[1]);
   if (req.method === 'GET' && pathname === '/api/events') {
     return serveLiveEvents(req, res, url.searchParams);
   }
   const matched = routes.find((r) => r.method === req.method && r.regex.test(pathname));
   if (!matched) return sendJson(req, res, 404, { error: 'Esta página não foi encontrada.' });
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) assertSameOriginMutation(req);
+  /* Integração ponto → CRM é servidor→servidor (sem Origin de
+   * navegador): só ela pula a trava de mesma origem; quem
+   * autentica é o segredo conferido na rota. */
+  const isPontoIntegration = req.method === 'POST'
+    && pathname === '/api/integracao/ponto-relatorio';
+  if (!isPontoIntegration
+    && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) assertSameOriginMutation(req);
   const params = {};
   matched.keys.forEach((key, i) => { params[key] = matched.regex.exec(pathname)[i + 1]; });
   const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};

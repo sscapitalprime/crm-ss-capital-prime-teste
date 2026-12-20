@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#0a1428">
 <title>SS Capital Prime — CRM</title>
+<!-- PWA (instalar na tela inicial): manifest/ícones gerados e
+     servidos pelo servidor; apple-touch-icon ganha ?v=<hash> igual
+     aos outros assets. Título curto na tela inicial: "CRM SS". -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="CRM SS">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <meta name="description" content="CRM da SS Capital Prime Empreendimentos: leads, vendas, equipe e ranking.">
 <link rel="icon" type="image/png" href="logo-ss-empreendimentos.png">
 <!-- O servidor injeta ?v=<hash do conteúdo> nestas referências ao servir

@@ -1900,6 +1900,39 @@ function documentsModal(leadId) {
 /* ============================================================
    Inicialização: setup do primeiro gestor, login ou CRM
    ============================================================ */
+/* Endereço direto da TV da empresa (2026-12-19): abrir /tv entra
+   direto no Modo TV aprovado (Dashboard do Ciclo, Top 3 e Corrida
+   da Meta girando), sem navegar pelo menu. Já logado, entra na
+   abertura; sem sessão, o login normal aparece primeiro e, ao
+   entrar, cai direto na TV. Esc/botão Sair saem da TV p/ o CRM
+   normal (a URL continua /tv: recarregar volta p/ a TV, prático
+   no aparelho da sala). Qualquer papel logado já tinha o botão
+   Modo TV e a aba Gamificação, com dados filtrados pelo servidor
+   p/ o papel — /tv não expõe nada além disso. */
+const TV_DIRECT = window.location.pathname === "/tv"
+  || window.location.pathname === "/tv/";
+function maybeEnterTvDirect() {
+  if (!TV_DIRECT || !S.user || !S.data || tvMode) return;
+  enterTvMode().catch(() => { /* sem tela cheia/dado: fica no CRM */ });
+}
+/* PWA: registra o service worker (instalar na tela inicial + cache
+   só de estático versionado). Só https ou localhost, depois do
+   load p/ não disputar com a abertura, e falha em silêncio — sem
+   SW o CRM funciona igual. Sem recarregar a página sozinho em
+   atualização: a próxima abertura já vem na versão nova. */
+function registerServiceWorker() {
+  try {
+    if (!("serviceWorker" in navigator)) return;
+    const host = window.location.hostname;
+    const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+    if (window.location.protocol !== "https:" && !local) return;
+    const register = () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    };
+    if (document.readyState === "complete") register();
+    else window.addEventListener("load", register, { once: true });
+  } catch (e) { /* navegador sem SW: segue sem */ }
+}
 async function boot() {
   try {
     const b = await api("/api/bootstrap");
@@ -1910,6 +1943,7 @@ async function boot() {
     await loadState();
     renderApp();
     connectLive();
+    maybeEnterTvDirect();
   } catch (e) {
     if (e && e.sessionEnded) return; /* 401 já voltou p/ o login */
     $("#app").innerHTML = `<div class="wrap auth-wrap"><div class="auth-shell">${bannerHtml(null)}
@@ -2062,6 +2096,7 @@ function renderAuth(isSetup, setupTokenRequired) {
       await loadState();
       renderApp();
       connectLive();
+      maybeEnterTvDirect();
       toast(isSetup ? "Conta do gestor criada. Bem-vindo, " + S.user.name.split(" ")[0] + "!" : "Bem-vindo de volta, " + S.user.name.split(" ")[0] + "!");
     } catch (e) {
       $("#auth-error").innerHTML = `<div class="error-box" role="alert">${esc(userErrorMessage(e))}</div>`;
@@ -7764,3 +7799,4 @@ function bindScreen() {
 
 /* ---------- Partida ---------- */
 boot();
+registerServiceWorker();

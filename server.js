@@ -289,8 +289,8 @@ function emptyDb() {
     administradoras: [{ id: uid(), name: 'Promove Consórcio', linear: false, awardPrimary: true }],
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
-    publications: [], publicationPauses: [],
-    celebrations: [], celebrationSeq: 0,
+    publications: [], publicationPauses: [], publicationGoalChanges: [],
+    celebrations: [], celebrationSeq: 0, rankNotifications: [],
     /* Comissões: grade ÚNICA por administradora + código 1–7 (vale para
      * imóvel, autos, pesados e demais segmentos), com cronograma de
      * parcelas de recebimento totalmente editável — cada representante
@@ -445,7 +445,7 @@ function loadDb() {
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
       'commissions', 'payrollPayments', 'borderoChecks',
-      'publications', 'publicationPauses']) {
+      'publications', 'publicationPauses', 'rankNotifications']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Elemento mínimo de cada coleção: item que não é objeto (null,
@@ -463,7 +463,7 @@ function loadDb() {
     for (const key of ['sellers', 'teams', 'leads', 'sales', 'surveys',
       'activities', 'administradoras', 'documents', 'commissions',
       'payrollPayments', 'borderoChecks', 'publications',
-      'publicationPauses']) {
+      'publicationPauses', 'rankNotifications']) {
       if (!Array.isArray(db[key])) continue;
       for (const item of db[key]) {
         if (!isRecord(item) || !isId(item.id)) invalidCollection(key);
@@ -2357,8 +2357,68 @@ function weekStartMonday(dateStr) {
  * Lançamento de dia anterior entra marcado como atrasado; corrigir
  * o mesmo dia guarda o lançamento anterior em `corrections` e na
  * auditoria — o original nunca some. */
-const PUBLICATION_DAILY_GOAL = 50;
-const PUBLICATION_ALERT_BALANCE = 100;
+const PUBLICATION_DAILY_GOAL_DEFAULT = 50;
+const PUBLICATION_GOAL_MIN = 1;
+const PUBLICATION_GOAL_MAX = 500;
+/* Meta editável pelo gestor (pedido do Flavio, 2026-12-19): padrão da
+ * equipe e, se quiser, meta individual por vendedor (novato com meta
+ * menor), com volta ao padrão. Cada mudança fica em
+ * publicationGoalChanges [{sellerId|null, goal|null, from}] e vale a
+ * partir do dia seguinte à edição — nunca retroage: dia já passado ou
+ * já lançado mantém a meta que tinha, e o saldo devedor acumulado não
+ * some nem dobra. Sem mudança registrada, vale o padrão de 50 (base
+ * antiga idêntica). goal null em mudança individual = voltar ao
+ * padrão da equipe. Alerta de saldo = 2x a meta diária vigente. */
+const publicationGoalChanges = () => (Array.isArray(db.publicationGoalChanges)
+  ? db.publicationGoalChanges : [])
+  .filter((c) => c && isDateStr(c.from)
+    && (c.goal === null || (Number.isInteger(c.goal)
+      && c.goal >= PUBLICATION_GOAL_MIN && c.goal <= PUBLICATION_GOAL_MAX)))
+  .slice().sort((a, b) => String(a.from).localeCompare(String(b.from))
+    || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+function publicationTeamGoalFor(date) {
+  let goal = PUBLICATION_DAILY_GOAL_DEFAULT;
+  for (const change of publicationGoalChanges()) {
+    if (!change.sellerId && change.from <= date && change.goal !== null) goal = change.goal;
+  }
+  return goal;
+}
+function publicationGoalFor(sellerId, date) {
+  let individual = undefined;
+  for (const change of publicationGoalChanges()) {
+    if (change.sellerId === sellerId && change.from <= date) individual = change.goal;
+  }
+  if (individual !== undefined && individual !== null) return individual;
+  return publicationTeamGoalFor(date);
+}
+function publicationGoalInfo(sellerId, today) {
+  const tomorrow = addDays(today, 1);
+  /* Pendente = qualquer mudança futura que afeta este vendedor
+   * (individual dele ou padrão da equipe); pendingGoal é a meta
+   * efetiva de amanhã, já resolvida. */
+  const pending = publicationGoalChanges()
+    .filter((c) => c.from > today
+      && (!c.sellerId || c.sellerId === sellerId))
+    .shift() || null;
+  return {
+    dailyGoal: sellerId ? publicationGoalFor(sellerId, today)
+      : publicationTeamGoalFor(today),
+    tomorrowGoal: sellerId ? publicationGoalFor(sellerId, tomorrow)
+      : publicationTeamGoalFor(tomorrow),
+    individual: sellerId
+      ? publicationGoalChanges().some((c) => c.sellerId === sellerId
+        && c.from <= today && c.goal !== null
+        && publicationGoalFor(sellerId, today) === c.goal
+        && !publicationGoalChanges().some((later) => later.sellerId === sellerId
+          && later.from <= today && later.from >= c.from && later !== c))
+      : false,
+    pendingGoal: pending
+      ? (sellerId ? publicationGoalFor(sellerId, tomorrow)
+        : publicationTeamGoalFor(tomorrow)) : null,
+    pendingFrom: pending ? pending.from : null,
+  };
+}
+const publicationAlertBalance = (dailyGoal) => dailyGoal * 2;
 const PUBLICATION_CHANNELS = [
   { id: 'tiktok', label: 'TikTok' },
   { id: 'facebook', label: 'Facebook/Marketplace' },
@@ -2444,7 +2504,8 @@ function publicationLedger(seller, untilDate) {
     const pause = pauseByDate.get(date) || null;
     const workday = isPublicationWorkday(date);
     const inactive = isSellerInactiveOn(seller, date);
-    const base = workday && !pause && !inactive ? PUBLICATION_DAILY_GOAL : 0;
+    const base = workday && !pause && !inactive
+      ? publicationGoalFor(seller.id, date) : 0;
     const goal = balance + base;
     const done = entry ? Math.max(0, Math.round(numOr(entry.total, 0))) : 0;
     const balanceAfter = Math.max(0, goal - done);
@@ -2465,7 +2526,7 @@ function publicationSummaryRow(seller, today) {
   const ledger = publicationLedger(seller, today);
   const todayRow = ledger.find((r) => r.date === today) || {
     date: today, workday: isPublicationWorkday(today), paused: false,
-    base: isPublicationWorkday(today) ? PUBLICATION_DAILY_GOAL : 0,
+    base: isPublicationWorkday(today) ? publicationGoalFor(seller.id, today) : 0,
     goal: 0, done: 0, launched: false, late: false, missing: 0,
     balanceBefore: 0, balanceAfter: 0,
   };
@@ -2492,9 +2553,15 @@ function publicationSummaryRow(seller, today) {
   for (const row of ledger) {
     if (row.date >= goalsFrom) goalsByDate[row.date] = row.goal;
   }
+  const goalInfo = publicationGoalInfo(seller.id, today);
+  let nextWorkday = addDays(today, 1);
+  while (!isPublicationWorkday(nextWorkday)) nextWorkday = addDays(nextWorkday, 1);
   return {
     sellerId: seller.id, name: seller.name, teamId: seller.teamId || null,
     active: seller.active !== false,
+    dailyGoal: goalInfo.dailyGoal, individualGoal: goalInfo.individual,
+    pendingGoal: goalInfo.pendingGoal, pendingFrom: goalInfo.pendingFrom,
+    alertBalance: publicationAlertBalance(goalInfo.dailyGoal),
     startDate: publicationStartDate(seller),
     goalsByDate,
     todayGoal: todayRow.goal, todayBase: todayRow.base,
@@ -2503,8 +2570,9 @@ function publicationSummaryRow(seller, today) {
     todayInactive: !!todayRow.inactive,
     balanceBeforeToday: todayRow.balanceBefore,
     missingToday: Math.max(0, todayRow.goal - todayRow.done),
-    balance, nextGoal: PUBLICATION_DAILY_GOAL + Math.max(0, todayRow.goal - todayRow.done),
-    alert: balance >= PUBLICATION_ALERT_BALANCE,
+    balance, nextGoal: publicationGoalFor(seller.id, nextWorkday)
+      + Math.max(0, todayRow.goal - todayRow.done),
+    alert: balance >= publicationAlertBalance(goalInfo.dailyGoal),
     streak,
     history: ledger.slice(-21).reverse(),
   };
@@ -2573,6 +2641,7 @@ function publicationCycleRanking(sellers, month, today) {
       active: seller.active !== false,
       channels: chart.channels, total: chart.total,
       launchedDays: chart.launchedDays,
+      dailyGoal: publicationGoalFor(seller.id, cutoff || today),
       expected, goalDays, goalHitDays,
       deliveryPct: expected > 0
         ? Math.round((chart.total / expected) * 1000) / 10 : null,
@@ -2598,9 +2667,12 @@ function publicationsPayload(user, month) {
   const weekStart = weekStartMonday(today);
   const monthStart = `${month}-01`;
   const monthEnd = addDays(`${shiftMonth(month, 1)}-01`, -1);
+  const teamGoalInfo = publicationGoalInfo(null, today);
   return {
-    dailyGoal: PUBLICATION_DAILY_GOAL,
-    alertBalance: PUBLICATION_ALERT_BALANCE,
+    dailyGoal: teamGoalInfo.dailyGoal,
+    pendingGoal: teamGoalInfo.pendingGoal,
+    pendingFrom: teamGoalInfo.pendingFrom,
+    alertBalance: publicationAlertBalance(teamGoalInfo.dailyGoal),
     channels: PUBLICATION_CHANNELS,
     today,
     entries: (db.publications || [])
@@ -2790,6 +2862,109 @@ function broadcastCelebration(event) {
   }
 }
 const originTabOf = (req) => str(req.headers['x-crm-tab']).slice(0, 80);
+
+/* ---------- Notificação de ultrapassagem no ranking (2026-12-19) ----------
+ * Pedido do Flavio: quem for ultrapassado no ranking de vendas do
+ * ciclo é avisado dentro do CRM para vender mais e voltar ao Top 3
+ * ou ao Top 1 — game mais competitivo, sem WhatsApp externo.
+ * Regras: só venda real APROVADA do ciclo atual gera aviso (venda de
+ * teste e venda de mês passado não); só quem estava no pódio (Top 3,
+ * com venda no ciclo) e perdeu posição para o vendedor desta venda
+ * recebe — perdeu o 1º lugar, saiu do Top 3 ou foi passado dentro
+ * do pódio. Empate (mesmo total e cotas) não é ultrapassagem.
+ * Uma notificação por ultrapassagem real, com o valor que falta
+ * para retomar a posição; lida não repete. Só nome/posição/valor do
+ * ranking interno (já visível na TV) — nunca cliente/comissão. */
+function salesRankingRows(bySeller) {
+  const rows = db.sellers
+    .filter((s) => s.active || ((bySeller.get(s.id) || {}).count > 0))
+    .map((s) => {
+      const t = bySeller.get(s.id) || { total: 0, count: 0 };
+      return {
+        sellerId: s.id, name: s.name, active: !!s.active,
+        total: t.total, count: t.count,
+      };
+    })
+    .sort((a, b) => b.total - a.total || b.count - a.count);
+  for (const row of rows) {
+    row.position = 1 + rows.filter((other) =>
+      other.total > row.total
+      || (other.total === row.total && other.count > row.count)).length;
+  }
+  return rows;
+}
+function recordRankOvertakeNotifications(sale, before) {
+  if (!sale || sale.isTest || !sale.sellerId || !before) return [];
+  const month = str(sale.date).slice(0, 7);
+  if (!month || month !== todaySP().slice(0, 7)) return [];
+  const beforeRows = salesRankingRows(before.bySeller);
+  const afterRows = salesRankingRows(celebrationSnapshot(month).bySeller);
+  const beforeById = new Map(beforeRows.map((r) => [r.sellerId, r]));
+  const afterById = new Map(afterRows.map((r) => [r.sellerId, r]));
+  const overtakerBefore = beforeById.get(sale.sellerId);
+  const overtakerAfter = afterById.get(sale.sellerId);
+  if (!overtakerAfter || overtakerAfter.total <= 0) return [];
+  const strictlyAhead = (a, b) => !!a && !!b
+    && (a.total > b.total || (a.total === b.total && a.count > b.count));
+  if (!Array.isArray(db.rankNotifications)) db.rankNotifications = [];
+  const created = [];
+  for (const row of beforeRows) {
+    if (row.sellerId === sale.sellerId || !row.active) continue;
+    if (row.total <= 0 || row.position > 3) continue; // só quem estava no pódio
+    const after = afterById.get(row.sellerId);
+    if (!after || after.position <= row.position) continue; // não perdeu posição
+    if (!strictlyAhead(overtakerAfter, after)) continue;
+    if (strictlyAhead(overtakerBefore, row)) continue; // já estava na frente
+    const kind = row.position === 1 ? 'lost_first'
+      : after.position > 3 ? 'left_top3' : 'overtaken_top3';
+    /* Valor que falta: p/ retomar a liderança/posição, compara com
+       quem passou; p/ voltar ao Top 3, com quem ocupa o 3º lugar. */
+    let target = overtakerAfter;
+    if (kind === 'left_top3') {
+      const third = afterRows.filter((r) => r.position === 3)
+        .sort((a, b) => a.total - b.total || a.count - b.count)[0];
+      if (third) target = third;
+    }
+    const missingValue = Math.max(0,
+      Math.round((target.total - after.total) * 100) / 100);
+    const missingText = missingValue > 0
+      ? `Faltam ${fmtMoney(missingValue)}`
+      : 'Uma venda a mais';
+    const message = kind === 'lost_first'
+      ? `🏁 Você perdeu o 1º lugar para ${overtakerAfter.name}. ${missingText} para retomar a liderança. Bora vender!`
+      : kind === 'left_top3'
+        ? `🏎️ ${overtakerAfter.name} te passou e assumiu o ${overtakerAfter.position}º lugar — você saiu do Top 3. ${missingText} para você voltar ao Top 3. Bora vender!`
+        : `🏎️ ${overtakerAfter.name} te passou e assumiu o ${overtakerAfter.position}º lugar. ${missingText} para você retomar o ${row.position}º lugar. Bora vender!`;
+    const notification = {
+      id: uid(), sellerId: row.sellerId,
+      overtakerId: sale.sellerId, overtakerName: overtakerAfter.name,
+      month, kind,
+      fromPosition: row.position, toPosition: after.position,
+      overtakerPosition: overtakerAfter.position,
+      missingValue, message, saleId: sale.id,
+      createdAt: nowIso(), readAt: null, readBy: null,
+    };
+    db.rankNotifications.push(notification);
+    created.push(notification);
+  }
+  if (db.rankNotifications.length > 1000) {
+    db.rankNotifications = db.rankNotifications.slice(-1000);
+  }
+  return created;
+}
+/* Quem vê: vendedor só as dele; gestor o histórico todo (quem foi
+   avisado e se já leu); administrativo não recebe. Mais recentes
+   primeiro, histórico curto p/ não pesar o estado. */
+function rankNotificationsFor(user) {
+  const all = (db.rankNotifications || [])
+    .slice()
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  if (isGestor(user)) return all.slice(0, 50);
+  if (isVendedor(user) && user.sellerId) {
+    return all.filter((n) => n.sellerId === user.sellerId).slice(0, 20);
+  }
+  return [];
+}
 
 function buildState(user, month) {
   // Vendedor: só os próprios; sellerId null (sem dono) fica invisível para ele.
@@ -3109,6 +3284,7 @@ function buildState(user, month) {
       indicators,
     },
     ranking, teamRanking, activityRankings, charts, referrals, followUps, reminders,
+    rankNotifications: rankNotificationsFor(user),
     publications: publicationsPayload(user, month),
     live: { celebrationSeq: db.celebrationSeq || 0 },
     reviewQueue: pending.map((s) => s.id),
@@ -3535,6 +3711,42 @@ route('POST', '/api/leads/:id/birthday-greeted', (req, res, body, params) => {
     audit('lead.birthday_greeted', user, { leadId: lead.id, year: next.year });
   }
   return { ok: true, leadId: lead.id, year: next.year, greeted: lead.birthdayGreetings[key] };
+});
+
+/* Notificação de ultrapassagem: só o próprio vendedor avisado marca
+   como lida (gestor vê o histórico, mas não apaga o aviso alheio;
+   gestor vinculado a um vendedor marca as dele). Repetir a marcação
+   não troca quem/quando leu. */
+route('POST', '/api/rank-notifications/read-all', (req) => {
+  const user = requireUser(req);
+  if (!user.sellerId) throw forbidden('Só o vendedor avisado marca a notificação como lida.');
+  let marked = 0;
+  for (const n of db.rankNotifications || []) {
+    if (n.sellerId === user.sellerId && !n.readAt) {
+      n.readAt = nowIso(); n.readBy = user.id; marked += 1;
+    }
+  }
+  if (marked) {
+    saveDb();
+    audit('rank.notification_read_all', user, { sellerId: user.sellerId, marked });
+  }
+  return { ok: true, marked };
+});
+route('POST', '/api/rank-notifications/:id/read', (req, res, body, params) => {
+  const user = requireUser(req);
+  const notification = findOr404(db.rankNotifications || [], params.id, 'Notificação');
+  if (!user.sellerId || notification.sellerId !== user.sellerId) {
+    throw forbidden('Só o vendedor avisado marca a notificação como lida.');
+  }
+  if (!notification.readAt) {
+    notification.readAt = nowIso();
+    notification.readBy = user.id;
+    saveDb();
+    audit('rank.notification_read', user, {
+      sellerId: notification.sellerId, kind: notification.kind,
+    });
+  }
+  return { ok: true, notification };
 });
 
 // Ficha cadastral -----------------------------------------------------------
@@ -4169,12 +4381,25 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
   }
   const celebration = decision === 'aprovada'
     ? recordCelebration(sale, before, originTabOf(req)) : null;
+  /* Ultrapassagem no pódio: quem perdeu posição p/ esta venda é
+     avisado dentro do CRM (cartão no Painel + toast ao vivo pelo
+     refresh da festa). Uma vez por ultrapassagem real. */
+  const rankNotifications = decision === 'aprovada'
+    ? recordRankOvertakeNotifications(sale, before) : [];
   saveDb();
   audit(decision === 'aprovada' ? 'sale.approved' : 'sale.returned', user, {
     saleId: sale.id, leadId: sale.leadId, code: sale.code || null,
   });
+  for (const n of rankNotifications) {
+    audit('rank.overtaken', user, {
+      saleId: sale.id, sellerId: n.sellerId, overtakerId: n.overtakerId,
+      kind: n.kind, fromPosition: n.fromPosition, toPosition: n.toPosition,
+    });
+  }
   if (celebration) broadcastCelebration(celebration);
-  return celebration ? { ...sale, celebration: publicCelebration(celebration) } : sale;
+  return celebration
+    ? { ...sale, celebration: publicCelebration(celebration), rankNotifications }
+    : sale;
 });
 
 /** Etapa da assembleia: administrativo ou gestor confirma, com a
@@ -4436,7 +4661,7 @@ route('POST', '/api/publications', (req, res, body) => {
     || publicationPausesOf(seller.id).some((x) => x.date === nextDate)) {
     nextDate = addDays(nextDate, 1);
   }
-  const nextGoal = PUBLICATION_DAILY_GOAL + missing;
+  const nextGoal = publicationGoalFor(seller.id, nextDate) + missing;
   const message = date === today
     ? (missing > 0
       ? `Faltaram ${missing}. Sua meta ${nextDate === addDays(today, 1) ? 'de amanhã' : 'do próximo dia útil'} é ${nextGoal}.`
@@ -4485,6 +4710,57 @@ route('DELETE', '/api/publications/pause/:id', (req, res, body, params) => {
     pauseId: pause.id, sellerId: pause.sellerId, date: pause.date,
   });
   return { ok: true };
+});
+
+
+/* Editar meta diária de publicações: só gestor. Vale a partir de
+ * amanhã (from = hoje+1) p/ não mudar dia já lançado nem o saldo
+ * acumulado. sellerId ausente = padrão da equipe; com sellerId =
+ * meta individual; goal null com sellerId = voltar ao padrão.
+ * Editar de novo no mesmo dia substitui a mudança pendente. */
+route('PUT', '/api/publications/goal', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor edita a meta de publicações.');
+  const sellerId = str(body.sellerId) || null;
+  const seller = sellerId ? findOr404(db.sellers, sellerId, 'Vendedor') : null;
+  let goal = null;
+  if (body.goal !== null && body.goal !== undefined && body.goal !== '') {
+    const n = num(body.goal);
+    if (n === null || !Number.isInteger(n)
+      || n < PUBLICATION_GOAL_MIN || n > PUBLICATION_GOAL_MAX) {
+      throw bad(`Meta de publicações inválida. Use um número inteiro de ${PUBLICATION_GOAL_MIN} a ${PUBLICATION_GOAL_MAX} por dia.`);
+    }
+    goal = n;
+  } else if (!seller) {
+    throw bad('Informe a meta diária da equipe.');
+  }
+  const today = todaySP();
+  const effectiveFrom = addDays(today, 1);
+  const fromGoal = publicationGoalFor(sellerId, effectiveFrom);
+  if (!Array.isArray(db.publicationGoalChanges)) db.publicationGoalChanges = [];
+  db.publicationGoalChanges = db.publicationGoalChanges
+    .filter((c) => !((c.sellerId || null) === sellerId && c.from === effectiveFrom));
+  const change = {
+    id: uid(), sellerId, sellerName: seller ? seller.name : null,
+    goal, from: effectiveFrom,
+    createdByUserId: user.id, createdByName: user.name, createdAt: nowIso(),
+  };
+  db.publicationGoalChanges.push(change);
+  saveDb();
+  audit('publication.goal_changed', user, {
+    sellerId, fromGoal, toGoal: goal, effectiveFrom,
+  });
+  const toGoal = publicationGoalFor(sellerId, effectiveFrom);
+  return {
+    ok: true, sellerId, goal, effectiveFrom,
+    dailyGoalToday: sellerId ? publicationGoalFor(sellerId, today)
+      : publicationTeamGoalFor(today),
+    message: seller
+      ? (goal === null
+        ? `${seller.name} volta à meta padrão da equipe (${toGoal}/dia) a partir de amanhã. O saldo acumulado não muda.`
+        : `Meta de ${seller.name}: ${goal} publicações por dia a partir de amanhã. Hoje e o saldo acumulado não mudam.`)
+      : `Meta da equipe: ${goal} publicações por dia a partir de amanhã. Hoje e o saldo acumulado não mudam.`,
+  };
 });
 
 // Equipe: vendedores, equipes, administradoras, acessos, configurações ------
@@ -6223,7 +6499,7 @@ function serveBackup(req, res) {
   for (const key of ['users', 'sellers', 'teams', 'leads', 'sales', 'surveys',
     'activities', 'administradoras', 'documents', 'commissions',
     'payrollPayments', 'borderoChecks', 'celebrations',
-    'publications', 'publicationPauses']) {
+    'publications', 'publicationPauses', 'rankNotifications']) {
     counts[key] = Array.isArray(database[key]) ? database[key].length : 0;
   }
   const payload = {

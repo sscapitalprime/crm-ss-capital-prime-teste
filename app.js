@@ -95,7 +95,7 @@ const TAB_SUB = {
   retornos: "Central de lembretes de retorno: quem precisa de contato e quando.",
   levantamento: "Levantamento de necessidade: o que o cliente quer, quanto pode e quem decide.",
   vendas: "Fechamento ganho e vendas registradas, aguardando conferência do administrativo ou já aprovadas.",
-  publicacoes: "Meta de 50 publicações por dia por vendedor: lançou no fim do dia, o que faltar acumula para o próximo dia útil.",
+  publicacoes: "Meta diária de publicações por vendedor (padrão 50, editável pelo gestor): lançou no fim do dia, o que faltar acumula para o próximo dia útil.",
   administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
   comissoes: "Comissão de cada venda aprovada, pela grade única da administradora e código — vale para todos os segmentos — com parcelas de recebimento previstas, recebidas e pagas.",
   bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
@@ -1169,6 +1169,11 @@ function saleCelebrationKind(before, after, sellerId) {
    live.celebrationSeq vindo do /api/state). Dashboard, ranking e
    Corrida atualizam sozinhos, sem atropelar modal/formulário. */
 const seenCelebrations = new Set();
+/* Ultrapassagem nova com o CRM aberto vira toast uma vez só (o
+   cartão no Painel fica até marcar como lida). Na abertura, as
+   não lidas só semeiam o conjunto: quem avisa é o cartão. */
+const seenRankNotifications = new Set();
+let rankNotificationsSeeded = false;
 const celebrationQueue = [];
 let celebrationOpen = false;
 /* Festa velha demais não comemora: mesmo limite do replay de 2 min
@@ -1344,6 +1349,8 @@ function endLocalSession() {
   if (overlay) overlay.remove();
   document.body.classList.remove("celebration-open");
   seenCelebrations.clear();
+  seenRankNotifications.clear();
+  rankNotificationsSeeded = false;
   liveSeq = null;
   const toastRoot = $("#toast-root");
   if (toastRoot) toastRoot.innerHTML = "";
@@ -1967,6 +1974,14 @@ async function loadState() {
   if (userId && (!S.user || S.user.id !== userId)) return;
   S.data = data;
   if (S.data.user) S.user = S.data.user;
+  for (const n of S.data.rankNotifications || []) {
+    if (n.readAt || seenRankNotifications.has(n.id)) continue;
+    seenRankNotifications.add(n.id);
+    if (rankNotificationsSeeded && S.user && n.sellerId === S.user.sellerId) {
+      toast(n.message);
+    }
+  }
+  rankNotificationsSeeded = true;
   /* Cursor da comemoração ao vivo: só festa depois daqui (atualizar a
      página não repete festa antiga). */
   if (S.data.live && Number.isInteger(S.data.live.celebrationSeq)) {
@@ -2502,6 +2517,7 @@ function viewPainel() {
   const funnelMax = Math.max(1, ...(db.funnel || []).map((f) => f.count));
   return `
   ${cineDashboardHtml()}
+  ${rankNotificationsHtml()}
   ${remindersSummaryHtml()}
   ${corridaMetaHtml()}
   ${indicatorsHtml()}
@@ -2769,7 +2785,7 @@ function tvPublicationsHtml() {
     </div>`;
   }).join("") : `<div class="tv-pub-empty">
       <strong>O ranking de publicações está pronto.</strong>
-      <p>Cadastre os vendedores na aba Equipe: cada lançamento das 50 publicações do dia entra aqui, e o ranking zera a cada ciclo novo.</p>
+      <p>Cadastre os vendedores na aba Equipe: cada lançamento das publicações do dia entra aqui, e o ranking zera a cada ciclo novo.</p>
     </div>`;
   return `<section class="tv-pub" aria-label="Ranking de Publicações do Ciclo">
     <header class="tv-pub-head">
@@ -3287,7 +3303,7 @@ function pubDetailHtml() {
     <p class="hint">Meta de hoje: <strong>${fmtNum(sum.todayGoal)}</strong> · fez hoje: <strong>${fmtNum(sum.todayDone)}</strong>
     · saldo devedor: <strong>${fmtNum(sum.balance)}</strong> · próxima meta: <strong>${fmtNum(sum.nextGoal)}</strong>
     · sequência batendo a meta: <strong>${plural(sum.streak, "dia", "dias")}</strong>
-    ${sum.alert ? ` · <span class="badge badge-bad">⚠ Saldo a partir de ${fmtNum(pub.alertBalance || 100)}: conversa de gestão</span>` : ""}</p>
+    ${sum.alert ? ` · <span class="badge badge-bad">⚠ Saldo a partir de ${fmtNum(sum.alertBalance || pub.alertBalance || 100)}: conversa de gestão</span>` : ""}</p>
     <h4 class="pub-subtitle">Histórico do saldo</h4>
     <div class="pub-history">${history || `<p class="hint">Sem histórico ainda.</p>`}</div>
     <h4 class="pub-subtitle">Últimos lançamentos</h4>
@@ -3308,7 +3324,7 @@ function viewPublicacoes() {
       "publicacoes", "");
   } else if (isGestor() && !activeSellers.length) {
     formHtml = emptyState("Nenhum vendedor cadastrado ainda",
-      "Cadastre os vendedores na aba Equipe. Depois, cada um lança as 50 publicações do dia aqui, no celular ou no notebook.",
+      "Cadastre os vendedores na aba Equipe. Depois, cada um lança as publicações do dia aqui, no celular ou no notebook.",
       "publicacoes", ctaAction("new-seller", "+ Novo vendedor"));
   } else {
     const formSellerId = isGestor()
@@ -3324,7 +3340,7 @@ function viewPublicacoes() {
       ? PUB_CHANNELS.reduce((total, [id]) =>
           total + Math.max(0, Math.round(Number(draft.channels[id]) || 0)), 0)
       : existing ? existing.total : 0;
-    const dailyGoal = pub.dailyGoal || 50;
+    const dailyGoal = (sum && sum.dailyGoal) || pub.dailyGoal || 50;
     formHtml = `<section class="card pub-form-card">
       <h3>${existing ? "Corrigir lançamento" : "Lançar publicações do dia"}</h3>
       <p class="hint">No fim do dia, preencha quantas publicações fez em cada canal e salve. Fica guardado no CRM com data, hora e nome — e o que faltar acumula para o próximo dia útil.</p>
@@ -3377,9 +3393,35 @@ function viewPublicacoes() {
           : r.todayGoal > 0 ? `<span class="badge badge-ok">Meta de hoje batida</span>` : `<span class="badge badge-gray">Sem meta hoje</span>`}
       </button>`).join("")}</div></section>`
     : "";
+  const goalHtml = isGestor() ? `<section class="card" style="margin-top:16px">
+      <h3>Meta diária de publicações</h3>
+      <p class="hint">Meta padrão da equipe hoje: <strong>${fmtNum(pub.dailyGoal || 50)} por dia</strong>${pub.pendingGoal != null ? ` · a partir de ${esc(fmtDate(pub.pendingFrom))}: <strong>${fmtNum(pub.pendingGoal)} por dia</strong>` : ""}. Mudança vale <strong>a partir de amanhã</strong>: hoje, os dias já lançados e o saldo devedor acumulado não mudam.</p>
+      <form id="pub-goal-form" novalidate><div class="form-grid">
+        ${field("Meta padrão da equipe (por dia)", `<input id="pub-goal-team" name="pub-goal-team" type="number" inputmode="numeric" min="1" max="500" step="1" value="${esc(pub.pendingGoal != null ? pub.pendingGoal : (pub.dailyGoal || 50))}">`, { id: "pub-goal-team" })}
+      </div>
+      <div class="pub-form-foot"><span class="muted">Quem tem meta individual não é afetado pela padrão.</span><button type="submit" class="btn btn-gold">Salvar meta da equipe</button></div>
+      <div id="pub-goal-error" style="margin-top:12px"></div></form>
+      ${activeSellers.length ? `<h4 class="pub-subtitle">Meta individual por vendedor (opcional)</h4>
+      <p class="hint">Para novato ou quem está em outro ritmo. Deixe o número e salve; "Usar padrão" volta para a meta da equipe. Também vale a partir de amanhã.</p>
+      <div class="pub-history">${activeSellers.map((seller) => {
+        const sum = pubSummaryOf(seller.id);
+        const current = sum ? sum.dailyGoal : (pub.dailyGoal || 50);
+        const pending = sum && sum.pendingGoal !== undefined ? sum.pendingGoal : null;
+        const hasIndividual = !!(sum && (sum.individualGoal || pending != null));
+        return `<div class="pub-history-row">
+          <span><strong>${esc(seller.name)}</strong> <span class="muted">· hoje ${fmtNum(current)}/dia${sum && sum.individualGoal ? " (individual)" : " (padrão)"}${pending != null ? ` · amanhã ${fmtNum(pending)}/dia` : sum && sum.pendingFrom ? ` · amanhã volta ao padrão` : ""}</span></span>
+          <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input data-pub-goal-seller="${esc(seller.id)}" type="number" inputmode="numeric" min="1" max="500" step="1"
+              value="${esc(pending != null ? pending : current)}" aria-label="Meta diária de ${esc(seller.name)}" style="width:96px">
+            <button type="button" class="btn btn-royal btn-sm" data-action="pub-goal-save" data-id="${esc(seller.id)}">Salvar</button>
+            ${hasIndividual ? `<button type="button" class="btn btn-ghost btn-sm" data-action="pub-goal-reset" data-id="${esc(seller.id)}">Usar padrão</button>` : ""}
+          </span>
+        </div>`;
+      }).join("")}</div>` : ""}
+    </section>` : "";
   const pauseHtml = isGestor() && activeSellers.length ? `<section class="card" style="margin-top:16px">
       <h3>Pausar meta (folga, férias ou atestado)</h3>
-      <p class="hint">Dia pausado não gera os 50 novos; o saldo que já existia continua e lançamento nesse dia abate o saldo. Sem pausa e sem justificativa, o dia acumula.</p>
+      <p class="hint">Dia pausado não gera meta nova; o saldo que já existia continua e lançamento nesse dia abate o saldo. Sem pausa e sem justificativa, o dia acumula.</p>
       <form id="pub-pause-form" novalidate><div class="form-grid">
         ${field("Vendedor", `<select id="pub-pause-seller" name="pub-pause-seller">${sellerOptions(
           activeSellers.some((s) => s.id === S.pubPauseSeller) ? S.pubPauseSeller : activeSellers[0].id, "", true)}</select>`, { id: "pub-pause-seller" })}
@@ -3399,6 +3441,7 @@ function viewPublicacoes() {
   <div style="margin-top:16px">${pubChartHtml()}</div>
   ${summaryCards}
   ${pubDetailHtml()}
+  ${goalHtml}
   ${pauseHtml}`;
 }
 
@@ -3950,6 +3993,34 @@ function remindersSummaryHtml() {
     <p class="hint">Cliente lembrado no dia certo vira cliente que indica. Mensagem pronta, editável no WhatsApp antes de enviar.</p>
     ${lines.join("")}${extra}
     <button class="btn btn-royal btn-sm" style="margin-top:12px" data-action="tab" data-tab="retornos">Ver lembretes</button>
+  </section>`;
+}
+/* Notificação de ultrapassagem no ranking (pedido do Flavio,
+   2026-12-19): quem perdeu o Top 1 ou saiu/foi passado no Top 3
+   vê o aviso no Painel, com o valor que falta p/ voltar. Vendedor
+   só vê as dele e marca como lida; gestor vê o histórico de quem
+   foi avisado. Quem calcula é o servidor (d.rankNotifications). */
+function rankNotificationsHtml() {
+  const list = D().rankNotifications || [];
+  if (!list.length) return "";
+  const mySellerId = S.user && S.user.sellerId;
+  const unread = list.filter((n) => !n.readAt);
+  const mineUnread = unread.filter((n) => n.sellerId === mySellerId);
+  const rowHtml = (n) => `<div class="rank-notification-row${n.readAt ? " is-read" : ""}">
+      <span>${isGestor() ? `<strong>${esc(sellerName(n.sellerId))}</strong> — ` : ""}${esc(n.message)}
+      <small class="muted"> · ${esc(fmtDateTime(n.createdAt))}${n.readAt ? " · lida" : ""}</small></span>
+      ${!n.readAt && n.sellerId === mySellerId
+        ? `<button class="btn btn-royal btn-sm" data-action="rank-notification-read" data-id="${esc(n.id)}">Entendi, bora vender</button>` : ""}
+    </div>`;
+  const visible = isGestor() ? list.slice(0, 10) : list.slice(0, 5);
+  return `<section class="card rank-notifications" style="margin-top:16px" aria-label="Notificações de ultrapassagem no ranking">
+    <h3>🏎️ Ultrapassagem no ranking ${unread.length ? `<span class="badge badge-warn">${fmtNum(unread.length)} ${unread.length === 1 ? "nova" : "novas"}</span>` : ""}</h3>
+    <p class="hint">${isGestor()
+      ? "Quem foi ultrapassado no pódio do ciclo e já foi avisado aqui dentro do CRM."
+      : "Você foi ultrapassado no pódio do ciclo. Vende mais e retoma teu lugar!"}</p>
+    ${visible.map(rowHtml).join("")}
+    ${mineUnread.length > 1
+      ? `<button class="btn btn-ghost btn-sm" style="margin-top:10px" data-action="rank-notification-read-all">Marcar todas como lidas</button>` : ""}
   </section>`;
 }
 function viewRetornos() {
@@ -7413,6 +7484,18 @@ function bindScreen() {
           await refresh(true);
           toast("Aniversário marcado como parabenizado. 🎂");
           break;
+        case "rank-notification-read":
+          el.disabled = true;
+          await post("/api/rank-notifications/" + id + "/read", {});
+          await refresh(true);
+          toast("Bora retomar teu lugar no pódio! 🏎️");
+          break;
+        case "rank-notification-read-all":
+          el.disabled = true;
+          await post("/api/rank-notifications/read-all", {});
+          await refresh(true);
+          toast("Avisos marcados como lidos. Bora vender! 🏎️");
+          break;
         case "lead-activities": leadActivitiesModal(id); break;
         case "edit-activity": activityFormModal((D().activities || []).find((a) => a.id === id)); break;
         case "delete-activity":
@@ -7489,7 +7572,7 @@ function bindScreen() {
         case "pub-pause-remove": {
           const pause = (pubData().pauses || []).find((x) => x.id === id);
           confirmModal("Desfazer pausa",
-            `Voltar a contar a meta de 50 publicações de ${pause ? (pause.sellerName || sellerName(pause.sellerId)) : "este vendedor"} em ${pause ? fmtDate(pause.date) : "este dia"}? O saldo é recalculado na hora.`,
+            `Voltar a contar a meta diária de publicações de ${pause ? (pause.sellerName || sellerName(pause.sellerId)) : "este vendedor"} em ${pause ? fmtDate(pause.date) : "este dia"}? O saldo é recalculado na hora.`,
             "Desfazer pausa", async () => {
               await del("/api/publications/pause/" + id);
               toast("Pausa desfeita. Saldo recalculado.");
@@ -7978,6 +8061,41 @@ function bindScreen() {
       if (errBox) errBox.innerHTML = formErrorHtml(e);
       else toast(userErrorMessage(e), true);
     }
+  });
+  const pubGoalForm = $("#pub-goal-form", app);
+  if (pubGoalForm) pubGoalForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errBox = $("#pub-goal-error", pubGoalForm);
+    try {
+      const r = await put("/api/publications/goal", {
+        goal: Number(($("#pub-goal-team", pubGoalForm) || {}).value)
+      });
+      await refresh(true);
+      toast(r.message || "Meta da equipe salva. Vale a partir de amanhã.");
+    } catch (e) {
+      if (e && e.status === 401) { endLocalSession(); return; }
+      if (errBox) errBox.innerHTML = formErrorHtml(e);
+      else toast(userErrorMessage(e), true);
+    }
+  });
+  $$("[data-action='pub-goal-save'], [data-action='pub-goal-reset']", app).forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const sellerId = btn.dataset.id;
+      const input = $(`[data-pub-goal-seller="${sellerId}"]`, app);
+      btn.disabled = true;
+      try {
+        const r = await put("/api/publications/goal", {
+          sellerId,
+          goal: btn.dataset.action === "pub-goal-reset" ? null : Number(input && input.value)
+        });
+        await refresh(true);
+        toast(r.message || "Meta salva. Vale a partir de amanhã.");
+      } catch (e) {
+        if (e && e.status === 401) { endLocalSession(); return; }
+        toast(userErrorMessage(e), true);
+        btn.disabled = false;
+      }
+    });
   });
   const payrollMonth = $("#payroll-month", app);
   if (payrollMonth) payrollMonth.addEventListener("change", () => {

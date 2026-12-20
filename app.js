@@ -2172,7 +2172,7 @@ function renderApp() {
       <div class="session-actions">
         <button class="btn btn-ghost btn-sm" data-action="change-my-photo">${userPhoto(u) ? "Trocar foto" : "Adicionar foto"}</button>
         ${userPhoto(u) ? `<button class="btn btn-ghost btn-sm" data-action="remove-my-photo">Remover foto</button>` : ""}
-        <button class="btn btn-ghost btn-sm" data-action="enter-tv" title="Tela cheia para a TV da sala: dashboard, Top 3 e Corrida da Meta alternando sozinhos">📺 Modo TV</button>
+        <button class="btn btn-ghost btn-sm" data-action="enter-tv" title="Tela cheia para a TV da sala: dashboard, Top 3, Corrida da Meta e Ranking de Publicações alternando sozinhos">📺 Modo TV</button>
         <button class="btn btn-ghost btn-sm" data-action="change-password">Minha senha</button>
         <button class="btn btn-gold btn-sm" data-action="logout">Sair</button>
         <input id="my-photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Escolher sua foto">
@@ -2708,10 +2708,94 @@ function viewGamificacao() {
 }
 
 
+
+/* Ranking de Publicações do ciclo no Modo TV (pedido do Flavio,
+   2026-12-19): quem mais publicou no ciclo, quem está entregando a
+   meta de 50/dia e o saldo devedor — zera a cada ciclo novo, igual
+   ao restante da TV. Números vêm do servidor (publications.cycle),
+   os mesmos da aba Publicações; sem dado de cliente/comissão. */
+function tvPublicationsHtml() {
+  const pub = pubData();
+  const cycle = pub.cycle || {};
+  const rows = Array.isArray(cycle.rows) ? cycle.rows
+    : ((pub.chart && pub.chart.mes && pub.chart.mes.rows) || []).map((r) => {
+      const sum = pubSummaryOf(r.sellerId);
+      return { ...r, expected: 0, goalDays: 0, goalHitDays: 0,
+        deliveryPct: null, balance: sum ? sum.balance : 0 };
+    });
+  const shown = rows.slice(0, 8);
+  const max = Math.max(1, ...rows.map((r) => r.total || 0));
+  const teamTotal = rows.reduce((acc, r) => acc + (r.total || 0), 0);
+  const leader = rows.find((r) => r.total > 0);
+  const shortLabel = { tiktok: "TikTok", facebook: "Facebook",
+    instagram: "Instagram", whatsapp: "WhatsApp", outras: "Outras" };
+  const legend = PUB_CHANNELS.map(([, label, color]) =>
+    `<span class="tv-pub-legend-item"><span class="pub-dot" style="background:${color}"></span>${esc(label)}</span>`).join("");
+  const body = shown.length ? shown.map((r, i) => {
+    const seller = sellerById(r.sellerId);
+    const segments = PUB_CHANNELS.map(([id, label, color]) => {
+      const value = (r.channels && r.channels[id]) || 0;
+      if (!value) return "";
+      return `<span class="pub-seg" style="width:${(value / max) * 100}%;background:${color}" title="${esc(label)}: ${fmtNum(value)}"></span>`;
+    }).join("");
+    const delivered = r.expected > 0 && r.deliveryPct != null && r.deliveryPct >= 100;
+    const badges = [
+      i === 0 && r.total > 0 ? `<span class="tv-pub-badge gold">★ Líder de publicações</span>` : "",
+      delivered ? `<span class="tv-pub-badge ok">✓ Meta entregue</span>` : "",
+      !r.total ? `<span class="tv-pub-badge warn">Sem lançamento no ciclo</span>` : "",
+      r.active === false ? `<span class="tv-pub-badge">Desligado</span>` : "",
+    ].join("");
+    const goalText = r.goalDays > 0
+      ? `${fmtNum(r.goalHitDays)}/${fmtNum(r.goalDays)} ${r.goalDays === 1 ? "dia" : "dias"} de meta batida`
+        + (r.deliveryPct != null ? ` · ${fmtPct(r.deliveryPct)} do esperado` : "")
+      : "sem meta cobrada no ciclo ainda";
+    const balanceText = r.balance > 0
+      ? `saldo devedor ${fmtNum(r.balance)}` : "sem saldo devedor";
+    return `<div class="tv-pub-row ${i === 0 && r.total > 0 ? "leader" : ""} ${!r.total ? "zero" : ""}">
+      <span class="tv-pub-pos p${Math.min(i + 1, 4)}">${i + 1}º</span>
+      ${avatarHtml(seller || { name: r.name }, "tv-pub-avatar")}
+      <div class="tv-pub-main">
+        <div class="tv-pub-name"><strong>${esc(r.name)}</strong>${badges}</div>
+        <div class="tv-pub-track" role="img" aria-label="${esc(r.name)}: ${fmtNum(r.total)} publicações no ciclo">${segments}</div>
+        <div class="tv-pub-sub">${PUB_CHANNELS.map(([id]) =>
+          `${esc(shortLabel[id])} <strong>${fmtNum((r.channels && r.channels[id]) || 0)}</strong>`).join(" · ")}</div>
+      </div>
+      <div class="tv-pub-metrics">
+        <strong>${fmtNum(r.total)}</strong><small>publicações no ciclo</small>
+        <span>${esc(goalText)}</span>
+        <span class="${r.balance > 0 ? "tv-pub-debt" : ""}">${esc(balanceText)}</span>
+      </div>
+    </div>`;
+  }).join("") : `<div class="tv-pub-empty">
+      <strong>O ranking de publicações está pronto.</strong>
+      <p>Cadastre os vendedores na aba Equipe: cada lançamento das 50 publicações do dia entra aqui, e o ranking zera a cada ciclo novo.</p>
+    </div>`;
+  return `<section class="tv-pub" aria-label="Ranking de Publicações do Ciclo">
+    <header class="tv-pub-head">
+      <div>
+        <div class="race-kicker">SS Capital Prime · ${esc(monthLabel(S.month))}</div>
+        <h3><span class="race-title-silver">Ranking de</span> <span class="race-title-gold">Publicações</span></h3>
+        <p>Quem mais publicou no ciclo e quem está entregando a meta de ${fmtNum(pub.dailyGoal || 50)} por dia. Zera a cada ciclo novo.</p>
+      </div>
+      <div class="tv-pub-company">
+        <span>Publicações da equipe no ciclo</span>
+        <strong>${fmtNum(teamTotal)}</strong>
+        <small>${leader ? `Líder: <strong>${esc(leader.name)}</strong> · ${fmtNum(leader.total)} publicações`
+          : "Pódio aberto: esperando o primeiro lançamento do ciclo."}</small>
+      </div>
+    </header>
+    <div class="tv-pub-legend">${legend}</div>
+    <div class="tv-pub-rows">${body}</div>
+    ${rows.length > shown.length ? `<p class="tv-pub-more">+ ${plural(rows.length - shown.length, "vendedor", "vendedores")} no ranking completo da aba Publicações.</p>` : ""}
+    <footer class="race-foot"><span aria-hidden="true">📣</span> Excelência <em>em resultados!</em> <span class="race-foot-brand">SS Capital Prime · Consórcios</span></footer>
+  </section>`;
+}
+
 /* ============================================================
    MODO TV — sala de reunião
    Tela cheia sem menu/barra, letras gigantes, alternando a cada
-   15 s: Dashboard do Ciclo → Top 3 do Ciclo → Corrida da Meta.
+   15 s: Dashboard do Ciclo → Top 3 do Ciclo → Corrida da Meta
+   → Ranking de Publicações do ciclo.
    Overlay fora do #app: a comemoração ao vivo (z-index maior)
    estoura por cima, com som se o aparelho já desbloqueou áudio.
    Dados atualizam sozinhos (festa ao vivo + recarga a cada 60 s
@@ -2722,7 +2806,8 @@ function viewGamificacao() {
 const TV_SLIDES = [
   { id: "dashboard", label: "Dashboard do Ciclo" },
   { id: "top3", label: "Top 3 do Ciclo" },
-  { id: "corrida", label: "Corrida da Meta" }
+  { id: "corrida", label: "Corrida da Meta" },
+  { id: "publicacoes", label: "Ranking de Publicações" }
 ];
 const TV_ROTATE_MS = 15000;
 const TV_REFRESH_MS = 60000;
@@ -2747,6 +2832,7 @@ function tvSlideHtml() {
   const id = TV_SLIDES[tvSlide].id;
   if (id === "top3") return top3PosterHtml({ tv: true });
   if (id === "corrida") return corridaMetaHtml({ limit: 5 });
+  if (id === "publicacoes") return tvPublicationsHtml();
   return cineDashboardHtml({ tv: true });
 }
 function tvClockText() {

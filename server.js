@@ -2460,6 +2460,60 @@ function publicationChart(sellers, start, end) {
     || String(a.name).localeCompare(String(b.name), 'pt-BR'));
   return { start, end, rows };
 }
+/* Ranking de publicações DO CICLO p/ o Modo TV (pedido do Flavio,
+ * 2026-12-19): quem mais publicou no mês/ciclo, quem está entregando
+ * a meta e o saldo devedor — zerando a cada ciclo novo, igual ao
+ * restante da TV. Reaproveita o gráfico do mês (total/canais) e o
+ * livro do saldo (meta de cada dia): mesmos números da aba
+ * Publicações, sem regra duplicada. Esperado até hoje = soma dos 50
+ * dos dias úteis do ciclo já fechados (hoje só entra depois do
+ * lançamento, p/ não cobrar o dia ainda aberto; fim de semana, pausa
+ * e período desligado não geram esperado). Dia de meta batida =
+ * dia útil do ciclo em que fez >= meta daquele dia (50 + saldo que
+ * vinha de antes). Saldo = saldo devedor no fechamento do ciclo
+ * (hoje: o mesmo saldo do resumo da aba). */
+function publicationCycleRanking(sellers, month, today) {
+  const start = `${month}-01`;
+  const end = addDays(`${shiftMonth(month, 1)}-01`, -1);
+  const cutoff = today < start ? null : (today > end ? end : today);
+  const chartRows = new Map(
+    publicationChart(sellers, start, end).rows.map((r) => [r.sellerId, r]));
+  const rows = sellers.map((seller) => {
+    const chart = chartRows.get(seller.id) || { channels: {}, total: 0, launchedDays: 0 };
+    let expected = 0; let goalDays = 0; let goalHitDays = 0; let balance = 0;
+    if (cutoff) {
+      const ledger = publicationLedger(seller, cutoff);
+      for (const row of ledger) {
+        if (row.date < start || row.date > cutoff) continue;
+        if (row.base > 0 && !(row.date === today && !row.launched)) {
+          expected += row.base;
+          goalDays += 1;
+          if (row.done >= row.goal) goalHitDays += 1;
+        }
+      }
+      const last = ledger.length ? ledger[ledger.length - 1] : null;
+      if (last && last.date >= start) {
+        balance = (cutoff === today && !last.launched)
+          ? last.balanceBefore : last.balanceAfter;
+      }
+    }
+    return {
+      sellerId: seller.id, name: seller.name, teamId: seller.teamId || null,
+      active: seller.active !== false,
+      channels: chart.channels, total: chart.total,
+      launchedDays: chart.launchedDays,
+      expected, goalDays, goalHitDays,
+      deliveryPct: expected > 0
+        ? Math.round((chart.total / expected) * 1000) / 10 : null,
+      balance,
+    };
+  }).sort((a, b) => b.total - a.total
+    || (b.deliveryPct == null ? -1 : b.deliveryPct)
+      - (a.deliveryPct == null ? -1 : a.deliveryPct)
+    || b.goalHitDays - a.goalHitDays
+    || String(a.name).localeCompare(String(b.name), 'pt-BR'));
+  return { month, start, end, cutoff, rows };
+}
 /* Payload da aba Publicações já filtrado por permissão: vendedor só
  * o dele; gestão e administrativo veem todos (só contagem, nenhum
  * dado de cliente). Quem não lançou aparece zerado no gráfico. */
@@ -2488,6 +2542,7 @@ function publicationsPayload(user, month) {
     summary: visible.map((s) => publicationSummaryRow(s, today))
       .sort((a, b) => b.balance - a.balance || b.missingToday - a.missingToday
         || String(a.name).localeCompare(String(b.name), 'pt-BR')),
+    cycle: publicationCycleRanking(visible, month, today),
     chart: {
       dia: { period: 'dia', ...publicationChart(visible, today, today) },
       semana: { period: 'semana', ...publicationChart(visible, weekStart, addDays(weekStart, 6)) },

@@ -3833,3 +3833,70 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
   body:not(.tv-open) .sidebar-foot span{display:none}
   body:not(.tv-open) .sidebar-foot strong{font-size:11px}
 }
+
+/* ===== Modo TV: Ranking de Publicações do ciclo (2026-12-19) =====
+Quarta tela do rodízio, mesmo padrão tela inteira das outras:
+uma logo só (a do topo da TV), conteúdo reservando respiro p/
+logo/relógio em cima e navegação embaixo, sem rolamento e
+legível de longe. Linhas dividem a altura disponível (até 8
+vendedores) e encolhem por dvh em TV/notebook baixo. */
+.tv-mode .tv-pub{padding:clamp(104px,14.5dvh,154px) 48px 86px;color:#fff;background:radial-gradient(1100px 560px at 85% -10%,rgba(212,175,55,.20),transparent 60%),radial-gradient(900px 620px at -10% 110%,rgba(47,107,255,.28),transparent 60%),linear-gradient(160deg,#081633 0%,#050f26 55%,#03081a 100%)}
+.tv-pub-head{display:flex;gap:28px;align-items:flex-start;justify-content:space-between}
+.tv-pub-head h3{margin:2px 0 6px;font-size:clamp(40px,3.6vw,58px);line-height:1.02}
+.tv-pub-head p{margin:0;font-size:18px;color:#c9d8f2;max-width:680px;line-height:1.45}
+.tv-pub-company{flex:0 0 auto;min-width:300px;padding:16px 24px;border-radius:20px;border:1px solid rgba(242,207,92,.45);background:rgba(6,18,44,.62);text-align:right}
+.tv-pub-company>span{display:block;font-size:14px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#f2cf5c}
+.tv-pub-company>strong{display:block;margin-top:2px;font-size:clamp(34px,3vw,48px);line-height:1;color:#ffe27a;font-variant-numeric:tabular-nums}
+.tv-pub-company>small{display:block;margin-top:6px;font-size:16px;color:#dbe6f7}
+.tv-pub-legend{display:flex;gap:10px 22px;flex-wrap:wrap;margin:16px 0 4px;font-size:15.5px;font-weight:700;color:#dbe6f7}
+.tv-pub-legend-item{display:inline-flex;gap:8px;align-items:center}
+.tv-pub-rows{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:clamp(6px,1.1dvh,12px);margin-top:10px;overflow:hidden}
+.tv-pub-row{flex:1 1 0;min-height:0;display:grid;align-items:center;grid-template-columns:56px 56px minmax(0,1fr) auto;gap:16px;padding:8px 18px;border-radius:18px;border:1px solid rgba(143,168,201,.28);background:rgba(8,24,56,.58)}
+.tv-pub-row.leader{border-color:#f2cf5c;background:linear-gradient(90deg,rgba(212,175,55,.24),rgba(8,24,56,.58) 55%);box-shadow:0 0 0 1px rgba(242,207,92,.35),0 10px 30px rgba(0,0,0,.35)}
+.tv-pub-row.zero{opacity:.72;border-style:dashed}
+.tv-pub-pos{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:21px;font-weight:900;color:#dbe6f7;background:rgba(91,107,130,.35);border:1px solid rgba(219,230,247,.35)}
+.tv-pub-pos.p1{background:linear-gradient(180deg,#ffe9a8,#c9931f);color:#241a02;border-color:#ffe27a}
+.tv-pub-pos.p2{background:linear-gradient(180deg,#f4f7fc,#93a5bd);color:#10203c;border-color:#eef2f8}
+.tv-pub-pos.p3{background:linear-gradient(180deg,#f0b27a,#a35b1d);color:#2a1402;border-color:#f0b27a}
+.tv-pub-avatar{width:56px;height:56px;font-size:20px}
+.tv-pub-main{min-width:0;display:flex;flex-direction:column;gap:5px}
+.tv-pub-name{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0}
+.tv-pub-name strong{font-size:clamp(19px,2.2dvh,25px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.tv-pub-badge{padding:3px 12px;border-radius:999px;font-size:13.5px;font-weight:800;color:#dbe6f7;border:1px solid rgba(219,230,247,.4);white-space:nowrap}
+.tv-pub-badge.gold{color:#241a02;background:linear-gradient(180deg,#ffe9a8,#e3b83e);border-color:#ffe27a}
+.tv-pub-badge.ok{color:#06280f;background:#7ee2a0;border-color:#7ee2a0}
+.tv-pub-badge.warn{color:#2a1402;background:#ffb84d;border-color:#ffb84d}
+.tv-pub-track{display:flex;height:clamp(16px,2.4dvh,24px);border-radius:8px;overflow:hidden;background:rgba(230,238,249,.14);min-width:0}
+.tv-pub-sub{font-size:clamp(13px,1.7dvh,16px);color:#aebfe0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-pub-sub strong{color:#fff}
+.tv-pub-metrics{text-align:right;display:flex;flex-direction:column;gap:1px;min-width:230px}
+.tv-pub-metrics>strong{font-size:clamp(28px,3.6dvh,42px);line-height:1;color:#ffe27a;font-variant-numeric:tabular-nums}
+.tv-pub-metrics>small{font-size:12.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#aebfe0}
+.tv-pub-metrics>span{font-size:clamp(13.5px,1.8dvh,17px);color:#dbe6f7;white-space:nowrap}
+.tv-pub-metrics>span.tv-pub-debt{color:#ffb84d;font-weight:800}
+.tv-pub-empty{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px}
+.tv-pub-empty strong{font-size:30px;color:#fff6d5}
+.tv-pub-empty p{margin:0;font-size:19px;color:#c9d8f2;max-width:720px;line-height:1.55}
+.tv-pub-more{margin:8px 0 0;font-size:15.5px;color:#aebfe0}
+.tv-mode .tv-pub .race-foot{margin-top:10px}
+@media (max-height:950px){.tv-mode .tv-pub{padding:80px 32px 62px}
+.tv-pub-head h3{font-size:clamp(30px,4.6dvh,42px)}
+.tv-pub-head p{display:none}
+.tv-pub-company{min-width:250px;padding:10px 18px}
+.tv-pub-company>strong{font-size:clamp(26px,3.6dvh,36px)}
+.tv-pub-company>small{font-size:14px}
+.tv-pub-legend{margin-top:10px;font-size:13.5px}
+.tv-pub-row{grid-template-columns:44px 44px minmax(0,1fr) auto;gap:12px;padding:6px 14px}
+.tv-pub-pos{width:44px;height:44px;font-size:17px}
+.tv-pub-avatar{width:44px;height:44px;font-size:16px}
+.tv-pub-metrics{min-width:205px}}
+@media (max-height:640px){.tv-mode .tv-pub{padding:64px 24px 54px}
+.tv-pub-head h3{font-size:29px}
+.tv-pub-company{display:none}
+.tv-pub-legend{display:none}
+.tv-pub-row{grid-template-columns:36px 36px minmax(0,1fr) auto;gap:10px;padding:4px 12px}
+.tv-pub-pos{width:36px;height:36px;font-size:14px}
+.tv-pub-avatar{width:36px;height:36px;font-size:13px}
+.tv-pub-badge{display:none}
+.tv-pub-metrics{min-width:180px}
+.tv-pub-more{display:none}}

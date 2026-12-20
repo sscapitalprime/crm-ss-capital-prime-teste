@@ -3900,3 +3900,11 @@ vendedores) e encolhem por dvh em TV/notebook baixo. */
 .tv-pub-badge{display:none}
 .tv-pub-metrics{min-width:180px}
 .tv-pub-more{display:none}}
+
+/* Lembretes de aniversário/datas comemorativas (2026-12-19) */
+.reminder-message{margin:12px 0 0;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--royal-soft);font-size:14px;line-height:1.55}
+.reminder-clients{margin-top:12px}
+.reminder-clients>summary{cursor:pointer;font-weight:700;font-size:14px;padding:6px 0}
+.reminder-client-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.reminder-client-row>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reminder-summary-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);min-width:0;flex-wrap:wrap}

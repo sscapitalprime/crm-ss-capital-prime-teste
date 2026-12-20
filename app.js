@@ -2502,6 +2502,7 @@ function viewPainel() {
   const funnelMax = Math.max(1, ...(db.funnel || []).map((f) => f.count));
   return `
   ${cineDashboardHtml()}
+  ${remindersSummaryHtml()}
   ${corridaMetaHtml()}
   ${indicatorsHtml()}
   <div class="grid grid-3" style="margin-top:16px">
@@ -3793,6 +3794,7 @@ function leadFormModal(lead) {
       ${field("Telefone / WhatsApp", `<input id="lf-phone" data-mask="phone" value="${esc(maskPhone(l.phone))}" placeholder="(94) 99999-9999">`, { id: "lf-phone", required: true })}
       ${field("E-mail", `<input id="lf-email" type="email" value="${esc(l.email || "")}" placeholder="cliente@email.com">`, { id: "lf-email" })}
       ${field("CPF", `<input id="lf-cpf" data-mask="cpf" value="${esc(maskCpf(l.cpf))}" placeholder="000.000.000-00">`, { id: "lf-cpf" })}
+      ${field("Data de nascimento", dateIn("lf-birth", l.birthDate), { id: "lf-birth", help: "Opcional. Com a data preenchida, o CRM lembra do aniversário do cliente quando estiver pertinho." })}
       ${field("Estado civil", selectIn("lf-marital", optionsHtml(MARITAL, l.maritalStatus || "solteiro")), { id: "lf-marital" })}
       ${field("Segmento", selectIn("lf-segment", optionsHtml(SEGMENTS, l.segment || "veiculos")), { id: "lf-segment" })}
       ${field("Crédito desejado (R$)", moneyIn("lf-credit", l.credit), { id: "lf-credit", money: true, help: "Digite só os números: vira 300.000,00 automaticamente." })}
@@ -3840,8 +3842,11 @@ function leadFormModal(lead) {
     const married = ["casado", "uniao_estavel"].includes(val(form, "lf-marital"));
     return {
       name: val(form, "lf-name"), phone: onlyDigits(val(form, "lf-phone")), email: val(form, "lf-email"),
-      cpf: onlyDigits(val(form, "lf-cpf")), maritalStatus: val(form, "lf-marital"),
-      spouse: married ? { name: val(form, "lf-sp-name"), phone: onlyDigits(val(form, "lf-sp-phone")), email: val(form, "lf-sp-email"), cpf: onlyDigits(val(form, "lf-sp-cpf")) } : null,
+      cpf: onlyDigits(val(form, "lf-cpf")), birthDate: val(form, "lf-birth") || "",
+      maritalStatus: val(form, "lf-marital"),
+      /* RG/nascimento do cônjuge vivem na ficha: reenvia o que já
+         estava gravado p/ editar o lead não apagar esses dados. */
+      spouse: married ? { name: val(form, "lf-sp-name"), phone: onlyDigits(val(form, "lf-sp-phone")), email: val(form, "lf-sp-email"), cpf: onlyDigits(val(form, "lf-sp-cpf")), rg: spouse.rg || "", birthDate: spouse.birthDate || "" } : null,
       segment: val(form, "lf-segment"), credit: moneyVal(form, "lf-credit"), source: val(form, "lf-source"),
       referredByLeadId: val(form, "lf-source") === "indicacao" ? (val(form, "lf-referred-lead") || null) : null,
       referredByName: val(form, "lf-source") === "indicacao" ? val(form, "lf-referred-name") : "",
@@ -3856,6 +3861,97 @@ function leadFormModal(lead) {
 /* ============================================================
    RETORNOS
    ============================================================ */
+/* Lembretes de relacionamento (pedido do Flavio, 2026-12-19):
+   aniversário do cliente pertinho (hoje até 7 dias) e Dia das
+   Mães/Pais, com mensagem pronta de WhatsApp — sem vender nada na
+   mensagem; o texto abre editável no WhatsApp antes de enviar.
+   Quem calcula e filtra pela carteira é o servidor (d.reminders). */
+const firstNameOf = (name) => String(name || "").trim().split(/\s+/)[0] || "";
+function birthdayMessageHtml(b) {
+  const first = firstNameOf(b.name);
+  return b.daysUntil === 0
+    ? `Olá, ${first}! Aqui é da SS Capital Prime. Passando para te desejar um feliz aniversário! Que Deus abençoe seu novo ano com muita saúde, paz e conquistas. Conte com a gente sempre. 🎉`
+    : `Olá, ${first}! Aqui é da SS Capital Prime. Seu aniversário está chegando (${fmtDate(b.date).slice(0, 5)}) e já queremos te desejar um feliz aniversário, com muita saúde, paz e conquistas. Que Deus abençoe seu novo ano! 🎉`;
+}
+function commemorativeMessage(item, lead) {
+  const first = firstNameOf(lead && lead.name);
+  return item.key === "dia_das_maes"
+    ? `Olá, ${first}! Aqui é da SS Capital Prime. Neste Dia das Mães, queremos homenagear todas as mães e agradecer pela confiança. Que Deus abençoe você e sua família! 🌷`
+    : `Olá, ${first}! Aqui é da SS Capital Prime. Neste Dia dos Pais, queremos homenagear todos os pais e agradecer pela confiança. Que Deus abençoe você e sua família! 🙏`;
+}
+function birthdayCardHtml(b) {
+  const turning = b.year - Number(String(b.birthDate).slice(0, 4));
+  return `<article class="record">
+    <div class="record-head">${avatarHtml({ name: b.name }, "md")}
+      <div class="who"><strong>🎂 ${esc(b.name)}</strong>
+      <small>${esc(maskPhone(b.phone) || "sem telefone")}${b.sellerName ? " · " + esc(b.sellerName) : ""} · aniversário ${esc(fmtDate(b.date).slice(0, 5))}${turning > 0 ? " · faz " + fmtNum(turning) + " anos" : ""}</small></div>
+      <span class="badge ${b.daysUntil === 0 ? "badge-warn" : "badge-royal"}">${esc(b.when)} · ${esc(fmtDate(b.date))}</span>
+    </div>
+    <div class="record-actions">
+      ${b.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(b.phone, birthdayMessageHtml(b)))}" target="_blank" rel="noopener">Parabenizar no WhatsApp</a>` : `<span class="small muted">Sem telefone cadastrado para parabenizar.</span>`}
+      ${b.greeted
+        ? `<span class="badge badge-ok">✓ Já parabenizado${b.greeted.byName ? " por " + esc(b.greeted.byName) : ""}${b.greeted.at ? " em " + esc(fmtDateTime(b.greeted.at)) : ""}</span>`
+        : canWrite() ? `<button class="btn btn-royal btn-sm" data-action="birthday-greeted" data-id="${esc(b.leadId)}">✓ Já parabenizei</button>` : ""}
+    </div>
+  </article>`;
+}
+function commemorativeCardHtml(item) {
+  const clients = (D().leads || [])
+    .filter((l) => l.stage !== "fechado_perdido" && l.phone)
+    .slice().sort((a, b) => String(a.name).localeCompare(String(b.name), "pt-BR"));
+  const key = "lembrete-" + item.key;
+  return `<article class="record">
+    <div class="record-head">
+      <div class="who"><strong>${item.key === "dia_das_maes" ? "🌷" : "🙏"} ${esc(item.label)}</strong>
+      <small>${esc(fmtDate(item.date))} · mensagem pronta, sem presumir que todo cliente é ${item.key === "dia_das_maes" ? "mãe" : "pai"} — escolha quem parabenizar e edite no WhatsApp antes de enviar.</small></div>
+      <span class="badge ${item.daysUntil === 0 ? "badge-warn" : "badge-royal"}">${esc(item.when)} · ${esc(fmtDate(item.date))}</span>
+    </div>
+    <p class="reminder-message">${esc(commemorativeMessage(item, { name: "Cliente" }))}</p>
+    ${clients.length ? `<details class="reminder-clients">
+      <summary>Escolher cliente para parabenizar (${fmtNum(clients.length)})</summary>
+      ${pagedSlice(key, item.date, clients).map((l) => `<div class="reminder-client-row">
+        <span><strong>${esc(l.name)}</strong>${l.sellerId ? `<small class="muted"> · ${esc(sellerName(l.sellerId))}</small>` : ""}</span>
+        <a class="btn btn-wa btn-sm" href="${esc(waLink(l.phone, commemorativeMessage(item, l)))}" target="_blank" rel="noopener">WhatsApp</a>
+      </div>`).join("")}
+      ${showMoreHtml(key, clients.length)}
+    </details>` : `<p class="small muted" style="margin:10px 0 0">Nenhum cliente com telefone cadastrado para parabenizar.</p>`}
+  </article>`;
+}
+function remindersHtml() {
+  const rem = D().reminders || { birthdays: [], commemorative: [] };
+  const pending = rem.birthdays.filter((b) => !b.greeted).length + rem.commemorative.length;
+  const withoutBirthDate = (D().leads || [])
+    .filter((l) => l.stage !== "fechado_perdido" && !l.birthDate).length;
+  return `
+  <h2 class="section-title" style="margin-top:2px">🎂 Aniversários e datas comemorativas <span class="badge badge-gold">${fmtNum(pending)}</span></h2>
+  <p class="muted small" style="margin:-4px 0 12px 18px">Aniversário do cliente de hoje até 7 dias e Dia das Mães/Pais pertinho, com mensagem pronta de WhatsApp. Cliente lembrado é cliente que indica.</p>
+  ${rem.birthdays.length || rem.commemorative.length
+    ? `<div class="grid grid-2">${rem.birthdays.map(birthdayCardHtml).join("")}${rem.commemorative.map(commemorativeCardHtml).join("")}</div>`
+    : `<p class="muted small" style="margin:-6px 0 4px 18px">Nenhum aniversário nem data comemorativa nos próximos 7 dias.</p>`}
+  ${withoutBirthDate ? `<p class="muted small" style="margin:10px 0 4px 18px">${plural(withoutBirthDate, "cliente ainda está", "clientes ainda estão")} sem data de nascimento no cadastro e não ${withoutBirthDate === 1 ? "entra" : "entram"} no lembrete. Preencha no cadastro do lead ou na ficha cadastral.</p>` : ""}`;
+}
+/* Resumo compacto no Painel: só aparece quando há aniversário
+   pendente de parabéns ou data comemorativa pertinho. */
+function remindersSummaryHtml() {
+  const rem = D().reminders || { birthdays: [], commemorative: [] };
+  const pendingBirthdays = rem.birthdays.filter((b) => !b.greeted);
+  if (!pendingBirthdays.length && !rem.commemorative.length) return "";
+  const lines = [
+    ...pendingBirthdays.slice(0, 5).map((b) =>
+      `<div class="reminder-summary-row"><span>🎂 <strong>${esc(b.name)}</strong> — aniversário ${esc(b.when)} (${esc(fmtDate(b.date).slice(0, 5))})${b.sellerName ? " · " + esc(b.sellerName) : ""}</span>
+      ${b.phone ? `<a class="btn btn-wa btn-sm" href="${esc(waLink(b.phone, birthdayMessageHtml(b)))}" target="_blank" rel="noopener">Parabenizar</a>` : ""}</div>`),
+    ...rem.commemorative.map((item) =>
+      `<div class="reminder-summary-row"><span>${item.key === "dia_das_maes" ? "🌷" : "🙏"} <strong>${esc(item.label)}</strong> — ${esc(item.when)} (${esc(fmtDate(item.date))})</span></div>`),
+  ];
+  const extra = pendingBirthdays.length > 5
+    ? `<p class="small muted" style="margin:8px 0 0">E mais ${plural(pendingBirthdays.length - 5, "aniversariante", "aniversariantes")} nos próximos 7 dias.</p>` : "";
+  return `<section class="card" style="margin-top:16px">
+    <h3>🎂 Aniversários e datas comemorativas</h3>
+    <p class="hint">Cliente lembrado no dia certo vira cliente que indica. Mensagem pronta, editável no WhatsApp antes de enviar.</p>
+    ${lines.join("")}${extra}
+    <button class="btn btn-royal btn-sm" style="margin-top:12px" data-action="tab" data-tab="retornos">Ver lembretes</button>
+  </section>`;
+}
 function viewRetornos() {
   const d = D(), fu = d.followUps || { overdue: [], today: [], next7: [], noDate: [] };
   const groups = [
@@ -3864,9 +3960,10 @@ function viewRetornos() {
     ["Próximos 7 dias", fu.next7, "badge-royal", "O que vem pela frente nesta semana."],
     ["Sem data de retorno", fu.noDate, "badge-gray", "Leads em aberto sem próximo contato agendado."]
   ];
+  const reminders = remindersHtml();
   if (!groups.some((g) => g[1].length))
-    return emptyState("Nenhum retorno pendente", canWrite() ? "Quando um lead tiver data de próximo contato, ele aparece aqui organizado por urgência. Agende o retorno no cadastro do lead." : "Quando um lead tiver data de próximo contato, ele aparece aqui organizado por urgência. O administrativo acompanha em leitura; quem agenda e faz os retornos são os vendedores.", "retornos", ctaTab("leads", "Ver os leads"));
-  return groups.map(([title, ids, badge, hint]) => `
+    return reminders + emptyState("Nenhum retorno pendente", canWrite() ? "Quando um lead tiver data de próximo contato, ele aparece aqui organizado por urgência. Agende o retorno no cadastro do lead." : "Quando um lead tiver data de próximo contato, ele aparece aqui organizado por urgência. O administrativo acompanha em leitura; quem agenda e faz os retornos são os vendedores.", "retornos", ctaTab("leads", "Ver os leads"));
+  return reminders + groups.map(([title, ids, badge, hint]) => `
     <h2 class="section-title">${esc(title)} <span class="badge ${badge}">${fmtNum(ids.length)}</span></h2>
     ${ids.length ? `<p class="muted small" style="margin:-4px 0 12px 18px">${esc(hint)}</p>
     <div class="grid grid-2">${pagedSlice("retornos-" + title, title, ids).map((id) => leadById(id)).filter(Boolean).map(followUpCardHtml).join("")}</div>${showMoreHtml("retornos-" + title, ids.length)}`
@@ -7309,6 +7406,12 @@ function bindScreen() {
           await post("/api/leads/" + id + "/followup", { action: "postpone", days: Number(el.dataset.days) });
           await refresh(true);
           toast("Retorno adiado por " + plural(Number(el.dataset.days), "dia", "dias") + ".");
+          break;
+        case "birthday-greeted":
+          el.disabled = true;
+          await post("/api/leads/" + id + "/birthday-greeted", {});
+          await refresh(true);
+          toast("Aniversário marcado como parabenizado. 🎂");
           break;
         case "lead-activities": leadActivitiesModal(id); break;
         case "edit-activity": activityFormModal((D().activities || []).find((a) => a.id === id)); break;

@@ -167,6 +167,76 @@ function shiftMonth(month, delta) {
   const d = new Date(Date.UTC(y, m - 1 + delta, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
+const daysBetween = (from, to) => Math.round(
+  (Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000);
+const isLeapYear = (year) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+/* Lembretes de relacionamento (pedido do Flavio, 2026-12-19):
+ * aniversário do cliente pertinho (hoje até 7 dias) e Dia das
+ * Mães/Pais. Quem nasceu em 29/02 é lembrado em 28/02 nos anos
+ * não bissextos. Datas civis (AAAA-MM-DD) no fuso do CRM
+ * (America/Sao_Paulo, mesmo horário de Belém). */
+function birthdayOccurrence(birthDate, year) {
+  if (!isDateStr(birthDate) || !Number.isInteger(year)) return null;
+  const month = birthDate.slice(5, 7);
+  let day = birthDate.slice(8, 10);
+  if (month === '02' && day === '29' && !isLeapYear(year)) day = '28';
+  return `${year}-${month}-${day}`;
+}
+function nextBirthday(birthDate, today) {
+  if (!isDateStr(birthDate) || !isDateStr(today)) return null;
+  const year = Number(today.slice(0, 4));
+  let date = birthdayOccurrence(birthDate, year);
+  if (date < today) date = birthdayOccurrence(birthDate, year + 1);
+  return { date, year: Number(date.slice(0, 4)), daysUntil: daysBetween(today, date) };
+}
+function secondSunday(year, month) {
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const offset = (7 - first.getUTCDay()) % 7;
+  return `${year}-${String(month).padStart(2, '0')}-${String(1 + offset + 7).padStart(2, '0')}`;
+}
+function commemorativeDates(year) {
+  return [
+    { key: 'dia_das_maes', label: 'Dia das Mães', date: secondSunday(year, 5) },
+    { key: 'dia_dos_pais', label: 'Dia dos Pais', date: secondSunday(year, 8) },
+  ];
+}
+const reminderWhenLabel = (daysUntil) => (daysUntil === 0 ? 'hoje'
+  : daysUntil === 1 ? 'amanhã' : `em ${daysUntil} dias`);
+/** Aniversariantes (hoje..+7) e datas comemorativas próximas de uma
+ *  lista de leads JÁ filtrada pela permissão de quem olha. Cliente
+ *  fechado perdido fica fora (relacionamento encerrado); fechado
+ *  ganho e etapas abertas entram. */
+function upcomingReminders(leads, today, sellerNameOf) {
+  const birthdays = [];
+  for (const lead of leads || []) {
+    if (!lead || lead.stage === 'fechado_perdido' || !isDateStr(lead.birthDate)) continue;
+    const next = nextBirthday(lead.birthDate, today);
+    if (!next || next.daysUntil < 0 || next.daysUntil > 7) continue;
+    const greeted = lead.birthdayGreetings
+      && typeof lead.birthdayGreetings === 'object'
+      ? lead.birthdayGreetings[String(next.year)] || null : null;
+    birthdays.push({
+      leadId: lead.id, name: lead.name, phone: lead.phone || '',
+      sellerId: lead.sellerId || null,
+      sellerName: sellerNameOf ? sellerNameOf(lead.sellerId) : '',
+      birthDate: lead.birthDate, date: next.date, year: next.year,
+      daysUntil: next.daysUntil, when: reminderWhenLabel(next.daysUntil),
+      greeted: greeted ? {
+        byUserId: greeted.byUserId || null, byName: greeted.byName || '',
+        at: greeted.at || null,
+      } : null,
+    });
+  }
+  birthdays.sort((a, b) => a.daysUntil - b.daysUntil
+    || String(a.name).localeCompare(String(b.name), 'pt-BR'));
+  const year = Number(today.slice(0, 4));
+  const commemorative = [...commemorativeDates(year), ...commemorativeDates(year + 1)]
+    .map((item) => ({ ...item, daysUntil: daysBetween(today, item.date) }))
+    .filter((item) => item.daysUntil >= 0 && item.daysUntil <= 7)
+    .map((item) => ({ ...item, when: reminderWhenLabel(item.daysUntil) }))
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+  return { today, birthdays, commemorative };
+}
 
 /* E-mail: domínio sem ponto duplo nem rótulo vazio (a@b..com fora),
  * rótulos alfanuméricos/hífen sem começar/terminar em hífen, TLD 2+. */
@@ -1261,6 +1331,7 @@ function newLead(body, user) {
     referredByName: '', referredByLeadId: null,
     stage: 'novo', sellerId: null, administradoraId: null, group: '', quota: '',
     nextContact: null, notes: '', originalSellerId: null, sellerHistory: [],
+    birthdayGreetings: {},
     createdAt: nowIso(), updatedAt: nowIso(),
   };
   applyLeadFields(lead, body, user, { creation: true });
@@ -3000,6 +3071,12 @@ function buildState(user, month) {
     next7: open.filter((l) => l.nextContact && l.nextContact > today && l.nextContact <= in7).map((l) => l.id),
     noDate: open.filter((l) => !l.nextContact).map((l) => l.id),
   };
+  /* Lembretes de aniversário/datas comemorativas: mesma visibilidade
+     dos leads (vendedor só a carteira dele; gestão e administrativo
+     veem todos, administrativo só lê). */
+  const sellerNameById = new Map(db.sellers.map((s) => [s.id, s.name]));
+  const reminders = upcomingReminders(leads, today,
+    (sellerId) => sellerNameById.get(sellerId) || '');
 
   return {
     user: publicUser(user),
@@ -3031,7 +3108,7 @@ function buildState(user, month) {
       pendingCount: pending.length, preCheckPending, funnel, recent,
       indicators,
     },
-    ranking, teamRanking, activityRankings, charts, referrals, followUps,
+    ranking, teamRanking, activityRankings, charts, referrals, followUps, reminders,
     publications: publicationsPayload(user, month),
     live: { celebrationSeq: db.celebrationSeq || 0 },
     reviewQueue: pending.map((s) => s.id),
@@ -3429,6 +3506,35 @@ route('POST', '/api/leads/:id/followup', (req, res, body, params) => {
   lead.updatedAt = nowIso();
   saveDb();
   return lead;
+});
+/* "Já parabenizei": marca o aniversário DESTE ciclo (ocorrência de
+   hoje até 7 dias) como parabenizado, com quem e quando. Repetir a
+   marcação no mesmo ano não duplica nem troca o registro original;
+   no ano seguinte o lembrete volta limpo. Administrativo só lê. */
+route('POST', '/api/leads/:id/birthday-greeted', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireNotAdministrativo(user);
+  const lead = findOr404(db.leads, params.id, 'Lead');
+  assertOwns(user, lead.sellerId);
+  if (!isDateStr(lead.birthDate)) {
+    throw bad('Este cliente ainda não tem data de nascimento cadastrada.');
+  }
+  const next = nextBirthday(lead.birthDate, todaySP());
+  if (!next || next.daysUntil > 7) {
+    throw bad('O aniversário deste cliente não está nos próximos 7 dias.');
+  }
+  if (!lead.birthdayGreetings || typeof lead.birthdayGreetings !== 'object'
+    || Array.isArray(lead.birthdayGreetings)) lead.birthdayGreetings = {};
+  const key = String(next.year);
+  if (!lead.birthdayGreetings[key]) {
+    lead.birthdayGreetings[key] = {
+      byUserId: user.id, byName: user.name, at: nowIso(),
+    };
+    lead.updatedAt = nowIso();
+    saveDb();
+    audit('lead.birthday_greeted', user, { leadId: lead.id, year: next.year });
+  }
+  return { ok: true, leadId: lead.id, year: next.year, greeted: lead.birthdayGreetings[key] };
 });
 
 // Ficha cadastral -----------------------------------------------------------
@@ -10291,6 +10397,15 @@ async function handle(req, res) {
   }
 }
 
+/* Importado pelos testes (require), o servidor NÃO sobe nem toca no
+   banco: só expõe as funções puras de data dos lembretes. Rodando
+   direto (node server.js), comportamento igual ao de sempre. */
+if (require.main !== module) {
+  module.exports = {
+    birthdayOccurrence, nextBirthday, secondSunday, commemorativeDates,
+    upcomingReminders,
+  };
+} else {
 loadDb();
 loadStaticAssets();
 const server = http.createServer((req, res) => {
@@ -10312,3 +10427,4 @@ server.headersTimeout = 66000;
 server.listen(PORT, HOST, () => {
   console.log(`CRM SS Capital Prime ouvindo em http://${HOST}:${server.address().port} (dados em ${DATA_DIR})`);
 });
+}

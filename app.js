@@ -192,15 +192,26 @@ function fitMoneyStyle(v, maxPx, insetPx, black) {
 }
 const NUM_FMT = new Intl.NumberFormat("pt-BR");
 const fmtNum = (v) => NUM_FMT.format(Number(v) || 0);
-const DATE_FMT = new Intl.DateTimeFormat("pt-BR");
 const DATE_SP_FMT = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" });
 const TIME_SP_FMT = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
 const MONTH_FMT = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" });
 const monthLabelCache = new Map();
 function fmtDate(iso) {
   if (!iso) return "—";
-  const d = new Date(String(iso).length <= 10 ? iso + "T12:00:00" : iso);
-  return isNaN(d) ? "—" : DATE_FMT.format(d);
+  const raw = String(iso);
+  /* Data pura (AAAA-MM-DD) é o dia civil em America/Sao_Paulo:
+     monta dd/mm/aaaa direto, sem o fuso do aparelho deslocar o dia.
+     Data-hora converte para São Paulo, igual ao fmtDateTime. */
+  const pure = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (pure) {
+    const check = new Date(Date.UTC(+pure[1], +pure[2] - 1, +pure[3]));
+    if (check.getUTCFullYear() !== +pure[1]
+      || check.getUTCMonth() !== +pure[2] - 1
+      || check.getUTCDate() !== +pure[3]) return "—";
+    return pure[3] + "/" + pure[2] + "/" + pure[1];
+  }
+  const d = new Date(raw);
+  return isNaN(d) ? "—" : DATE_SP_FMT.format(d);
 }
 function fmtDateTime(iso) {
   if (!iso) return "—";
@@ -221,7 +232,9 @@ const plural = (n, one, many) => fmtNum(n) + " " + (Number(n) === 1 ? one : many
 function fmtMoneyShort(v) {
   const n = Number(v) || 0, abs = Math.abs(n);
   const trim = (x) => x.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
-  if (abs >= 1e6) return "R$ " + trim(n / 1e6) + " mi";
+  /* Arredondou para 1.000 mil (ex.: 999.999): promove p/ mi. */
+  const milRounded = Math.round((n / 1e3) * 10) / 10;
+  if (abs >= 1e6 || Math.abs(milRounded) >= 1000) return "R$ " + trim(n / 1e6) + " mi";
   if (abs >= 1e5) return "R$ " + trim(n / 1e3) + " mil";
   return fmtMoney(n);
 }
@@ -275,27 +288,37 @@ const periodScopeLabel = (period, week) => period === "todos" ? "todos os perío
 const dueDateLabel = (inst, periodicity) => periodicity === "semanal" && inst.dueDate
   ? weekLabel(inst.dueDate)
   : monthLabel(inst.dueMonth || String(inst.dueDate || "").slice(0, 7));
-const initials = (name) => String(name || "?").trim().split(/\s+/).slice(0, 2).map((p) => p[0].toUpperCase()).join("") || "?";
+/* Iniciais sem quebrar com emoji: pega a 1ª letra/número de cada
+   parte (emoji/símbolo é pulado; nome só de emoji vira "?"). */
+const initials = (name) => String(name || "?").trim().split(/\s+/)
+  .map((part) => { const m = /[\p{L}\p{N}]/u.exec(part); return m ? m[0].toUpperCase() : ""; })
+  .filter(Boolean).slice(0, 2).join("") || "?";
 const onlyDigits = (v) => String(v || "").replace(/\D/g, "");
 
 /* Máscara de dinheiro brasileira ao digitar: 30000000 → 300.000,00 (dígitos são centavos). */
-function maskMoneyValue(digits) {
+function maskMoneyValue(digits, signed) {
+  const negative = !!signed && /^\s*-/.test(String(digits == null ? "" : digits));
   const d = onlyDigits(digits).replace(/^0+(?=\d)/, "").slice(0, 15);
-  if (!d) return "";
+  if (!d) return negative ? "-" : "";
   const cents = d.padStart(3, "0");
   const int = cents.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return int + "," + cents.slice(-2);
+  return (negative ? "-" : "") + int + "," + cents.slice(-2);
 }
 function parseMoney(str) {
   const d = onlyDigits(str);
-  return d ? parseInt(d, 10) / 100 : 0;
+  if (!d) return 0;
+  /* Sinal preservado: ajuste de comissão pode ser negativo. */
+  const value = parseInt(d, 10) / 100;
+  return /^\s*-/.test(String(str)) ? -value : value;
 }
 function moneyInputValue(v) {
   /* Zero de verdade (ex.: entrada zerada) mostra 0,00; campo vazio
-     (null/undefined/"") continua em branco — não vira zero nem null. */
+     (null/undefined/"") continua em branco — não vira zero nem null.
+     Negativo (ajuste/diferença) mostra o sinal, nunca vira positivo. */
   if (v === null || v === undefined || v === "") return "";
   const n = Number(v);
-  return Number.isFinite(n) ? maskMoneyValue(String(Math.round(n * 100))) : "";
+  return Number.isFinite(n)
+    ? (n < 0 ? "-" : "") + maskMoneyValue(String(Math.round(Math.abs(n) * 100))) : "";
 }
 function maskCpf(v) {
   const d = onlyDigits(v).slice(0, 11);
@@ -533,7 +556,32 @@ const SOUND_OFF_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" 
    broadcast ao vivo (essa aba já comemora localmente, sem duplicar). */
 const CRM_TAB_ID = (window.crypto && crypto.randomUUID)
   ? crypto.randomUUID() : "tab-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+/* Geração de sessão: sobe a cada login/logout. Resposta assíncrona
+   de uma geração velha (loadState, borderô, foto, TV) nunca repovoa
+   a sessão seguinte, e 401 de pedido velho não derruba quem entrou
+   depois no mesmo aparelho. */
+let sessionGeneration = 0;
+let localSessionEnded = false;
+function beginLocalSession(user) {
+  sessionGeneration++;
+  localSessionEnded = false;
+  S.user = user;
+}
+/* 401 centralizado: fora de login/primeiro acesso/bootstrap, qualquer
+   chamada (conferência, assembleia, ficha, documentos, borderô...)
+   encerra a sessão local uma única vez, sem loop. Pedido de geração
+   velha não encerra a sessão atual. */
+function handleUnauthorized(path, generation) {
+  const pathname = String(path || "").split("?")[0];
+  if (pathname === "/api/login" || pathname === "/api/setup"
+    || pathname === "/api/bootstrap") return false;
+  if (generation != null && generation !== sessionGeneration) return false;
+  if (!S.user && localSessionEnded) return false;
+  endLocalSession();
+  return true;
+}
 async function api(path, opts) {
+  const generation = sessionGeneration;
   let res;
   try {
     res = await fetch(path, Object.assign(
@@ -546,6 +594,7 @@ async function api(path, opts) {
   if (!res.ok) {
     const err = new Error((body && body.error) || "Não consegui concluir agora. Confira sua conexão e tente de novo.");
     err.status = res.status; err.missing = (body && body.missing) || null;
+    if (res.status === 401) err.sessionEnded = handleUnauthorized(path, generation);
     throw err;
   }
   return body;
@@ -954,6 +1003,7 @@ function celebrationHeroHtml(opts) {
 }
 /* Cartão de parabéns da comemoração (venda aprovada / venda de teste).
    kind: "sale" | "goal" (bateu meta) | "first" (assumiu o 1º lugar). */
+let activeCelebrationClose = null; /* fechamento normal da festa aberta */
 function celebrationCard(opts) {
   const kind = opts.kind || "sale";
   const titles = {
@@ -999,6 +1049,7 @@ function celebrationCard(opts) {
   const close = () => {
     if (closed) return;
     closed = true;
+    if (activeCelebrationClose === close) activeCelebrationClose = null;
     if (timer) clearTimeout(timer);
     if (pauseCapTimer) clearTimeout(pauseCapTimer);
     document.removeEventListener("keydown", onCelebrationKey, true);
@@ -1052,6 +1103,7 @@ function celebrationCard(opts) {
   overlay.addEventListener("focusin", () => { if (focusPauseArmed) pause(); });
   overlay.addEventListener("focusout", resume);
   document.addEventListener("keydown", onCelebrationKey, true);
+  activeCelebrationClose = close;
   arm();
   setTimeout(() => {
     closeBtn.focus({ preventScroll: true });
@@ -1119,17 +1171,32 @@ function saleCelebrationKind(before, after, sellerId) {
 const seenCelebrations = new Set();
 const celebrationQueue = [];
 let celebrationOpen = false;
+/* Festa velha demais não comemora: mesmo limite do replay de 2 min
+   do servidor. Vale p/ evento que chegou atrasado e p/ fila que
+   esperou atrás de outra festa/hover por minutos. */
+const CELEBRATION_MAX_AGE_MS = 2 * 60 * 1000;
+function celebrationEventTime(opts) {
+  const at = opts.at || opts.createdAt || null;
+  const parsed = at ? Date.parse(at) : NaN;
+  return Number.isFinite(parsed) ? parsed : (opts.enqueuedAt || Date.now());
+}
 function enqueueCelebration(opts) {
   if (opts.eventId != null) {
     if (seenCelebrations.has(opts.eventId)) return;
     seenCelebrations.add(opts.eventId);
     if (seenCelebrations.size > 100) seenCelebrations.delete(seenCelebrations.values().next().value);
   }
-  celebrationQueue.push(opts);
+  const stamped = { ...opts, enqueuedAt: Date.now() };
+  if (Date.now() - celebrationEventTime(stamped) > CELEBRATION_MAX_AGE_MS) return;
+  celebrationQueue.push(stamped);
   pumpCelebrationQueue();
 }
 function pumpCelebrationQueue() {
-  if (celebrationOpen || !celebrationQueue.length) return;
+  if (celebrationOpen) return;
+  while (celebrationQueue.length
+    && Date.now() - celebrationEventTime(celebrationQueue[0]) > CELEBRATION_MAX_AGE_MS)
+    celebrationQueue.shift(); /* descarta venda antiga, sem comemorar */
+  if (!celebrationQueue.length) return;
   const next = celebrationQueue.shift();
   celebrationOpen = true;
   celebrationCard({
@@ -1151,7 +1218,24 @@ function scheduleLiveRefresh() {
   liveRefreshPending = true;
   tryLiveRefresh();
 }
+/* Descritor do foco p/ restaurar após o refresh ao vivo: botão/link
+   focado não perde o lugar quando a tela redesenha atrás da festa. */
+function captureFocusDescriptor() {
+  const el = document.activeElement;
+  const app = $("#app");
+  if (!el || el === document.body || !app || !app.contains(el)) return null;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || "")) return null;
+  if (el.id) return "#" + CSS.escape(el.id);
+  const action = el.dataset && el.dataset.action;
+  if (!action) return null;
+  let selector = `[data-action="${CSS.escape(action)}"]`;
+  for (const key of ["tab", "id", "list", "period", "installment"])
+    if (el.dataset[key] != null)
+      selector += `[data-${key}="${CSS.escape(el.dataset[key])}"]`;
+  return selector;
+}
 function tryLiveRefresh() {
+  if (!S.user) { liveRefreshPending = false; return; }
   if (!liveRefreshPending || liveRefreshTimer) return;
   /* Campo focado segura o refresh mesmo durante a festa: o rascunho
      da grade sobrevive ao re-render, mas o foco de quem digita não
@@ -1166,8 +1250,21 @@ function tryLiveRefresh() {
   }
   liveRefreshPending = false;
   const y = window.scrollY;
+  const focusSelector = captureFocusDescriptor();
+  const generation = sessionGeneration;
   refresh(true)
-    .then(() => window.scrollTo(0, y))
+    .then(() => {
+      if (generation !== sessionGeneration || !S.user) return;
+      window.scrollTo(0, y);
+      /* Só restaura se o redesenho jogou o foco no corpo: se a
+         pessoa já focou outra coisa, não rouba de volta. */
+      if (focusSelector && (!document.activeElement
+          || document.activeElement === document.body)) {
+        const again = $(focusSelector);
+        if (again && typeof again.focus === "function")
+          again.focus({ preventScroll: true });
+      }
+    })
     .catch(() => { /* próxima festa/refresh manual recupera */ });
 }
 function scheduleLiveReconnect() {
@@ -1205,7 +1302,7 @@ function connectLive() {
       isTest: !!data.isTest, sellerName: data.sellerName,
       sellerId: data.sellerId || null, sellerPhoto: data.sellerPhoto || null,
       teamName: data.teamName, value: data.value, remote: true,
-      raceSound: data.raceSound, overtook: !!data.overtook,
+      raceSound: data.raceSound, overtook: !!data.overtook, at: data.at || null,
     });
     scheduleLiveRefresh(); /* dashboard/ranking/Corrida ao vivo */
   });
@@ -1227,14 +1324,29 @@ function connectLive() {
  * festa na fila, filtros e simulação do usuário anterior não
  * ficam visíveis nem herdados por quem sentar no aparelho. */
 function endLocalSession() {
+  if (localSessionEnded && !S.user) return; /* uma vez só, sem loop */
+  localSessionEnded = true;
+  sessionGeneration++; /* respostas em voo da sessão velha caducam */
+  loadStateSeq++;
   exitTvMode();
   disconnectLive(true);
+  liveRefreshPending = false;
+  if (liveRefreshTimer) { clearTimeout(liveRefreshTimer); liveRefreshTimer = null; }
+  /* Festa fecha pelo caminho normal: para fogos/som, remove
+     body.celebration-open e o listener de teclado, zera a fila —
+     a próxima venda após novo login comemora sem recarregar. */
+  celebrationQueue.length = 0;
+  if (activeCelebrationClose) activeCelebrationClose();
+  celebrationOpen = false;
   stopCelebrationSound();
+  if (stopActiveCelebrationFx) stopActiveCelebrationFx();
   const overlay = document.querySelector(".celebration-overlay");
   if (overlay) overlay.remove();
-  celebrationQueue.length = 0;
+  document.body.classList.remove("celebration-open");
   seenCelebrations.clear();
   liveSeq = null;
+  const toastRoot = $("#toast-root");
+  if (toastRoot) toastRoot.innerHTML = "";
   if (typeof closeModal === "function") closeModal(true, { skipHook: true });
   const printRoot = $("#print-root");
   if (printRoot) printRoot.innerHTML = "";
@@ -1253,9 +1365,14 @@ function endLocalSession() {
   S.simSeller = ""; S.simAdm = ""; S.simSegment = "imoveis"; S.simCode = "4";
   S.simCard = 350000; S.simSoldMonth = 350000; S.simSoldLinear = 0; S.simDate = todaySP();
   S.borderoError = ""; S.borderoOverride = "";
+  S.pubPeriod = "dia"; S.pubDetailSeller = ""; S.pubFormSeller = "";
+  S.pubFormDate = todaySP(); S.pubPauseSeller = ""; S.pubPauseDate = todaySP();
+  commissionDrafts.clear(); reviewDrafts.clear();
+  pubDrafts.clear(); pubPauseDrafts.clear(); repasseDrafts.clear();
   for (const key of Object.keys(listLimits)) delete listLimits[key];
   dataIndexCache = { data: null, index: null };
   invalidateBordero();
+  borderoFetchedAt = 0;
   renderAuth(false);
 }
 function disconnectLive(resetBackoff) {
@@ -1397,9 +1514,11 @@ function fmtBytes(bytes) {
   return (n / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " MB";
 }
 async function uploadDocument(leadId, category, blob, fileName) {
+  const generation = sessionGeneration;
+  const path = "/api/leads/" + encodeURIComponent(leadId) + "/documents";
   let res;
   try {
-    res = await fetch("/api/leads/" + encodeURIComponent(leadId) + "/documents", {
+    res = await fetch(path, {
       method: "POST",
       headers: {
         "Content-Type": blob.type || "application/octet-stream",
@@ -1416,6 +1535,7 @@ async function uploadDocument(leadId, category, blob, fileName) {
   if (!res.ok) {
     const err = new Error((body && body.error) || "Não consegui enviar o arquivo agora. Confira sua conexão e tente de novo.");
     err.status = res.status; err.missing = (body && body.missing) || null;
+    if (res.status === 401) err.sessionEnded = handleUnauthorized(path, generation);
     throw err;
   }
   return body;
@@ -1555,8 +1675,9 @@ function wireDocsPanel(root, leadId, opts) {
     const fresh = $("[data-docs-panel]", root);
     return !!(fresh && fresh.isConnected && fresh.dataset.docsPanel === String(leadId));
   };
-  const rerender = async () => {
+  const rerender = async (category, action) => {
     await loadState();
+    if (!S.user) return; /* sessão encerrou durante o envio */
     renderApp(); /* badges e alerta âmbar atrás do modal acompanham */
     /* Se o cliente trocou (ou o modal fechou/trocou) enquanto o
        envio terminava, o painel novo é de outro cliente: não
@@ -1565,7 +1686,9 @@ function wireDocsPanel(root, leadId, opts) {
     const fresh = $("[data-docs-panel]", root);
     fresh.innerHTML = docsPanelInnerHtml(leadId, opts);
     wireDocsPanel(root, leadId, opts);
-    if (opts.onChange) opts.onChange();
+    /* Quem hospeda o painel (conferência) atualiza checklist/ajudas
+       sabendo QUAL documento mexeu. */
+    if (opts.onChange) opts.onChange(category, action);
   };
   $$("[data-doc-upload-btn]", panel).forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1595,8 +1718,9 @@ function wireDocsPanel(root, leadId, opts) {
         toast(result.reopenedReview
           ? (cat ? cat.label : "Documento") + " substituído. A venda aprovada voltou para conferência do administrativo."
           : (cat ? cat.label : "Documento") + " fixado no cliente. ✓");
-        await rerender();
+        await rerender(category, "upload");
       } catch (e) {
+        if (e && e.sessionEnded) return;
         toast(userErrorMessage(e), true);
         /* Só restaura o rótulo se ele ainda é o painel deste cliente. */
         if (label && label.isConnected && panelStillCurrent()) {
@@ -1624,11 +1748,14 @@ function wireDocsPanel(root, leadId, opts) {
         return;
       }
       btn.disabled = true; btn.textContent = "Excluindo…";
+      const deletedCategory = (docsOfLead(leadId)
+        .find((doc) => String(doc.id) === String(btn.dataset.docDelete)) || {}).category || null;
       try {
         await del("/api/documents/" + encodeURIComponent(btn.dataset.docDelete));
         toast((btn.dataset.docLabel || "Documento") + " excluído.");
-        await rerender();
+        await rerender(deletedCategory, "delete");
       } catch (e) {
+        if (e && e.sessionEnded) return;
         toast(userErrorMessage(e), true);
         if (btn.isConnected && panelStillCurrent()) {
           btn.disabled = false; btn.dataset.confirming = ""; btn.textContent = "Excluir";
@@ -1724,8 +1851,9 @@ function wireDocsPanel(root, leadId, opts) {
           if (!blob.size) throw new Error("A gravação ficou vazia. Grave novamente.");
           await uploadDocument(leadId, "pre_checagem", blob, "pre-checagem-gravada." + ext);
           toast("Áudio da pré-checagem gravado e fixado. Alerta encerrado. ✓");
-          await rerender();
+          await rerender("pre_checagem", "record");
         } catch (e) {
+          if (e && e.sessionEnded) return;
           toast(userErrorMessage(e), true);
           if (recordBtn.isConnected && panelStillCurrent()) {
             recordBtn.disabled = false; recordBtn.textContent = "● Gravar áudio";
@@ -1778,11 +1906,12 @@ async function boot() {
     if (b.companyName) S.companyName = b.companyName;
     if (b.needsSetup) return renderAuth(true, b.setupTokenRequired);
     if (!b.user) return renderAuth(false);
-    S.user = b.user;
+    beginLocalSession(b.user);
     await loadState();
     renderApp();
     connectLive();
   } catch (e) {
+    if (e && e.sessionEnded) return; /* 401 já voltou p/ o login */
     $("#app").innerHTML = `<div class="wrap auth-wrap"><div class="auth-shell">${bannerHtml(null)}
       <div class="auth-card"><h2>Não foi possível carregar</h2>
       <div class="error-box" role="alert">${esc(userErrorMessage(e))}</div>
@@ -1794,8 +1923,14 @@ async function boot() {
 let loadStateSeq = 0;
 async function loadState() {
   const seq = ++loadStateSeq;
+  const generation = sessionGeneration;
+  const userId = S.user ? S.user.id : null;
   const data = await api("/api/state?month=" + encodeURIComponent(S.month));
   if (seq !== loadStateSeq) return; /* resposta velha: descarta */
+  /* Logout/login de outra pessoa durante a chamada: a resposta da
+     sessão velha não repovoa a sessão seguinte. */
+  if (generation !== sessionGeneration) return;
+  if (userId && (!S.user || S.user.id !== userId)) return;
   S.data = data;
   if (S.data.user) S.user = S.data.user;
   /* Cursor da comemoração ao vivo: só festa depois daqui (atualizar a
@@ -1856,6 +1991,8 @@ function renderAuth(isSetup, setupTokenRequired) {
      nada digitado por um usuário aparece para o próximo. */
   commissionDrafts.clear();
   reviewDrafts.clear();
+  pubDrafts.clear(); pubPauseDrafts.clear(); repasseDrafts.clear();
+  S.borderoOverride = "";
   /* Primeiro acesso é sem token por padrão (decisão do Flavio,
      2026-12-13); o campo só aparece quando o servidor avisa que a
      trava opcional CRM_SETUP_TOKEN está ligada. */
@@ -1921,7 +2058,7 @@ function renderAuth(isSetup, setupTokenRequired) {
     if (showSetupToken) payload.setupToken = $("#auth-setup-token").value.trim();
     try {
       const r = await post(isSetup ? "/api/setup" : "/api/login", payload);
-      S.user = r.user;
+      beginLocalSession(r.user);
       await loadState();
       renderApp();
       connectLive();
@@ -2626,15 +2763,22 @@ function tvArmRotation() {
 }
 async function tvRefreshData() {
   if (!tvMode || !S.user) return;
+  const generation = sessionGeneration;
+  const userId = S.user.id;
   const previousMonth = S.month;
   try {
     await post("/api/tv/keepalive", {}); /* sessão viva enquanto a TV está ligada */
+    if (!tvMode || generation !== sessionGeneration
+      || !S.user || S.user.id !== userId) return;
     const current = todaySP().slice(0, 7);
     if (S.month !== current) S.month = current; /* virou o mês: TV acompanha */
     await loadState();
+    if (!tvMode || generation !== sessionGeneration
+      || !S.user || S.user.id !== userId || !S.data) return;
     renderTvSlide();
   } catch (e) {
-    S.month = previousMonth; /* falha não dessincroniza mês x dados na tela */
+    if (generation === sessionGeneration && S.user && S.user.id === userId)
+      S.month = previousMonth; /* falha não dessincroniza mês x dados na tela */
     if (e && e.status === 401) { endLocalSession(); }
     /* sem rede por um instante: mantém o último slide e tenta no próximo ciclo */
   }
@@ -2693,6 +2837,8 @@ function onTvVisibility() {
 async function enterTvMode() {
   if (tvMode || tvEntering || !S.user || !S.data) return;
   tvEntering = true; /* antes de qualquer await: duplo clique não entra 2x */
+  const generation = sessionGeneration;
+  const userId = S.user.id;
   try {
   unlockCelebrationSound(); /* clique de entrada destrava aplausos/fogos */
   const previousMonth = S.month;
@@ -2700,9 +2846,14 @@ async function enterTvMode() {
   try {
     await loadState();
   } catch (e) {
-    S.month = previousMonth; /* mês volta a combinar com os dados na tela */
+    if (generation === sessionGeneration && S.user && S.user.id === userId)
+      S.month = previousMonth; /* mês volta a combinar com os dados na tela */
     throw e;
   }
+  /* Logout/401 ou troca de usuário durante a carga: não abre a TV
+     com dados da sessão anterior por cima do login. */
+  if (generation !== sessionGeneration || !S.user || S.user.id !== userId || !S.data)
+    return;
   tvMode = true;
   tvSlide = 0;
   tvLastSlideHtml = null;
@@ -2750,14 +2901,22 @@ async function enterTvMode() {
   renderTvSlide();
   tvArmRotation();
   tvRefreshTimer = setInterval(tvRefreshData, TV_REFRESH_MS);
-  tvClockTimer = setInterval(() => {
-    const clock = document.querySelector(".tv-clock");
-    const clockText = tvClockText();
-    if (clock && clock.textContent !== clockText) clock.textContent = clockText;
-    const date = document.querySelector(".tv-date");
-    const dateText = tvDateText();
-    if (date && date.textContent !== dateText) date.textContent = dateText;
-  }, 20000);
+  /* Relógio alinhado ao minuto: acorda logo após a virada, sem
+     ficar até 20 s atrasado em relação à hora real. */
+  const armTvClock = () => {
+    const now = Date.now();
+    tvClockTimer = setTimeout(() => {
+      if (!tvMode) return;
+      const clock = document.querySelector(".tv-clock");
+      const clockText = tvClockText();
+      if (clock && clock.textContent !== clockText) clock.textContent = clockText;
+      const date = document.querySelector(".tv-date");
+      const dateText = tvDateText();
+      if (date && date.textContent !== dateText) date.textContent = dateText;
+      armTvClock();
+    }, 60000 - (now % 60000) + 60);
+  };
+  armTvClock();
   tvRequestWakeLock();
   try {
     if (overlay.requestFullscreen) {
@@ -2765,6 +2924,15 @@ async function enterTvMode() {
       tvFullscreen = !!document.fullscreenElement;
     }
   } catch (e) { tvFullscreen = false; /* sem tela cheia do navegador: overlay já cobre tudo */ }
+  if (!tvMode || generation !== sessionGeneration
+      || !S.user || S.user.id !== userId || !overlay.isConnected) {
+    /* Sessão encerrou durante a tela cheia: não deixa fullscreen
+       órfão por cima do login. */
+    if (document.fullscreenElement) {
+      try { document.exitFullscreen(); } catch (e) { /* já saiu */ }
+    }
+    return;
+  }
   const exitBtn = overlay.querySelector("[data-tv-exit]");
   if (exitBtn && tvMode && exitBtn.isConnected) exitBtn.focus({ preventScroll: true });
   } finally {
@@ -2776,7 +2944,7 @@ function exitTvMode() {
   tvMode = false;
   if (tvRotateTimer) { clearTimeout(tvRotateTimer); tvRotateTimer = null; }
   if (tvRefreshTimer) { clearInterval(tvRefreshTimer); tvRefreshTimer = null; }
-  if (tvClockTimer) { clearInterval(tvClockTimer); tvClockTimer = null; }
+  if (tvClockTimer) { clearTimeout(tvClockTimer); tvClockTimer = null; }
   document.removeEventListener("keydown", onTvKeydown, true);
   document.removeEventListener("fullscreenchange", onTvFullscreenChange);
   document.removeEventListener("visibilitychange", onTvVisibility);
@@ -2833,6 +3001,81 @@ const pubData = () => (D() && D().publications) || {
 const pubSummaryOf = (sellerId) => pubData().summary.find((r) => r.sellerId === sellerId) || null;
 const pubEntryOf = (sellerId, date) => pubData().entries
   .find((e) => e.sellerId === sellerId && e.date === date) || null;
+/* Rascunhos de Publicações em memória, no padrão da grade de
+   publicações: números por canal + links por vendedor+data e motivo
+   da pausa por vendedor+data sobrevivem a troca de aba, de
+   vendedor/data e a re-render (festa/refresh). Somem ao salvar,
+   ao voltar ao valor já lançado, ao sair ou recarregar a página. */
+const pubDrafts = new Map();
+const pubPauseDrafts = new Map();
+const pubDraftKey = (sellerId, date) => String(sellerId || "") + "|" + String(date || "");
+function pubSavedValues(sellerId, date) {
+  const existing = pubEntryOf(sellerId, date);
+  const channels = {};
+  for (const [id] of PUB_CHANNELS)
+    channels[id] = existing ? String((existing.channels || {})[id] || 0) : "";
+  return { channels, links: existing ? (existing.links || []).join("\n") : "" };
+}
+function pubDraftEqualsSaved(draft, sellerId, date) {
+  if (!draft) return true;
+  const saved = pubSavedValues(sellerId, date);
+  if (String(draft.links || "") !== saved.links) return false;
+  return PUB_CHANNELS.every(([id]) =>
+    String(draft.channels[id] == null ? "" : draft.channels[id]) === saved.channels[id]);
+}
+function pubDraftFor(sellerId, date) {
+  const key = pubDraftKey(sellerId, date);
+  const draft = pubDrafts.get(key) || null;
+  if (draft && pubDraftEqualsSaved(draft, sellerId, date)) {
+    pubDrafts.delete(key);
+    return null;
+  }
+  return draft;
+}
+function capturePubDraft(sellerId, date) {
+  const form = $("#pub-form");
+  if (!form || !sellerId || !date) return;
+  const channels = {};
+  for (const [id] of PUB_CHANNELS) {
+    const input = $("#pub-" + id, form);
+    channels[id] = input ? input.value : "";
+  }
+  const linksEl = $("#pub-links", form);
+  const draft = { channels, links: linksEl ? linksEl.value : "" };
+  const key = pubDraftKey(sellerId, date);
+  if (pubDraftEqualsSaved(draft, sellerId, date)) pubDrafts.delete(key);
+  else pubDrafts.set(key, draft);
+}
+function capturePubPauseDraft(sellerId, date) {
+  const input = $("#pub-pause-reason");
+  if (!input || !sellerId || !date) return;
+  const key = pubDraftKey(sellerId, date);
+  if (input.value) pubPauseDrafts.set(key, input.value);
+  else pubPauseDrafts.delete(key);
+}
+/* Meta do dia do formulário: hoje e histórico recente vêm do estado;
+   campo do servidor (goalsByDate, 367 dias)
+   é aceito se um dia vier. Dia antigo fora do histórico: null —
+   nunca inventar 50 e induzir lançamento errado. */
+function pubGoalForDate(pub, sum, sellerId, date, today, dayRow) {
+  const num = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
+  if (date === today && sum) return num(sum.todayGoal);
+  if (dayRow) return num(dayRow.goal);
+  const candidates = [
+    sum && sum.goalsByDate ? sum.goalsByDate[date] : null,
+    pub && pub.goalByDate && pub.goalByDate[sellerId]
+      ? pub.goalByDate[sellerId][date] : null,
+    sum && sum.selectedDate === date ? sum.selectedDateGoal : null,
+    sum && sum.formDate === date ? sum.formGoal : null,
+    pub && pub.selectedGoal && pub.selectedGoal.sellerId === sellerId
+      && pub.selectedGoal.date === date ? pub.selectedGoal.goal : null,
+  ];
+  for (const candidate of candidates) {
+    const goal = num(candidate);
+    if (goal !== null) return goal;
+  }
+  return null;
+}
 function pubChartHtml() {
   const pub = pubData();
   const period = ["dia", "semana", "mes"].includes(S.pubPeriod) ? S.pubPeriod : "dia";
@@ -2953,20 +3196,28 @@ function viewPublicacoes() {
     const sum = pubSummaryOf(formSellerId);
     const existing = pubEntryOf(formSellerId, formDate);
     const dayRow = sum && (sum.history || []).find((r) => r.date === formDate);
-    const goal = formDate === today && sum ? sum.todayGoal
-      : dayRow ? dayRow.goal : (pub.dailyGoal || 50);
-    const done = existing ? existing.total : 0;
+    const goal = pubGoalForDate(pub, sum, formSellerId, formDate, today, dayRow);
+    const draft = pubDraftFor(formSellerId, formDate);
+    const done = draft
+      ? PUB_CHANNELS.reduce((total, [id]) =>
+          total + Math.max(0, Math.round(Number(draft.channels[id]) || 0)), 0)
+      : existing ? existing.total : 0;
+    const dailyGoal = pub.dailyGoal || 50;
     formHtml = `<section class="card pub-form-card">
       <h3>${existing ? "Corrigir lançamento" : "Lançar publicações do dia"}</h3>
       <p class="hint">No fim do dia, preencha quantas publicações fez em cada canal e salve. Fica guardado no CRM com data, hora e nome — e o que faltar acumula para o próximo dia útil.</p>
-      <div class="pub-goal" role="status">
+      <div class="pub-goal" role="status" data-pub-goal="${goal == null ? "" : goal}">
         <span>${formDate === today ? "Sua meta de hoje" : "Meta de " + esc(fmtDate(formDate))}</span>
-        <strong>${fmtNum(goal)} publicações</strong>
-        <small id="pub-goal-note">${existing
-          ? `Já lançado: ${fmtNum(done)} de ${fmtNum(goal)}${goal - done > 0 ? ` · faltaram ${fmtNum(goal - done)}` : " · meta batida"}`
-          : sum && sum.balanceBeforeToday > 0 && formDate === today
-            ? `50 do dia + ${fmtNum(sum.balanceBeforeToday)} de saldo devedor`
-            : "50 publicações divididas entre os canais"}</small>
+        <strong>${goal == null ? "Meta não informada para este dia" : fmtNum(goal) + " publicações"}</strong>
+        <small id="pub-goal-note">${goal == null
+          ? `${existing ? `Já lançado: ${fmtNum(existing.total)}. ` : ""}${sum && sum.startDate && formDate < sum.startDate
+              ? `Dia anterior ao início da contagem (${esc(fmtDate(sum.startDate))}): lance os números reais daquele dia e o servidor recalcula meta e saldo ao salvar.`
+              : "Dia fora do histórico recente: lance os números reais daquele dia e o servidor recalcula meta e saldo ao salvar."}`
+          : existing
+            ? `Já lançado: ${fmtNum(existing.total)} de ${fmtNum(goal)}${goal - existing.total > 0 ? ` · faltaram ${fmtNum(goal - existing.total)}` : " · meta batida"}`
+            : sum && sum.balanceBeforeToday > 0 && formDate === today
+              ? `${fmtNum(dailyGoal)} do dia + ${fmtNum(sum.balanceBeforeToday)} de saldo devedor`
+              : `${fmtNum(dailyGoal)} publicações divididas entre os canais`}</small>
       </div>
       <form id="pub-form" novalidate>
         <div class="form-grid">
@@ -2975,15 +3226,15 @@ function viewPublicacoes() {
             { id: "pub-date", help: formDate < today ? "Dia anterior: o lançamento entra marcado como atrasado." : "" })}
           ${PUB_CHANNELS.map(([id, label, color]) => field(label,
             `<input id="pub-${id}" name="pub-${id}" data-pub-channel="${id}" type="number" inputmode="numeric" min="0" max="1000" step="1"
-              value="${existing ? fmtNum((existing.channels || {})[id] || 0).replace(/\./g, "") : ""}" placeholder="0">`,
+              value="${esc(draft ? draft.channels[id] : existing ? String((existing.channels || {})[id] || 0) : "")}" placeholder="0">`,
             { id: "pub-" + id, className: "pub-channel-field" })).join("")}
           ${field("Links das publicações (opcional)",
-            `<textarea id="pub-links" name="pub-links" placeholder="Cole um link por linha. Link repetido no mesmo dia não conta duas vezes.">${esc(existing ? (existing.links || []).join("\n") : "")}</textarea>`,
+            `<textarea id="pub-links" name="pub-links" placeholder="Cole um link por linha. Link repetido no mesmo dia não conta duas vezes.">${esc(draft ? draft.links : existing ? (existing.links || []).join("\n") : "")}</textarea>`,
             { id: "pub-links", full: true })}
         </div>
         <div class="pub-form-foot">
-          <p class="pub-live-total" role="status">Total lançado: <strong id="pub-total">${fmtNum(done)}</strong> de ${fmtNum(goal)}
-          <span id="pub-live-note" class="muted">${goal - done > 0 ? `· faltam ${fmtNum(goal - done)}` : "· meta batida"}</span></p>
+          <p class="pub-live-total" role="status">Total lançado: <strong id="pub-total">${fmtNum(done)}</strong>${goal == null ? "" : " de " + fmtNum(goal)}
+          <span id="pub-live-note" class="muted">${goal == null ? "· confira os números reais do dia" : goal - done > 0 ? `· faltam ${fmtNum(goal - done)}` : "· meta batida"}</span></p>
           <button type="submit" class="btn btn-gold" id="pub-save">${existing ? "Salvar correção" : "Salvar publicações"}</button>
         </div>
         <div id="pub-form-error" style="margin-top:12px"></div>
@@ -3011,7 +3262,9 @@ function viewPublicacoes() {
         ${field("Vendedor", `<select id="pub-pause-seller" name="pub-pause-seller">${sellerOptions(
           activeSellers.some((s) => s.id === S.pubPauseSeller) ? S.pubPauseSeller : activeSellers[0].id, "", true)}</select>`, { id: "pub-pause-seller" })}
         ${field("Data da pausa", `<input id="pub-pause-date" name="pub-pause-date" type="date" value="${esc(S.pubPauseDate || today)}">`, { id: "pub-pause-date" })}
-        ${field("Motivo", `<input id="pub-pause-reason" name="pub-pause-reason" placeholder="Ex.: folga, férias, atestado">`, { id: "pub-pause-reason", full: true })}
+        ${field("Motivo", `<input id="pub-pause-reason" name="pub-pause-reason" placeholder="Ex.: folga, férias, atestado" value="${esc(pubPauseDrafts.get(pubDraftKey(
+          activeSellers.some((s) => s.id === S.pubPauseSeller) ? S.pubPauseSeller : activeSellers[0].id,
+          S.pubPauseDate || today)) || "")}">`, { id: "pub-pause-reason", full: true })}
       </div>
       <div class="pub-form-foot"><span></span><button type="submit" class="btn btn-royal">Pausar este dia</button></div>
       <div id="pub-pause-error" style="margin-top:12px"></div></form>
@@ -3209,9 +3462,10 @@ function closeModal(keepReturnFocus, opts) {
   if (hook && !(opts && opts.skipHook)) hook();
 }
 function bindMasks(root) {
-  $$("input[data-mask=money]", root).forEach((inp) => {
+  $$("input[data-mask=money], input[data-mask=money-signed]", root).forEach((inp) => {
     inp.setAttribute("inputmode", "numeric");
-    inp.addEventListener("input", () => { inp.value = maskMoneyValue(inp.value); });
+    const signed = inp.dataset.mask === "money-signed";
+    inp.addEventListener("input", () => { inp.value = maskMoneyValue(inp.value, signed); });
     inp.addEventListener("focus", () => inp.select());
   });
   $$("input[data-mask=cpf]", root).forEach((inp) => {
@@ -3230,7 +3484,7 @@ function field(label, inner, opts) {
     ${opts.help ? `<span class="help"${opts.helpId ? ` id="${esc(opts.helpId)}"` : ""}>${esc(opts.help)}</span>` : ""}</div>`;
 }
 const textIn = (id, val, ph, extra) => `<input id="${id}" name="${id}" value="${esc(val || "")}" placeholder="${esc(ph || "")}" ${extra || ""}>`;
-const moneyIn = (id, val) => `<input id="${id}" name="${id}" data-mask="money" value="${esc(moneyInputValue(val))}" placeholder="0,00" autocomplete="off">`;
+const moneyIn = (id, val, opts) => `<input id="${id}" name="${id}" data-mask="money${opts && opts.signed ? "-signed" : ""}" value="${esc(moneyInputValue(val))}" placeholder="0,00" autocomplete="off">`;
 const dateIn = (id, val) => `<input id="${id}" name="${id}" type="date" value="${esc(val ? String(val).slice(0, 10) : "")}">`;
 const selectIn = (id, options) => `<select id="${id}" name="${id}">${options}</select>`;
 function formErrorHtml(e) {
@@ -3298,14 +3552,15 @@ function confirmModal(title, text, confirmLabel, onConfirm, opts) {
   });
 }
 /* Foto/logo: reduz no navegador e guarda como data URL pequeno. */
-function readPhotoFile(file, cb) {
+function readPhotoFile(file, cb, isCurrent) {
+  const stillCurrent = () => !isCurrent || isCurrent();
   if (!file) return cb(null);
   if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-    toast("Foto inválida. Envie uma imagem JPG, PNG ou WebP.", true);
+    if (stillCurrent()) toast("Foto inválida. Envie uma imagem JPG, PNG ou WebP.", true);
     return cb(null);
   }
   if (file.size > 15 * 1024 * 1024) {
-    toast("Foto muito grande. Escolha uma imagem de até 15 MB.", true);
+    if (stillCurrent()) toast("Foto muito grande. Escolha uma imagem de até 15 MB.", true);
     return cb(null);
   }
   const reader = new FileReader();
@@ -3322,10 +3577,10 @@ function readPhotoFile(file, cb) {
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       cb(canvas.toDataURL("image/jpeg", 0.85));
     };
-    img.onerror = () => { toast("Não consegui ler essa imagem. Tente outra foto.", true); cb(null); };
+    img.onerror = () => { if (stillCurrent()) toast("Não consegui ler essa imagem. Tente outra foto.", true); cb(null); };
     img.src = reader.result;
   };
-  reader.onerror = () => { toast("Não consegui ler essa imagem. Tente outra foto.", true); cb(null); };
+  reader.onerror = () => { if (stillCurrent()) toast("Não consegui ler essa imagem. Tente outra foto.", true); cb(null); };
   reader.readAsDataURL(file);
 }
 
@@ -4000,6 +4255,36 @@ function viewAdministrativo() {
    checklist, código, assembleia e motivo voltam como estavam ao
    fechar a ficha. Abrir a conferência pela fila começa do zero. */
 const reviewDrafts = new Map();
+/* Fotografia dos documentos fixados (categoria -> id): se um
+   documento é trocado/excluído depois de marcado como conferido
+   (no modal ou na ficha), o item correspondente desmarca — aprovar
+   nunca declara conferido documento que mudou depois. */
+function docFingerprint(leadId) {
+  const out = {};
+  for (const cat of DOC_CATEGORIES) {
+    const doc = leadId ? docOf(leadId, cat.key) : null;
+    out[cat.key] = doc ? String(doc.id) + "|" + String(doc.uploadedAt || "") : "";
+  }
+  return out;
+}
+function reviewItemsHtml(sale) {
+  const hasAudio = !!(sale.leadId && docOf(sale.leadId, "pre_checagem"));
+  const hasReceipt = !!(sale.leadId && docOf(sale.leadId, "comprovante_pagamento"));
+  const missingDocs = sale.leadId ? missingRequiredDocs(sale.leadId) : [];
+  return [
+    ["docs", "Documentação conferida (obrigatório p/ aprovar)",
+      missingDocs.length
+        ? "Faltando fixar: " + missingDocs.map((c) => c.label.toLowerCase()).join(", ") + ". Sem a documentação obrigatória completa não aprova."
+        : "Os 4 documentos obrigatórios estão fixados abaixo. Abra e confira um a um."],
+    ["payment", "Pagamento conferido (obrigatório p/ aprovar)", "O pagamento combinado foi realmente feito."],
+    ["receipt", "Comprovante de pagamento conferido (obrigatório p/ aprovar)",
+      hasReceipt ? "Comprovante fixado abaixo: abra e confira se está legível."
+        : "Comprovante ainda não fixado: sem ele não aprova."],
+    ["preCheck", "Pré-checagem (áudio fixado no cliente)",
+      hasAudio ? "Áudio fixado abaixo: ouça para conferir."
+        : "Áudio ainda não fixado. Dá para aprovar sem ele, mas o alerta âmbar continua até ser fixado (costuma chegar 2 a 4 dias depois do contrato)."]
+  ];
+}
 function reopenReviewAfterFicha(saleId) {
   const sale = saleById(saleId);
   if (!sale || sale.status !== "aguardando") {
@@ -4015,21 +4300,21 @@ function reviewModal(sale, opts) {
   if (!opts.restoreDraft) reviewDrafts.delete(sale.id);
   const lead = leadById(sale.leadId);
   const hasAudio = !!(sale.leadId && docOf(sale.leadId, "pre_checagem"));
-  const hasReceipt = !!(sale.leadId && docOf(sale.leadId, "comprovante_pagamento"));
-  const missingDocs = sale.leadId ? missingRequiredDocs(sale.leadId) : [];
-  const items = [
-    ["docs", "Documentação conferida (obrigatório p/ aprovar)",
-      missingDocs.length
-        ? "Faltando fixar: " + missingDocs.map((c) => c.label.toLowerCase()).join(", ") + ". Sem a documentação obrigatória completa não aprova."
-        : "Os 4 documentos obrigatórios estão fixados abaixo. Abra e confira um a um."],
-    ["payment", "Pagamento conferido (obrigatório p/ aprovar)", "O pagamento combinado foi realmente feito."],
-    ["receipt", "Comprovante de pagamento conferido (obrigatório p/ aprovar)",
-      hasReceipt ? "Comprovante fixado abaixo: abra e confira se está legível."
-        : "Comprovante ainda não fixado: sem ele não aprova."],
-    ["preCheck", "Pré-checagem (áudio fixado no cliente)",
-      hasAudio ? "Áudio fixado abaixo: ouça para conferir."
-        : "Áudio ainda não fixado. Dá para aprovar sem ele, mas o alerta âmbar continua até ser fixado (costuma chegar 2 a 4 dias depois do contrato)."]
-  ];
+  const items = reviewItemsHtml(sale);
+  /* Rascunho restaurado (volta da ficha): item marcado só volta
+     marcado se o documento conferido continua o mesmo. */
+  const draftChecklist = (() => {
+    const base = draft && draft.checklist ? { ...draft.checklist } : {};
+    if (!draft || !sale.leadId) return base;
+    const now = docFingerprint(sale.leadId);
+    const before = draft.docFingerprint || {};
+    const requiredChanged = DOC_CATEGORIES.some((cat) =>
+      cat.required && before[cat.key] !== now[cat.key]);
+    if (requiredChanged || missingRequiredDocs(sale.leadId).length) base.docs = false;
+    if (before.comprovante_pagamento !== now.comprovante_pagamento
+      || !docOf(sale.leadId, "comprovante_pagamento")) base.receipt = false;
+    return base;
+  })();
   const root = openModal("Conferir venda", (lead ? lead.name : "Cliente") + " · " + fmtMoney(sale.value) + " · vendedor " + sellerName(sale.sellerId),
     `<div class="review-detail"><dl class="kv" style="margin-top:0">
       <div><dt>Segmento</dt><dd>${esc(SEGMENTS[sale.segment] || sale.segment || "—")}</dd></div>
@@ -4041,7 +4326,7 @@ function reviewModal(sale, opts) {
       <div><dt>Lance embutido</dt><dd>${sale.bidPercent ? fmtPct(sale.bidPercent) + " · " + fmtMoney(sale.bidValue) : "—"}</dd></div>
       <div><dt>Entrada</dt><dd>${sale.entryValue == null ? "—" : fmtMoney(sale.entryValue)}</dd></div>
       <div><dt>Parcelas</dt><dd>${fmtMoney(sale.installmentOriginal)} → ${fmtMoney(sale.installmentReduced)}</dd></div>
-      <div><dt>Pré-checagem</dt><dd>${sale.preCheckPending ? "Pendente (alerta ativo)" : "Áudio fixado"}</dd></div>
+      <div><dt>Pré-checagem</dt><dd id="rv-precheck-status">${hasAudio ? "Áudio fixado" : "Pendente (alerta ativo)"}</dd></div>
     </dl>
     ${sale.leadId ? `<div class="record-actions" style="margin-top:12px">
       <button type="button" class="btn btn-royal btn-sm" id="rv-ficha">Abrir ficha cadastral</button>
@@ -4061,7 +4346,7 @@ function reviewModal(sale, opts) {
       <div class="form-section" style="margin-top:18px">Lista de conferência</div>
       <div class="checklist">
         ${items.map(([key, label, help]) => `<label class="check-line">
-          <input type="checkbox" id="rv-${key}"${key === "preCheck" ? (hasAudio ? " checked disabled" : " disabled") : draft && draft.checklist && draft.checklist[key] ? " checked" : ""}><span><strong>${esc(label)}</strong><small>${esc(help)}</small></span></label>`).join("")}
+          <input type="checkbox" id="rv-${key}"${key === "preCheck" ? (hasAudio ? " checked disabled" : " disabled") : draftChecklist[key] ? " checked" : ""}><span><strong>${esc(label)}</strong><small data-review-help="${key}">${esc(help)}</small></span></label>`).join("")}
       </div>
       ${field("Motivo da devolução (obrigatório ao devolver)", `<textarea id="rv-reason" placeholder="Ex.: falta o comprovante de renda; corrigir o valor da entrada…">${esc(draft ? draft.reason : "")}</textarea>`, { id: "rv-reason", full: true })}
       <div id="form-error" style="margin-top:14px"></div>
@@ -4074,6 +4359,42 @@ function reviewModal(sale, opts) {
     docs: $("#rv-docs", root).checked, preCheck: $("#rv-preCheck", root).checked,
     payment: $("#rv-payment", root).checked, receipt: $("#rv-receipt", root).checked
   });
+  /* Documento mexeu no modal (enviar/gravar/excluir): checklist e
+     textos de ajuda acompanham na hora, preservando o marcado dos
+     itens não afetados; o item do documento trocado/excluído
+     desmarca p/ conferir de novo. */
+  let reviewDocBaseline = docFingerprint(sale.leadId);
+  const syncReviewChecklist = (category) => {
+    const freshSale = saleById(sale.id) || sale;
+    for (const [key, , help] of reviewItemsHtml(freshSale)) {
+      const helpEl = $(`[data-review-help="${key}"]`, root);
+      if (helpEl) helpEl.textContent = help;
+    }
+    const audioNow = !!(sale.leadId && docOf(sale.leadId, "pre_checagem"));
+    const preCheckEl = $("#rv-preCheck", root);
+    if (preCheckEl) { preCheckEl.checked = audioNow; preCheckEl.disabled = true; }
+    const statusEl = $("#rv-precheck-status", root);
+    if (statusEl) statusEl.textContent = audioNow ? "Áudio fixado" : "Pendente (alerta ativo)";
+    const cat = DOC_CATEGORIES.find((c) => c.key === category);
+    if (cat && cat.required) $("#rv-docs", root).checked = false;
+    if (category === "comprovante_pagamento") $("#rv-receipt", root).checked = false;
+    /* Sem categoria (momento de aprovar): compara com a fotografia
+       de quando o modal abriu/última sincronização — troca feita
+       por fora do modal também desmarca o item afetado. */
+    if (!category && sale.leadId) {
+      const now = docFingerprint(sale.leadId);
+      if (DOC_CATEGORIES.some((c) => c.required
+        && reviewDocBaseline[c.key] !== now[c.key]))
+        $("#rv-docs", root).checked = false;
+      if (reviewDocBaseline.comprovante_pagamento !== now.comprovante_pagamento)
+        $("#rv-receipt", root).checked = false;
+    }
+    reviewDocBaseline = docFingerprint(sale.leadId);
+    if (sale.leadId && missingRequiredDocs(sale.leadId).length)
+      $("#rv-docs", root).checked = false;
+    if (sale.leadId && !docOf(sale.leadId, "comprovante_pagamento"))
+      $("#rv-receipt", root).checked = false;
+  };
   const decide = async (decision) => {
     const reason = $("#rv-reason", root).value.trim();
     const list = checklist();
@@ -4081,6 +4402,21 @@ function reviewModal(sale, opts) {
       $("#form-error", root).innerHTML = formErrorHtml(new Error("Escreva o motivo da devolução para o vendedor saber o que corrigir."));
       $("#rv-reason", root).focus();
       return;
+    }
+    if (decision === "aprovada") {
+      /* Reconfere o estado atual: documento trocado/excluído depois
+         de marcado não é declarado conferido. */
+      syncReviewChecklist(null);
+      const fresh = checklist();
+      list.docs = fresh.docs; list.receipt = fresh.receipt; list.preCheck = fresh.preCheck;
+      if (sale.leadId && missingRequiredDocs(sale.leadId).length) {
+        $("#form-error", root).innerHTML = formErrorHtml(new Error("Falta documentação obrigatória fixada no cliente. Fixe os 4 documentos, confira e marque a lista de novo para aprovar."));
+        return;
+      }
+      if (sale.leadId && !docOf(sale.leadId, "comprovante_pagamento")) {
+        $("#form-error", root).innerHTML = formErrorHtml(new Error("O comprovante de pagamento não está fixado no cliente. Fixe o comprovante, confira e marque a lista de novo para aprovar."));
+        return;
+      }
     }
     if (decision === "aprovada" && !(list.docs && list.payment && list.receipt)) {
       $("#form-error", root).innerHTML = formErrorHtml(new Error("Para aprovar, confirme na lista de conferência: documentação conferida, pagamento conferido e comprovante de pagamento conferido."));
@@ -4134,6 +4470,7 @@ function reviewModal(sale, opts) {
       }
       else toast("Venda devolvida ao vendedor com o motivo.");
     } catch (e) {
+      if (e && e.sessionEnded) return;
       $("#form-error", root).innerHTML = formErrorHtml(e);
       buttons.forEach((b) => { b.disabled = false; });
       submitBtn.innerHTML = submitLabel; returnBtn.innerHTML = returnLabel;
@@ -4142,7 +4479,10 @@ function reviewModal(sale, opts) {
   $("#review-form", root).addEventListener("submit", (ev) => { ev.preventDefault(); decide("aprovada"); });
   $("#rv-return", root).addEventListener("click", () => decide("devolvida"));
   const rvDocsPanel = $("#rv-docs-panel", root);
-  if (rvDocsPanel && sale.leadId) wireDocsPanel(rvDocsPanel, sale.leadId);
+  if (rvDocsPanel && sale.leadId)
+    wireDocsPanel(rvDocsPanel, sale.leadId, {
+      onChange: (category) => syncReviewChecklist(category),
+    });
   const fichaBtn = $("#rv-ficha", root);
   if (fichaBtn) fichaBtn.addEventListener("click", () => {
     /* Guarda o que foi digitado e troca de modal direto, sem pedir
@@ -4158,7 +4498,8 @@ function reviewModal(sale, opts) {
       code: $("#rv-code", root).value ? Number($("#rv-code", root).value) : null,
       assemblyDate: $("#rv-assembly-date", root).value || "",
       assemblyConfirmed: $("#rv-assembly-confirmed", root).checked,
-      reason: $("#rv-reason", root).value
+      reason: $("#rv-reason", root).value,
+      docFingerprint: docFingerprint(sale.leadId)
     });
     fichaModal(sale.leadId, sale.id, { fromReview: true });
   });
@@ -4202,6 +4543,7 @@ function assemblyModal(sale) {
       closeModal(); await refresh(true);
       toast("Assembleia confirmada! Borderô pronto para enviar.");
     } catch (e) {
+      if (e && e.sessionEnded) return;
       $("#form-error", root).innerHTML = formErrorHtml(e);
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Confirmar assembleia ✓"; }
     }
@@ -4414,9 +4756,13 @@ function printFicha(root, data) {
     <footer>${esc(companyName())} · Realizando sonhos, conquistando você!</footer>
   </div>`;
   document.body.classList.add("printing-ficha");
+  const printToken = String(Date.now()) + "-" + Math.random();
+  printRoot.dataset.printToken = printToken;
   const cleanup = () => {
     document.body.classList.remove("printing-ficha");
     window.removeEventListener("afterprint", cleanup);
+    /* Não deixa ficha com CPF guardada no DOM depois de imprimir. */
+    if (printRoot.dataset.printToken === printToken) printRoot.innerHTML = "";
   };
   window.addEventListener("afterprint", cleanup);
   setTimeout(() => { window.print(); setTimeout(cleanup, 600); }, 60);
@@ -5023,7 +5369,10 @@ function commissionAnticipateModal(commission, installmentN) {
 /* SIM-CALC-START */
 function commissionSimulationCalc(input) {
   const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
-  const schedule = (input.schedule || []).filter((v) => Number(v) > 0);
+  /* Igual ao servidor: zero interno mantém parcela/data (não
+     filtra); só zeros finais são cortados. Tudo zero = sem grade. */
+  const schedule = (input.schedule || []).map((v) => Number(v) || 0);
+  while (schedule.length && schedule[schedule.length - 1] === 0) schedule.pop();
   const percent = schedule.length
     ? Math.round(schedule.reduce((t, v) => t + Number(v), 0) * 10000) / 10000 : null;
   const baseValue = round2(input.baseValue);
@@ -5253,6 +5602,15 @@ function viewComissoes() {
       key === "netAmount" ? netOf(inst) : key === "taxAmount" ? taxOf(inst) : inst.amount) || 0), 0);
   const instCount = (status) => periodInstallments
     .filter(({ inst }) => inst.status === status).length;
+  /* Valor do vendedor por parcela: sellerAmount gravado; parcela
+     antiga sem ele recalcula pelo repasse da comissão/vendedor. */
+  const instSellerAmount = (c, inst) => inst.sellerAmount != null
+    ? Number(inst.sellerAmount) || 0
+    : Math.round((Number(inst.amount) || 0)
+        * (c.sellerPercent != null ? Number(c.sellerPercent) : sellerShareOf(c.sellerId))) / 100;
+  const instSellerSum = (status) => periodInstallments
+    .filter(({ inst }) => inst.status === status)
+    .reduce((total, { c, inst }) => total + instSellerAmount(c, inst), 0);
   const aReceber = inScope.filter((c) => c.status === "a_receber");
   const semValor = all.filter((c) => c.status !== "cancelada" && c.amount == null
     && dateInPeriod(c.saleDate || (c.month ? c.month + "-01" : ""), S.comPeriod, S.comWeek)).length;
@@ -5294,8 +5652,8 @@ function viewComissoes() {
       <div class="kpi-value indicator-money">${fmtMoney(instSum("recebida", "netAmount") + instSum("paga", "netAmount"))}</div>
       <div class="kpi-sub">bruta ${fmtMoney(instSum("recebida") + instSum("paga"))} − imposto ${fmtMoney(instSum("recebida", "taxAmount") + instSum("paga", "taxAmount"))} · ${plural(instCount("recebida") + instCount("paga"), "parcela recebida", "parcelas recebidas")} da administradora</div></div>
     <div class="kpi indicator-kpi"><div class="kpi-label">${icon("vendas")} A pagar aos vendedores</div>
-      <div class="kpi-value indicator-money">${fmtMoney(instSum("recebida"))}</div>
-      <div class="kpi-sub">referência bruta recebida · líquida em caixa ${fmtMoney(instSum("recebida", "netAmount"))} · ${plural(instCount("recebida"), "parcela aguardando pagamento", "parcelas aguardando pagamento")}</div></div>
+      <div class="kpi-value indicator-money">${fmtMoney(instSellerSum("recebida"))}</div>
+      <div class="kpi-sub">valor dos vendedores (sellerAmount) · referência bruta recebida ${fmtMoney(instSum("recebida"))} · líquida em caixa ${fmtMoney(instSum("recebida", "netAmount"))} · ${plural(instCount("recebida"), "parcela aguardando pagamento", "parcelas aguardando pagamento")}</div></div>
     <div class="kpi indicator-kpi"><div class="kpi-label">${icon("meta")} Pagas no período</div>
       <div class="kpi-value indicator-money">${fmtMoney(instSum("paga"))}</div>
       <div class="kpi-sub">bruta · líquida recebida ${fmtMoney(instSum("paga", "netAmount"))} · ${plural(instCount("paga"), "parcela paga", "parcelas pagas")} ao vendedor</div></div>
@@ -5393,8 +5751,22 @@ let borderoLoading = false;
 let borderoPrefetchTimer = null;
 let borderoFailedKey = "";
 let borderoFailedAt = 0;
+/* Cache do borderô/folha/folha mensal: invalidateBordero marca
+   "velho" sem apagar chaves/dados. A pré-carga em segundo plano
+   respeita um TTL (não dispara 3 chamadas a cada festa/refresh);
+   abrir Borderô busca na hora se estiver velho, e Comissões
+   agenda a pré-carga ao abrir. */
+let borderoStale = true;
+let borderoFetchedAt = 0;
+const BORDERO_PREFETCH_TTL_MS = 5 * 60 * 1000;
+function borderoCacheFresh() {
+  return !borderoStale && S.borderoData && S.folhaData && S.payrollData
+    && S.borderoKey === borderoQueryString()
+    && S.folhaKey === folhaQueryString()
+    && S.payrollKey === S.payrollMonth;
+}
 function borderoIsLoading() {
-  return borderoLoading || !S.borderoData
+  return borderoLoading || borderoStale || !S.borderoData
     || S.borderoKey !== borderoQueryString()
     || (folhaSellerId() && S.folhaKey !== folhaQueryString())
     || !S.payrollData || S.payrollKey !== S.payrollMonth;
@@ -5402,46 +5774,74 @@ function borderoIsLoading() {
 function scheduleBorderoPrefetch() {
   /* Gestor: aquece borderô/folha em segundo plano depois de renderizar,
      para a troca para a aba Borderô não esperar 3 chamadas ao servidor
-     (no link de teste gratuito isso era a travada percebida). */
+     (no link de teste gratuito isso era a travada percebida). Com
+     cache recente (mesmo marcado velho por um refresh/festa), a
+     pré-carga espera o TTL: nada de 3 chamadas a cada comemoração. */
   if (!isGestor() || borderoLoading || borderoPrefetchTimer) return;
-  if (S.borderoKey === borderoQueryString() && S.folhaKey === folhaQueryString()
-    && S.payrollKey === S.payrollMonth && S.borderoData && S.folhaData && S.payrollData) return;
-  const run = () => { borderoPrefetchTimer = null; ensureBorderoData(); };
+  if (borderoCacheFresh()) return;
+  if (borderoStale && S.borderoData && S.folhaData && S.payrollData
+    && S.borderoKey === borderoQueryString()
+    && S.folhaKey === folhaQueryString()
+    && S.payrollKey === S.payrollMonth
+    && Date.now() - borderoFetchedAt < BORDERO_PREFETCH_TTL_MS) return;
+  const generation = sessionGeneration;
+  const run = () => {
+    borderoPrefetchTimer = null;
+    if (generation !== sessionGeneration || !S.user) return;
+    ensureBorderoData({ prefetch: true });
+  };
   borderoPrefetchTimer = typeof requestIdleCallback === "function"
     ? requestIdleCallback(run, { timeout: 1500 }) : setTimeout(run, 600);
 }
-function ensureBorderoData() {
+function ensureBorderoData(opts) {
   if (!isGestor() || borderoLoading) return;
   const bKey = borderoQueryString(), fKey = folhaQueryString(), pKey = S.payrollMonth;
-  if (S.borderoKey === bKey && S.folhaKey === fKey && S.payrollKey === pKey
-    && S.borderoData && S.folhaData && S.payrollData) return;
+  if (borderoCacheFresh()) return;
+  /* Pré-carga com cache recente das mesmas chaves: espera o TTL.
+     Abertura do Borderô (sem opts.prefetch) busca na hora. */
+  if (opts && opts.prefetch && borderoStale && S.borderoData && S.folhaData
+    && S.payrollData && S.borderoKey === bKey && S.folhaKey === fKey
+    && S.payrollKey === pKey
+    && Date.now() - borderoFetchedAt < BORDERO_PREFETCH_TTL_MS) return;
   /* Falha recente com as mesmas chaves: não martela o servidor em
      loop; o botão "Tentar de novo" limpa a trava. */
   const failKey = bKey + "|" + fKey + "|" + pKey;
   if (failKey === borderoFailedKey && Date.now() - borderoFailedAt < 20000) return;
+  const generation = sessionGeneration;
+  const userId = S.user.id;
   borderoLoading = true;
   Promise.all([
     api("/api/bordero?" + bKey),
     folhaSellerId() ? api("/api/bordero/folha?" + fKey) : Promise.resolve(null),
     api("/api/bordero/folha-mensal?month=" + encodeURIComponent(pKey))
   ]).then(([bordero, folha, payroll]) => {
+    /* Sessão trocou durante a busca: resposta velha não repovoa a
+       sessão seguinte (nem com dados do gestor anterior). */
+    if (generation !== sessionGeneration || !S.user || S.user.id !== userId) return;
     /* Filtro/mês mudou durante a busca: resposta velha descarta e
      * o finally rebusca com as chaves atuais (sem tela errada). */
     if (bKey !== borderoQueryString() || fKey !== folhaQueryString() || pKey !== S.payrollMonth) return;
     S.borderoData = bordero; S.folhaData = folha; S.payrollData = payroll;
     S.borderoKey = bKey; S.folhaKey = fKey; S.payrollKey = pKey; S.borderoError = "";
+    borderoStale = false;
+    borderoFetchedAt = Date.now();
   }).catch((e) => {
+    if (generation !== sessionGeneration || !S.user || S.user.id !== userId) return;
+    if (e && e.sessionEnded) return;
     S.borderoError = userErrorMessage(e);
     borderoFailedKey = failKey; borderoFailedAt = Date.now();
   })
     .finally(() => {
       borderoLoading = false;
+      if (!S.user) return;
       if (S.tab === "bordero" && isGestor()) renderApp();
       else scheduleBorderoPrefetch();
     });
 }
 function invalidateBordero() {
-  S.borderoKey = ""; S.folhaKey = ""; S.payrollKey = "";
+  /* Marca velho p/ próxima abertura buscar; chaves/dados ficam p/
+     a pré-carga decidir pelo TTL sem martelar o servidor. */
+  borderoStale = true;
   borderoFailedKey = ""; borderoFailedAt = 0;
 }
 
@@ -5455,9 +5855,12 @@ function doPrintSheet(html) {
   }
   printRoot.innerHTML = html;
   document.body.classList.add("printing-ficha", "printing-bordero");
+  const printToken = String(Date.now()) + "-" + Math.random();
+  printRoot.dataset.printToken = printToken;
   const cleanup = () => {
     document.body.classList.remove("printing-ficha", "printing-bordero");
     window.removeEventListener("afterprint", cleanup);
+    if (printRoot.dataset.printToken === printToken) printRoot.innerHTML = "";
   };
   window.addEventListener("afterprint", cleanup);
   setTimeout(() => { window.print(); setTimeout(cleanup, 600); }, 60);
@@ -5585,7 +5988,11 @@ function printFolha() {
 /* CSV pt-BR (ponto e vírgula, decimal com vírgula) p/ a empresa conferir. */
 const csvCell = (v) => {
   let text = String(v == null ? "" : v);
-  if (/^\s*[=+@-]/.test(text)) text = "'" + text;
+  /* Guarda anti-fórmula p/ texto (=, +, @, - seguido de não-número);
+     número negativo formatado (-1.234,50) vai sem apóstrofo. */
+  const isNumber = /^-?\d{1,3}(\.\d{3})*(,\d+)?%?$/.test(text.trim())
+    || /^-?\d+(,\d+)?%?$/.test(text.trim());
+  if (!isNumber && /^\s*[=+@-]/.test(text)) text = "'" + text;
   return /[";\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 };
 const csvMoney = (v) => (Number(v) || 0).toLocaleString("pt-BR",
@@ -5686,11 +6093,11 @@ function adjustCommissionModal(commission) {
     `${(lead && lead.name) || commission.clientName || "Cliente"} · Vendedor: ${sellerName(commission.sellerId)}` +
     (paid ? ". Esta comissão já foi paga: ela fica congelada e o ajuste vira um lançamento de diferença a receber." : "."),
     `<form id="commission-adjust-form" novalidate><div class="form-grid">
-      ${field("Novo valor da comissão bruta (total)", moneyIn("adj-amount", commission.amount),
+      ${field("Novo valor da comissão bruta (total)", moneyIn("adj-amount", commission.amount, { signed: true }),
         { id: "adj-amount", required: true, money: true,
-          help: `Imposto do CNPJ de ${fmtPercent(taxPercentOf(commission))} é descontado por cima: hoje bruta ${fmtMoney(grossOf(commission))} − imposto ${fmtMoney(taxOf(commission))} = líquida ${fmtMoney(netOf(commission))}.` })}
-      ${field("Novo valor do vendedor", moneyIn("adj-seller-amount", commissionSellerAmount(commission)),
-        { id: "adj-seller-amount", money: true, help: "Apague para recalcular pelo repasse do vendedor." })}
+          help: `Pode ser negativo (diferença a devolver): digite o sinal de menos antes do valor. Imposto do CNPJ de ${fmtPercent(taxPercentOf(commission))} é descontado por cima: hoje bruta ${fmtMoney(grossOf(commission))} − imposto ${fmtMoney(taxOf(commission))} = líquida ${fmtMoney(netOf(commission))}.` })}
+      ${field("Novo valor do vendedor", moneyIn("adj-seller-amount", commissionSellerAmount(commission), { signed: true }),
+        { id: "adj-seller-amount", money: true, help: "Pode ser negativo junto com a diferença. Apague para recalcular pelo repasse do vendedor." })}
       ${field("Motivo do ajuste", `<textarea id="adj-reason" name="adj-reason" rows="3" placeholder="Ex.: administradora pagou código diferente do previsto"></textarea>`,
         { id: "adj-reason", required: true, full: true })}
     </div><div id="form-error" style="margin-top:16px"></div>
@@ -5721,11 +6128,37 @@ const payrollKindLabel = (row) => {
   if (promove.remunerationKind === "salario_minimo") return "Salário mínimo";
   return "Sem regra cadastrada";
 };
+/* Fotografia gravada na baixa (payrollPayments): se o payload
+   trouxer o detalhe pago (payment/paidSnapshot/snapshot ou a lista
+   payrollPayments), o recibo usa ELE nas linhas; sem detalhe, usa
+   os valores atuais e uma linha de diferença fecha com o total
+   pago. (Servidor hoje grava awards/linearBonus na baixa, mas a
+   linha da folha só expõe total/paidAt/paymentId.) */
+function payrollPaidSnapshot(row, payroll) {
+  if (!row || row.status !== "paga") return null;
+  const fromList = (payroll && payroll.payrollPayments || [])
+    .find((pay) => pay && pay.sellerId === row.sellerId
+      && (!pay.month || pay.month === payroll.month));
+  const snap = row.payment || row.paidSnapshot || row.snapshot
+    || row.paymentSnapshot || fromList || null;
+  if (!snap) return null;
+  const awards = Array.isArray(snap.awards) ? snap.awards : null;
+  const linearBonus = snap.linearBonus && typeof snap.linearBonus === "object"
+    ? snap.linearBonus
+    : snap.linearBonusAmount != null
+      ? { sold: null, percent: null, eligible: null, amount: snap.linearBonusAmount }
+      : null;
+  if (!awards && !linearBonus) return null;
+  return { awards: awards || row.awards || [], linearBonus: linearBonus || row.linearBonus };
+}
 function printMonthlyPayrollReceipt(sellerId) {
   const payroll = S.payrollData;
   const row = payroll && (payroll.rows || []).find((r) => r.sellerId === sellerId);
   if (!row) { toast("Selecione um colaborador da folha mensal.", true); return; }
-  const awardRows = (row.awards || []).map((a) => `<tr>
+  const snapshot = payrollPaidSnapshot(row, payroll);
+  const receiptAwards = snapshot ? snapshot.awards : (row.awards || []);
+  const receiptLinear = snapshot ? snapshot.linearBonus : row.linearBonus;
+  const awardRows = receiptAwards.map((a) => `<tr>
       <td>${esc(a.administradoraName)}</td>
       <td class="num">${fmtMoney(a.sold)}</td>
       <td>${a.minSold == null ? "Sem meta cadastrada" : a.hitGoal
@@ -5740,9 +6173,23 @@ function printMonthlyPayrollReceipt(sellerId) {
       <th class="num">Salário / premiação</th>
     </tr></thead><tbody>${awardRows}
     <tr><td>Gratificação linear (sem adesão)</td>
-      <td class="num">${fmtMoney(row.linearBonus.sold)}</td>
-      <td>${row.linearBonus.eligible ? fmtPercent(row.linearBonus.percent || 0) + " por bater a meta mensal da Promove" : "Não entra sem bater a meta mensal da Promove"}</td>
-      <td class="num"><strong>${fmtMoney(row.linearBonus.amount)}</strong></td></tr>
+      <td class="num">${receiptLinear.sold == null ? "—" : fmtMoney(receiptLinear.sold)}</td>
+      <td>${receiptLinear.eligible == null
+        ? "Conforme a baixa registrada"
+        : receiptLinear.eligible ? fmtPercent(receiptLinear.percent || 0) + " por bater a meta mensal da Promove" : "Não entra sem bater a meta mensal da Promove"}</td>
+      <td class="num"><strong>${fmtMoney(receiptLinear.amount)}</strong></td></tr>
+    ${(() => {
+      const linesTotal = Math.round((receiptAwards.reduce(
+        (t, a) => t + (Number(a.remunerationAmount) || 0), 0)
+        + (Number(receiptLinear.amount) || 0)) * 100) / 100;
+      const diff = Math.round(((Number(row.total) || 0) - linesTotal) * 100) / 100;
+      return diff !== 0 ? `<tr><td colspan="3">${snapshot
+        ? "Ajuste de fechamento da fotografia da baixa"
+        : row.status === "paga"
+          ? "Diferença entre o total pago na baixa e os valores atuais recalculados"
+          : "Ajuste de fechamento"}</td>
+      <td class="num"><strong>${fmtMoney(diff)}</strong></td></tr>` : "";
+    })()}
     <tr class="print-total"><td colspan="3">TOTAL ${row.status === "paga" ? "PAGO" : "A PAGAR"} · ${esc(row.sellerName)}</td>
       <td class="num">${fmtMoney(row.total)}</td></tr></tbody></table>
     <p class="print-note">${row.status === "paga"
@@ -5786,7 +6233,7 @@ function payMonthlyPayrollModal(sellerId) {
 }
 function monthlyPayrollHtml() {
   const payroll = S.payrollData;
-  const loading = !payroll || S.payrollKey !== S.payrollMonth;
+  const loading = !payroll || S.payrollKey !== S.payrollMonth || borderoStale;
   return `<section class="card bordero-card" aria-label="Folha mensal do dia 1º">
     <h3>Folha mensal — pagamento no dia 1º</h3>
     <p class="hint">Fecha o mês anterior: meta de R$ 350.000,00 na Promove é <strong>por mês</strong>.
@@ -5837,6 +6284,7 @@ function monthlyPayrollHtml() {
   </section>`;
 }
 
+const repasseDrafts = new Map(); /* rascunho do repasse por vendedor */
 function repasseHtml() {
   const sellers = D().sellers || [];
   if (!sellers.length) return "";
@@ -5849,8 +6297,10 @@ function repasseHtml() {
         <div class="who"><strong>${esc(seller.name)}</strong>
           <small>Repasse atual: ${fmtPercent(sellerShareOf(seller.id))} da comissão</small></div>
         <div class="field repasse-field"><label for="share-${esc(seller.id)}">Repasse (%)</label>
-          <input id="share-${esc(seller.id)}" inputmode="decimal" placeholder="100"
-            value="${esc(percentInputValue(seller.commissionSharePercent))}"
+          <input id="share-${esc(seller.id)}" data-share-seller="${esc(seller.id)}" inputmode="decimal" placeholder="100"
+            value="${esc(repasseDrafts.has(seller.id)
+              ? repasseDrafts.get(seller.id)
+              : percentInputValue(seller.commissionSharePercent))}"
             aria-label="Percentual de repasse de ${esc(seller.name)}"></div>
         <button class="btn btn-gold btn-sm" data-action="commission-share-save" data-id="${esc(seller.id)}">Salvar repasse</button>
       </div>`).join("")}</div>
@@ -5902,7 +6352,7 @@ function viewBordero() {
   const d = D();
   ensureBorderoData();
   const data = S.borderoData, folha = S.folhaData;
-  const loading = !data || S.borderoKey !== borderoQueryString()
+  const loading = !data || borderoStale || S.borderoKey !== borderoQueryString()
     || (folhaSellerId() && S.folhaKey !== folhaQueryString())
     || !S.payrollData || S.payrollKey !== S.payrollMonth;
   const semValorAviso = data && data.semValorCount ? `<div class="alert-amber" role="alert">${icon("alerta")}
@@ -6218,9 +6668,27 @@ function photoFieldHtml(id, current, label) {
 function wirePhoto(root, id, holder) {
   const input = $("#" + id, root);
   if (!input) return;
-  input.addEventListener("change", () => readPhotoFile(input.files[0], (dataUrl) => {
-    if (dataUrl) { holder.photo = dataUrl; $("#" + id + "-preview", root).innerHTML = avatarHtml({ name: "Foto", photo: dataUrl }, "lg"); }
-  }));
+  let photoSeq = 0;
+  input.addEventListener("change", () => {
+    const seq = ++photoSeq;
+    const generation = sessionGeneration;
+    const userId = S.user ? S.user.id : null;
+    /* Callback confere elemento conectado/identidade e usuário
+       capturado: foto não cai em outro formulário (modal trocou)
+       nem na conta de quem entrou depois; preview que sumiu não
+       gera exceção. Só a escolha mais recente vale. */
+    const stillMine = () => seq === photoSeq
+      && generation === sessionGeneration
+      && S.user && S.user.id === userId
+      && input.isConnected && $("#" + id, root) === input;
+    readPhotoFile(input.files[0], (dataUrl) => {
+      if (!dataUrl || !stillMine()) return;
+      const preview = $("#" + id + "-preview", root);
+      if (!preview || !preview.isConnected) return;
+      holder.photo = dataUrl;
+      preview.innerHTML = avatarHtml({ name: "Foto", photo: dataUrl }, "lg");
+    }, stillMine);
+  });
 }
 function sellerFormModal(seller) {
   const s = seller || {};
@@ -6500,6 +6968,7 @@ function backupFilename(disposition) {
   return name || fallback;
 }
 async function downloadBackupFile() {
+  const generation = sessionGeneration;
   let res;
   try {
     res = await fetch("/api/backup", {
@@ -6515,6 +6984,7 @@ async function downloadBackupFile() {
     const err = new Error((body && body.error)
       || "Não consegui baixar o backup agora. Tente de novo em instantes.");
     err.status = res.status;
+    if (res.status === 401) err.sessionEnded = handleUnauthorized("/api/backup", generation);
     throw err;
   }
   const blob = await res.blob();
@@ -6548,8 +7018,8 @@ function backupModal() {
       closeModal();
       toast("Backup baixado. Guarde o arquivo em local seguro, fora de computador público.");
     } catch (e) {
+      if (e && e.sessionEnded) return;
       toast(userErrorMessage(e), true);
-      if (e && e.status === 401) { endLocalSession(); return; }
       go.disabled = false;
       go.removeAttribute("aria-busy");
       go.textContent = "Baixar backup";
@@ -6782,11 +7252,16 @@ function bindScreen() {
           S.pubPeriod = el.dataset.period || "dia";
           renderKeepingFocus(`[data-action="pub-period"][data-period="${S.pubPeriod}"]`);
           break;
-        case "pub-detail":
+        case "pub-detail": {
+          const pubFormEl = $("#pub-form");
+          if (pubFormEl) capturePubDraft(
+            isGestor() ? (S.pubFormSeller || ($("#pub-seller") || {}).value) : S.user.sellerId,
+            S.pubFormDate || todaySP());
           S.pubDetailSeller = id;
           if (isGestor()) S.pubFormSeller = id;
           renderApp();
           break;
+        }
         case "pub-pause-remove": {
           const pause = (pubData().pauses || []).find((x) => x.id === id);
           confirmModal("Desfazer pausa",
@@ -6953,6 +7428,7 @@ function bindScreen() {
           el.disabled = true;
           try {
             const r = await put("/api/commission-share", { sellerId: id, percent: value });
+            repasseDrafts.delete(id);
             invalidateBordero();
             await refresh(true);
             toast("Repasse salvo." + (r && r.recalculated
@@ -7018,18 +7494,22 @@ function bindScreen() {
       const file = myPhotoInput.files && myPhotoInput.files[0];
       myPhotoInput.value = "";
       if (!file) return;
+      const generation = sessionGeneration;
+      const userId = S.user ? S.user.id : null;
+      const stillMine = () => generation === sessionGeneration
+        && S.user && S.user.id === userId && myPhotoInput.isConnected;
       readPhotoFile(file, async (dataUrl) => {
-        if (!dataUrl) return;
+        if (!dataUrl || !stillMine()) return; /* foto não cai na conta seguinte */
         try {
           const r = await put("/api/me/photo", { photo: dataUrl });
           if (r && r.user) S.user = r.user;
           await refresh(true);
           toast("Foto atualizada. Ficou premium!");
         } catch (e) {
+          if (e && e.sessionEnded) return;
           toast(userErrorMessage(e), true);
-          if (e.status === 401) { endLocalSession(); }
         }
-      });
+      }, stillMine);
     });
   }
   /* Filtros de leads (busca sem perder o foco). */
@@ -7040,6 +7520,9 @@ function bindScreen() {
       clearTimeout(timer);
       timer = setTimeout(() => {
         S.leadSearch = search.value;
+        /* Trocou de aba durante o debounce: guarda o texto p/ voltar,
+           mas não redesenha a outra aba por cima dela. */
+        if (S.tab !== "leads" || !search.isConnected) return;
         const pos = search.selectionStart;
         renderApp();
         const again = $("#lead-search");
@@ -7144,30 +7627,57 @@ function bindScreen() {
   });
   const payWeek = $("#pay-week", app);
   if (payWeek) payWeek.addEventListener("change", () => { S.payWeek = payWeek.value || todaySP(); renderKeepingFocus("#pay-week"); });
+  /* Motivo de liberação do borderô: rascunho sobrevive a re-render
+     (festa/refresh) sem precisar clicar em confirmar p/ guardar. */
+  const borderoOverride = $("#bordero-override", app);
+  if (borderoOverride) borderoOverride.addEventListener("input", () => {
+    S.borderoOverride = borderoOverride.value;
+  });
+  /* Repasse do vendedor: rascunho por vendedor sobrevive a troca de
+     aba e re-render, no padrão da grade de comissão. */
+  $$("[data-share-seller]", app).forEach((input) => {
+    input.addEventListener("input", () => {
+      const sellerId = input.dataset.shareSeller;
+      const seller = sellerById(sellerId);
+      const saved = percentInputValue(seller ? seller.commissionSharePercent : null);
+      if (input.value === saved) repasseDrafts.delete(sellerId);
+      else repasseDrafts.set(sellerId, input.value);
+    });
+  });
   /* Publicações: troca de vendedor/data recarrega meta e lançamento
      já salvo daquele dia (correção sem apagar o original). */
   const pubSeller = $("#pub-seller", app), pubDate = $("#pub-date", app);
+  const pubFormSellerId = () => isGestor()
+    ? (S.pubFormSeller || (pubSeller && pubSeller.value) || "") : S.user.sellerId;
   if (pubSeller) pubSeller.addEventListener("change", () => {
+    capturePubDraft(pubFormSellerId(), S.pubFormDate || todaySP());
     S.pubFormSeller = pubSeller.value; S.pubDetailSeller = pubSeller.value;
     renderKeepingFocus("#pub-seller");
   });
   if (pubDate) pubDate.addEventListener("change", () => {
+    capturePubDraft(pubFormSellerId(), S.pubFormDate || todaySP());
     S.pubFormDate = pubDate.value || todaySP();
     renderKeepingFocus("#pub-date");
   });
   const pubInputs = $$("[data-pub-channel]", app);
   if (pubInputs.length) {
     const updatePubTotal = () => {
+      capturePubDraft(pubFormSellerId(), S.pubFormDate || todaySP());
       const total = pubInputs.reduce((sum, input) =>
         sum + (Math.max(0, Math.round(Number(input.value) || 0))), 0);
       const totalEl = $("#pub-total", app), noteEl = $("#pub-live-note", app);
-      const goalText = ($(".pub-goal strong", app) || {}).textContent || "";
-      const goal = Number(goalText.replace(/\D/g, "")) || 50;
+      const goalRaw = ($(".pub-goal", app) || {}).dataset
+        ? $(".pub-goal", app).dataset.pubGoal : "";
+      const goal = goalRaw === "" || goalRaw == null ? null : Number(goalRaw);
       if (totalEl) totalEl.textContent = fmtNum(total);
-      if (noteEl) noteEl.textContent = goal - total > 0
-        ? `· faltam ${fmtNum(goal - total)}` : "· meta batida";
+      if (noteEl) noteEl.textContent = goal == null
+        ? "· confira os números reais do dia"
+        : goal - total > 0 ? `· faltam ${fmtNum(goal - total)}` : "· meta batida";
     };
     pubInputs.forEach((input) => input.addEventListener("input", updatePubTotal));
+    const pubLinks = $("#pub-links", app);
+    if (pubLinks) pubLinks.addEventListener("input", () =>
+      capturePubDraft(pubFormSellerId(), S.pubFormDate || todaySP()));
   }
   const pubForm = $("#pub-form", app);
   if (pubForm) pubForm.addEventListener("submit", async (ev) => {
@@ -7181,13 +7691,18 @@ function bindScreen() {
     }
     if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = "Salvando…"; }
     if (errBox) errBox.innerHTML = "";
+    const submitSellerId = isGestor()
+      ? ($("#pub-seller", pubForm) || {}).value : S.user.sellerId;
+    const submitDate = ($("#pub-date", pubForm) || {}).value || todaySP();
+    capturePubDraft(submitSellerId, submitDate);
     try {
       const r = await post("/api/publications", {
-        sellerId: isGestor() ? ($("#pub-seller", pubForm) || {}).value : undefined,
-        date: ($("#pub-date", pubForm) || {}).value || todaySP(),
+        sellerId: isGestor() ? submitSellerId : undefined,
+        date: submitDate,
         channels,
         links: ($("#pub-links", pubForm) || {}).value || ""
       });
+      pubDrafts.delete(pubDraftKey(r.entry.sellerId, r.entry.date));
       S.pubDetailSeller = r.entry.sellerId;
       if (isGestor()) S.pubFormSeller = r.entry.sellerId;
       await refresh(true);
@@ -7200,6 +7715,23 @@ function bindScreen() {
       if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.textContent = "Salvar publicações"; }
     }
   });
+  const pubPauseSeller = $("#pub-pause-seller", app);
+  const pubPauseDate = $("#pub-pause-date", app);
+  const pubPauseReason = $("#pub-pause-reason", app);
+  const pauseSellerId = () => S.pubPauseSeller
+    || (pubPauseSeller && pubPauseSeller.value) || "";
+  if (pubPauseSeller) pubPauseSeller.addEventListener("change", () => {
+    capturePubPauseDraft(pauseSellerId(), S.pubPauseDate || todaySP());
+    S.pubPauseSeller = pubPauseSeller.value;
+    renderKeepingFocus("#pub-pause-seller");
+  });
+  if (pubPauseDate) pubPauseDate.addEventListener("change", () => {
+    capturePubPauseDraft(pauseSellerId(), S.pubPauseDate || todaySP());
+    S.pubPauseDate = pubPauseDate.value || todaySP();
+    renderKeepingFocus("#pub-pause-date");
+  });
+  if (pubPauseReason) pubPauseReason.addEventListener("input", () =>
+    capturePubPauseDraft(pauseSellerId(), S.pubPauseDate || todaySP()));
   const pubPauseForm = $("#pub-pause-form", app);
   if (pubPauseForm) pubPauseForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -7207,11 +7739,13 @@ function bindScreen() {
     const sellerId = ($("#pub-pause-seller", pubPauseForm) || {}).value || "";
     const date = ($("#pub-pause-date", pubPauseForm) || {}).value || todaySP();
     S.pubPauseSeller = sellerId; S.pubPauseDate = date;
+    capturePubPauseDraft(sellerId, date);
     try {
       await post("/api/publications/pause", {
         sellerId, date,
         reason: ($("#pub-pause-reason", pubPauseForm) || {}).value || ""
       });
+      pubPauseDrafts.delete(pubDraftKey(sellerId, date));
       S.pubDetailSeller = sellerId;
       await refresh(true);
       toast("Dia pausado. A meta daquele dia não acumula.");

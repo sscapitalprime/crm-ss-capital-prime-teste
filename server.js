@@ -65,7 +65,10 @@ const LOGIN_WINDOW_MS = clampEnvInt(process.env.CRM_LOGIN_WINDOW_MS, 10 * 60 * 1
 const SETUP_TOKEN_ENV = typeof process.env.CRM_SETUP_TOKEN === 'string'
   ? process.env.CRM_SETUP_TOKEN.trim() : '';
 /* X-Forwarded-For só é confiável atrás de proxy conhecido (A5):
- * sem CRM_TRUST_PROXY=1 vale o endereço real da conexão (socket). */
+ * sem CRM_TRUST_PROXY=1 vale o endereço real da conexão (socket).
+ * Com proxy, vale o ÚLTIMO IP da lista: é o que o proxy anexa ao
+ * receber a conexão; os anteriores podem ter sido forjados pelo
+ * cliente antes de chegar ao proxy. */
 const TRUST_PROXY = process.env.CRM_TRUST_PROXY === '1';
 let dbBlocked = false;
 const DB_BLOCKED_MSG = 'CRM em manutenção no momento. Nenhum dado foi apagado. '
@@ -165,7 +168,20 @@ function shiftMonth(month, delta) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-const validEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(str(v));
+/* E-mail: domínio sem ponto duplo nem rótulo vazio (a@b..com fora),
+ * rótulos alfanuméricos/hífen sem começar/terminar em hífen, TLD 2+. */
+const validEmail = (v) => {
+  const text = str(v);
+  const at = text.lastIndexOf('@');
+  if (at <= 0 || at !== text.indexOf('@')) return false;
+  const local = text.slice(0, at);
+  const labels = text.slice(at + 1).split('.');
+  return local.length <= 64 && !/\s/.test(text)
+    && !local.startsWith('.') && !local.endsWith('.') && !local.includes('..')
+    && labels.length >= 2
+    && labels.every((label) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label))
+    && /^[A-Za-z]{2,}$/.test(labels[labels.length - 1]);
+};
 const digits = (v) => str(v).replace(/\D/g, '');
 const fullName = (v) => str(v).split(/\s+/).filter((w) => w.length >= 2).length >= 2;
 
@@ -180,6 +196,19 @@ function validCpf(v) {
     if (check !== Number(cpf[len])) return false;
   }
   return true;
+}
+
+/** CPF digitado: vazio fica vazio (cadastro incompleto é da trava);
+ *  mais de 11 dígitos é erro de digitação — recusa, nunca trunca
+ *  silenciosamente p/ um CPF diferente do digitado. */
+function cpfField(v, label = 'CPF') {
+  const raw = str(v);
+  if (!raw) return '';
+  const only = digits(raw);
+  if (only.length > 11) {
+    throw bad(`${label} inválido: tem mais de 11 dígitos. Confira o número digitado.`);
+  }
+  return only;
 }
 
 // ------------------------------------------------------------------- banco
@@ -348,6 +377,90 @@ function loadDb() {
       'commissions', 'payrollPayments', 'borderoChecks',
       'publications', 'publicationPauses']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
+    }
+    /* Elemento mínimo de cada coleção: item que não é objeto (null,
+       número, texto solto) ou sem id/chave mínima derrubaria rotas
+       depois com 500. Na carga, cai no mesmo bloqueio 503 de banco
+       corrompido, com o original preservado p/ recuperação manual.
+       Só o mínimo estrutural — campo de negócio faltando continua
+       sendo tratado pelas rotas/travas, sem bloquear base antiga. */
+    const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const isId = (v) => typeof v === 'string' && !!v;
+    const isIdOrNull = (v) => v === null || v === undefined || isId(v);
+    const invalidCollection = (key) => {
+      throw new Error(`coleção ${key} com elemento inválido`);
+    };
+    for (const key of ['sellers', 'teams', 'leads', 'sales', 'surveys',
+      'activities', 'administradoras', 'documents', 'commissions',
+      'payrollPayments', 'borderoChecks', 'publications',
+      'publicationPauses']) {
+      if (!Array.isArray(db[key])) continue;
+      for (const item of db[key]) {
+        if (!isRecord(item) || !isId(item.id)) invalidCollection(key);
+      }
+    }
+    if (Array.isArray(db.sessions)) {
+      for (const session of db.sessions) {
+        if (!isRecord(session) || !isId(session.tokenHash)
+          || !isId(session.userId)
+          || !Number.isFinite(session.expiresAt)) invalidCollection('sessions');
+      }
+    }
+    if (Array.isArray(db.celebrations)) {
+      for (const event of db.celebrations) {
+        if (!isRecord(event)
+          || !(Number.isFinite(event.id) || isId(event.id))) {
+          invalidCollection('celebrations');
+        }
+      }
+    }
+    for (const lead of db.leads || []) {
+      if (!isIdOrNull(lead.sellerId)
+        || (lead.spouse !== null && lead.spouse !== undefined
+          && !isRecord(lead.spouse))) invalidCollection('leads');
+    }
+    for (const sale of db.sales || []) {
+      if (!isIdOrNull(sale.leadId) || !isIdOrNull(sale.sellerId)
+        || (sale.status !== undefined && typeof sale.status !== 'string')
+        || (sale.review !== null && sale.review !== undefined
+          && !isRecord(sale.review))
+        || (sale.assembly !== null && sale.assembly !== undefined
+          && !isRecord(sale.assembly))) invalidCollection('sales');
+    }
+    for (const doc of db.documents || []) {
+      if (!isId(doc.leadId) || !isId(doc.category)
+        || !isId(doc.storedName)) invalidCollection('documents');
+    }
+    for (const commission of db.commissions || []) {
+      if (!isIdOrNull(commission.saleId) || !isIdOrNull(commission.sellerId)) {
+        invalidCollection('commissions');
+      }
+      if (commission.installments !== undefined) {
+        if (!Array.isArray(commission.installments)
+          || commission.installments.some((inst) => !isRecord(inst)
+            || (inst.status !== undefined && typeof inst.status !== 'string'))) {
+          invalidCollection('commissions');
+        }
+      }
+    }
+    for (const payment of db.payrollPayments || []) {
+      if (!isId(payment.sellerId) || !isMonthStr(payment.month)) {
+        invalidCollection('payrollPayments');
+      }
+    }
+    for (const entry of [...(db.publications || []),
+      ...(db.publicationPauses || [])]) {
+      if (!isId(entry.sellerId) || !isDateStr(entry.date)) {
+        invalidCollection('publications');
+      }
+    }
+    for (const seller of db.sellers || []) {
+      if (seller.inactivePeriods !== undefined
+        && (!Array.isArray(seller.inactivePeriods)
+          || seller.inactivePeriods.some((period) => !isRecord(period)
+            || !isDateStr(period.from)
+            || (period.to !== null && period.to !== undefined
+              && !isDateStr(period.to))))) invalidCollection('sellers');
     }
     /* Usuário inválido na lista = banco adulterado/corrompido: bloqueia
        em manutenção (503), nunca trata como "sem usuários" p/ setup. */
@@ -573,15 +686,46 @@ function readSmallBody(req) {
     req.on('error', () => resolve(''));
   });
 }
-/* Retorna true se a requisição foi tratada pela trava. */
+/* Poda do mapa de tentativas da trava: janela vencida sai; teto de
+ * chaves p/ rotação de IP não crescer a memória sem fim. */
+function pruneAccessAttempts(now = Date.now()) {
+  for (const [key, rec] of accessAttempts) {
+    if (!rec || now - rec.firstAt >= 10 * 60 * 1000) accessAttempts.delete(key);
+  }
+  while (accessAttempts.size > 10000) {
+    const oldest = accessAttempts.keys().next().value;
+    accessAttempts.delete(oldest);
+  }
+}
+/* Retorna true se a requisição foi tratada pela trava.
+ * GET/HEAD /health sem código responde só {ok:true} (503 {ok:false}
+ * com o banco bloqueado): monitoramento externo confere se o CRM
+ * está de pé sem código e sem vazar dado nenhum — nem nome do app,
+ * nem manutenção detalhada. Com o cookie, /health segue o normal.
+ * Toda resposta da trava leva os mesmos headers de segurança do
+ * resto do CRM. O limite de tentativas usa clientIp(req): atrás de
+ * proxy confiável (CRM_TRUST_PROXY=1) cada cliente tem seu limite,
+ * em vez de todo mundo dividir o IP do proxy. */
 async function accessGate(req, res, pathname) {
   if (!ACCESS_CODE || accessCookieOk(req)) return false;
   if (req.method === 'GET' && pathname === '/logo-ss-empreendimentos.png') return false;
-  const ip = (req.socket && req.socket.remoteAddress) || 'sem-ip';
+  const secureHeaders = securityHeaders(req);
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/health') {
+    res.writeHead(dbBlocked ? 503 : 200, {
+      ...secureHeaders,
+      'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    });
+    res.end(req.method === 'HEAD' ? undefined
+      : JSON.stringify({ ok: !dbBlocked }));
+    return true;
+  }
+  const ip = clientIp(req);
   if (pathname === '/access-code' && req.method === 'POST') {
+    pruneAccessAttempts();
     const rec = accessAttempts.get(ip);
     if (rec && rec.count >= 8 && Date.now() - rec.firstAt < 10 * 60 * 1000) {
-      res.writeHead(429, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(429, { ...secureHeaders,
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(accessGateHtml(true)); return true;
     }
     const raw = await readSmallBody(req);
@@ -589,23 +733,29 @@ async function accessGate(req, res, pathname) {
     try { candidate = JSON.parse(raw).code || ''; } catch { candidate = new URLSearchParams(raw).get('code') || ''; }
     if (accessCodeOk(candidate)) {
       accessAttempts.delete(ip);
+      /* Secure nas mesmas condições do cookie de sessão. */
       const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-      const secure = proto === 'https' ? '; Secure' : '';
-      res.writeHead(303, { Location: '/', 'Cache-Control': 'no-store',
+      const secure = (proto === 'https' || process.env.CRM_COOKIE_SECURE === '1')
+        ? '; Secure' : '';
+      res.writeHead(303, { ...secureHeaders, Location: '/', 'Cache-Control': 'no-store',
         'Set-Cookie': `${ACCESS_COOKIE}=${accessCookieValue()}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${ACCESS_MAX_AGE}${secure}` });
       res.end(); return true;
     }
     if (!rec || Date.now() - rec.firstAt > 10 * 60 * 1000) accessAttempts.set(ip, { count: 1, firstAt: Date.now() });
     else rec.count++;
-    res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    pruneAccessAttempts();
+    res.writeHead(401, { ...secureHeaders,
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(accessGateHtml(true)); return true;
   }
   if (pathname.startsWith('/api/')) {
-    res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.writeHead(401, { ...secureHeaders,
+      'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ error: 'Digite o código de acesso da empresa para entrar.', accessCodeRequired: true }));
     return true;
   }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(200, { ...secureHeaders,
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(accessGateHtml(false)); return true;
 }
 
@@ -653,10 +803,23 @@ function isWeakNewPassword(password) {
   const ascending = codes.every((c, i) => i === 0 || c === codes[i - 1] + 1);
   const descending = codes.every((c, i) => i === 0 || c === codes[i - 1] - 1);
   if (ascending || descending) return true;
-  /* Fileira do teclado (qwertyuiopasdf, asdfghjkl123...). */
-  const rows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm', '0123456789'];
-  return rows.some((row) => row.includes(normalized)
-    || [...row].reverse().join('').includes(normalized));
+  /* Fileira do teclado em qualquer trecho da senha normalizada:
+   * 6+ caracteres seguidos de uma fileira (qwertyuiop12,
+   * asdfghjkl123, zxcvbnm123, poiuytrewq...) é senha fraca, mesmo
+   * com prefixo/sufixo. Fileiras incluem a de números dos dois
+   * lados (1234567890 e 0123456789) e as letras com os números
+   * colados no fim, como a pessoa digita descendo o teclado. */
+  const rows = ['qwertyuiop1234567890', 'asdfghjkl1234567890',
+    'zxcvbnm1234567890', '1234567890', '0123456789'];
+  const keyboardRun = (text) => {
+    for (let i = 0; i + 6 <= text.length; i += 1) {
+      const chunk = text.slice(i, i + 6);
+      if (rows.some((row) => row.includes(chunk)
+        || [...row].reverse().join('').includes(chunk))) return true;
+    }
+    return false;
+  };
+  return keyboardRun(normalized);
 }
 function validateNewPassword(password, label = 'A senha') {
   if (typeof password !== 'string' || password.length < 12) {
@@ -939,7 +1102,7 @@ function sanitizeSpouse(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const spouse = {
     name: capStr(raw.name, 160, 'Nome do cônjuge'), phone: capStr(raw.phone, 32, 'Telefone do cônjuge'),
-    email: capStr(raw.email, 254, 'E-mail do cônjuge').toLowerCase(), cpf: digits(raw.cpf).slice(0, 11),
+    email: capStr(raw.email, 254, 'E-mail do cônjuge').toLowerCase(), cpf: cpfField(raw.cpf, 'CPF do cônjuge'),
     rg: capStr(raw.rg, 32, 'RG do cônjuge'),
     birthDate: birthDateOrEmpty(raw.birthDate, 'Data de nascimento do cônjuge') || '',
   };
@@ -957,6 +1120,22 @@ function assertSellerCanReceive(sellerId, currentSellerId) {
   }
 }
 
+/* Quem indicou: vendedor só vincula cliente visível a ele (os
+ * próprios); gestor e administrativo vinculam qualquer um. Cliente
+ * invisível responde igual a inexistente e o nome dele nunca é
+ * preenchido — vincular não pode virar sondagem da carteira alheia.
+ * Vínculo que já existia (ex.: gestor ligou) não é vinculação nova:
+ * editar o registro reenviando o mesmo id continua liberado. */
+const referrerVisibleTo = (user, referrer) => !user || !isVendedor(user)
+  || (!!user.sellerId && !!referrer && referrer.sellerId === user.sellerId);
+function findReferrerForLink(user, referredByLeadId, { isNewLink = true } = {}) {
+  const referrer = db.leads.find((x) => x.id === referredByLeadId);
+  if (!referrer || (isNewLink && !referrerVisibleTo(user, referrer))) {
+    throw bad('Cliente que indicou não encontrado. Confira o cadastro de quem indicou.');
+  }
+  return referrer;
+}
+
 /** Monta/atualiza um lead a partir do corpo, respeitando o papel do usuário.
  *  O dono (sellerId) só é definido na criação ou numa transferência
  *  explícita (opts.allowSellerChange, PUT do lead pelo gestor): ficha e
@@ -968,7 +1147,7 @@ function applyLeadFields(lead, body, user, opts = {}) {
   set('name', body.name !== undefined ? capStr(body.name, 160, 'Nome') : undefined);
   set('phone', body.phone !== undefined ? capStr(body.phone, 32, 'Telefone') : undefined);
   set('email', body.email !== undefined ? capStr(body.email, 254, 'E-mail').toLowerCase() : undefined);
-  set('cpf', body.cpf !== undefined ? digits(body.cpf).slice(0, 11) : undefined);
+  set('cpf', body.cpf !== undefined ? cpfField(body.cpf) : undefined);
   // Campos da Ficha Cadastral (preenchidos pelo administrativo junto à
   // administradora): ficam salvos no cliente, sem virar trava nova.
   set('rg', body.rg !== undefined ? capStr(body.rg, 32, 'RG') : undefined);
@@ -1000,6 +1179,7 @@ function applyLeadFields(lead, body, user, opts = {}) {
   /* Indicação (pedido do Flavio, 2026-12-18): quem indicou fica no
      cadastro do cliente — nome livre e, quando der, vínculo com um
      cliente já cadastrado — e acompanha a venda fechada. */
+  const previousReferredByLeadId = lead.referredByLeadId || null;
   set('referredByName', body.referredByName !== undefined
     ? capStr(body.referredByName, 160, 'Indicado por') : undefined);
   set('referredByLeadId', body.referredByLeadId !== undefined
@@ -1008,8 +1188,10 @@ function applyLeadFields(lead, body, user, opts = {}) {
     if (lead.id && lead.referredByLeadId === lead.id) {
       throw bad('O cliente não pode ser indicado por ele mesmo. Confira quem indicou.');
     }
-    const referrer = db.leads.find((x) => x.id === lead.referredByLeadId);
-    if (!referrer) throw bad('Cliente que indicou não encontrado. Confira o cadastro de quem indicou.');
+    const referrer = findReferrerForLink(user, lead.referredByLeadId, {
+      isNewLink: body.referredByLeadId !== undefined
+        && lead.referredByLeadId !== previousReferredByLeadId,
+    });
     if (!str(lead.referredByName)) lead.referredByName = referrer.name;
   }
   if (body.source !== undefined && lead.source !== 'indicacao') {
@@ -1188,7 +1370,7 @@ function referralOfSale(sale, leadByIdMap) {
   const lead = sale && leadByIdMap ? leadByIdMap.get(sale.leadId) : null;
   return referralOfLead(lead);
 }
-function applySaleFields(sale, body, lead) {
+function applySaleFields(sale, body, lead, user) {
   // Ausência (undefined) preserva; null explícito volta a "faltando" na trava
   // (entrada zerada de propósito é aceita, ausente não; DM saiu da
   // tela/trava a pedido do Flavio — dado antigo com DM continua aceito.)
@@ -1234,13 +1416,25 @@ function applySaleFields(sale, body, lead) {
     && num(sale.value) > 0 && sale.netCredit > num(sale.value)) {
     throw bad('Carta líquida não pode ser maior que a carta contratada. Confira os valores.');
   }
-  /* Origem/indicação: o fechamento pode corrigir (source/indicado
-   * por no corpo); sem isso, a venda carrega a origem do cliente. */
-  if (body.source !== undefined || body.referredByName !== undefined
-      || body.referredByLeadId !== undefined) {
+  /* Origem/indicação é fotografia do fechamento: só herda do lead
+   * na criação ou em venda antiga sem fotografia. Edição/ficha sem
+   * campos de origem preserva a fotografia — mudar o cadastro do
+   * cliente depois não reescreve a origem da venda já fechada.
+   * Correção explícita (source/indicado por no corpo) vale e, em
+   * venda aprovada, conta como mudança crítica na rota (reabre a
+   * conferência). Vínculo novo de quem indicou respeita a
+   * visibilidade do vendedor, igual ao lead. */
+  const hasOriginFields = body.source !== undefined
+    || body.referredByName !== undefined
+    || body.referredByLeadId !== undefined;
+  const hasPhoto = SOURCES.includes(sale.source);
+  if (!hasOriginFields) {
+    if (!hasPhoto) Object.assign(sale, referralOfLead(lead));
+  } else {
+    const previousReferredByLeadId = sale.referredByLeadId || null;
     sale.source = body.source !== undefined
       ? enumOr(body.source, SOURCES, referralOfLead(lead).source, 'Captação')
-      : (SOURCES.includes(sale.source) ? sale.source : referralOfLead(lead).source);
+      : (hasPhoto ? sale.source : referralOfLead(lead).source);
     if (body.referredByName !== undefined) {
       sale.referredByName = capStr(body.referredByName, 160, 'Indicado por');
     } else if (sale.referredByName === undefined) {
@@ -1255,16 +1449,16 @@ function applySaleFields(sale, body, lead) {
       if (lead && sale.referredByLeadId === lead.id) {
         throw bad('O cliente não pode ser indicado por ele mesmo. Confira quem indicou.');
       }
-      const referrer = db.leads.find((x) => x.id === sale.referredByLeadId);
-      if (!referrer) throw bad('Cliente que indicou não encontrado. Confira o cadastro de quem indicou.');
+      const referrer = findReferrerForLink(user, sale.referredByLeadId, {
+        isNewLink: body.referredByLeadId !== undefined
+          && sale.referredByLeadId !== previousReferredByLeadId,
+      });
       if (!str(sale.referredByName)) sale.referredByName = referrer.name;
     }
     if (sale.source !== 'indicacao') {
       sale.referredByName = '';
       sale.referredByLeadId = null;
     }
-  } else {
-    Object.assign(sale, referralOfLead(lead));
   }
   backfillSaleFromLead(sale, lead);
   return sale;
@@ -1790,6 +1984,7 @@ function applyCommissionCalc(commission, sale) {
       commission.manualSellerAmount && commission.manualSellerAmountValue !== undefined
         ? commission.manualSellerAmountValue : undefined);
   } else if (commission.installments.length) {
+    applyCommissionAbatement(commission);
     syncCommissionFromInstallments(commission);
   } else {
     commission.sellerAmount = sellerAmountFor(commission.amount, commission.sellerId);
@@ -1812,8 +2007,11 @@ function scaleInstallmentsToTotal(commission, newTotal, newSellerTotal) {
       : sellerAmountFor(newTotal, commission.sellerId);
     return commission;
   }
-  const frozen = list.filter((i) => i.status === 'paga');
-  const flexible = list.filter((i) => i.status !== 'paga' && i.status !== 'cancelada');
+  /* Recebida congela igual a paga: dinheiro que já entrou da
+   * administradora não muda de valor ao reescalar — só as
+   * previstas absorvem a diferença do novo total. */
+  const frozen = list.filter((i) => i.status === 'paga' || i.status === 'recebida');
+  const flexible = list.filter((i) => i.status === 'prevista');
   const frozenAmount = frozen.reduce((t, i) => t + (Number(i.amount) || 0), 0);
   const frozenSeller = frozen.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0);
   const targetSeller = newSellerTotal !== undefined ? newSellerTotal
@@ -1821,6 +2019,8 @@ function scaleInstallmentsToTotal(commission, newTotal, newSellerTotal) {
   const flexBase = flexible.reduce((t, i) => t + (Number(i.amount) || 0), 0);
   const flexSellerBase = flexible.reduce((t, i) => t + (Number(i.sellerAmount) || 0), 0);
   flexible.forEach((inst, idx) => {
+    inst.abatedGrossAmount = 0;
+    inst.abatedSellerAmount = 0;
     const last = idx === flexible.length - 1;
     if (last) {
       inst.amount = round2(newTotal - frozenAmount
@@ -1836,17 +2036,16 @@ function scaleInstallmentsToTotal(commission, newTotal, newSellerTotal) {
         : round2((targetSeller - frozenSeller) / flexible.length));
     }
   });
-  /* Imposto do ajuste manual: total bruto novo x percentual,
-     distribuído nas parcelas não pagas (paga fica congelada). */
+  /* Imposto do ajuste manual: distribuído só nas previstas
+     (recebida/paga mantém bruta, imposto e líquida da época). */
   if (flexible.length) {
     const flexibleGross = flexible.reduce((t, i) => t + (Number(i.amount) || 0), 0);
     const targetTax = taxForAmount(flexibleGross, commission.taxPercent) || 0;
-    const frozenTax = 0;
     flexible.forEach((inst, idx) => {
       inst.grossAmount = inst.amount;
       inst.taxPercent = commission.taxPercent;
       inst.taxAmount = idx === flexible.length - 1
-        ? round2(targetTax - frozenTax
+        ? round2(targetTax
           - flexible.slice(0, -1).reduce((t, i) => t + (Number(i.taxAmount) || 0), 0))
         : taxForAmount(inst.amount, commission.taxPercent);
       inst.netAmount = round2(inst.amount - inst.taxAmount);
@@ -1854,6 +2053,84 @@ function scaleInstallmentsToTotal(commission, newTotal, newSellerTotal) {
   }
   return syncCommissionFromInstallments(commission);
 }
+/* Abatimento de reaprovação: venda aprovada de novo depois de a
+ * comissão anterior ser cancelada não paga duas vezes. O que a
+ * administradora já pagou (parcelas recebida/paga da cancelada)
+ * abate a bruta da comissão nova; a parte do vendedor nessas
+ * parcelas (já paga ou recebida histórica ainda a pagar na folha)
+ * abate o valor do vendedor na nova — somando paga + histórica a
+ * pagar + nova, o vendedor recebe o total uma vez só. A redução cai
+ * nas primeiras parcelas previstas (FIFO), fica gravada por
+ * parcela (abatedGrossAmount/abatedSellerAmount) e no cabeçalho
+ * (abatedGrossAmount/abatedSellerAmount/abatedFromCommissionIds),
+ * e é reaplicada igual a cada recálculo de grade — prevista nasce
+ * fresca do cronograma, então não abate duas vezes. Ajuste manual
+ * do gestor supersede: total manual é o total final, sem abatimento
+ * por cima. */
+function applyCommissionAbatement(commission) {
+  const grossTarget = Math.max(0, Number(commission.abatedGrossAmount) || 0);
+  const sellerTarget = Math.max(0, Number(commission.abatedSellerAmount) || 0);
+  let grossLeft = grossTarget;
+  let sellerLeft = sellerTarget;
+  for (const inst of commission.installments || []) {
+    inst.abatedGrossAmount = 0;
+    inst.abatedSellerAmount = 0;
+    if (inst.status !== 'prevista') continue;
+    if (grossLeft > 0 && Number(inst.amount) > 0) {
+      const cut = Math.min(grossLeft, Number(inst.amount));
+      inst.amount = round2(inst.amount - cut);
+      inst.grossAmount = inst.amount;
+      inst.taxAmount = taxForAmount(inst.amount, inst.taxPercent);
+      inst.netAmount = round2(inst.amount - (inst.taxAmount || 0));
+      inst.abatedGrossAmount = round2(cut);
+      grossLeft = round2(grossLeft - cut);
+    }
+    if (sellerLeft > 0 && Number(inst.sellerAmount) > 0) {
+      const cut = Math.min(sellerLeft, Number(inst.sellerAmount));
+      inst.sellerAmount = round2(inst.sellerAmount - cut);
+      inst.abatedSellerAmount = round2(cut);
+      sellerLeft = round2(sellerLeft - cut);
+    }
+  }
+  return commission;
+}
+function priorCancelledAbatement(sale) {
+  let gross = 0;
+  let seller = 0;
+  const fromCommissionIds = [];
+  for (const c of db.commissions || []) {
+    if (c.saleId !== sale.id || c.status !== 'cancelada') continue;
+    withSellerShare(c);
+    let contributed = false;
+    const installments = Array.isArray(c.installments) ? c.installments : [];
+    if (!installments.length) {
+      /* Cancelada antiga sem parcelas: vale o cabeçalho. */
+      if ((c.receivedAt || c.paidAt) && Number(c.amount) > 0) {
+        gross += Number(c.amount);
+        contributed = true;
+      }
+      if ((c.receivedAt || c.paidAt) && c.sellerId === sale.sellerId
+        && Number(c.sellerAmount) > 0) seller += Number(c.sellerAmount);
+    }
+    for (const inst of installments) {
+      if (inst.status === 'recebida' || inst.status === 'paga') {
+        gross += Number(inst.amount) || 0;
+        contributed = true;
+      }
+      if ((inst.status === 'recebida' || inst.status === 'paga')
+        && c.sellerId === sale.sellerId) {
+        seller += Number(inst.sellerAmount) || 0;
+      }
+    }
+    if (contributed) fromCommissionIds.push(c.id);
+  }
+  return {
+    abatedGrossAmount: round2(gross),
+    abatedSellerAmount: round2(seller),
+    abatedFromCommissionIds: fromCommissionIds,
+  };
+}
+
 /** Nasce na aprovação do administrativo. Idempotente por venda ativa. */
 function createCommissionForSale(sale, atIso) {
   if (!sale || sale.isTest) return null;
@@ -1869,6 +2146,7 @@ function createCommissionForSale(sale, atIso) {
     cancelledAt: null, cancelReason: '',
     manualAmount: false, manualSellerAmount: false, adjustments: [],
     installments: [],
+    ...priorCancelledAbatement(sale),
     updatedAt: nowIso(),
   };
   applyCommissionCalc(commission, sale);
@@ -1884,7 +2162,9 @@ function cancelCommissionForSale(sale, reason) {
   for (const active of actives) {
     withSellerShare(active);
     for (const inst of active.installments || []) {
-      if (inst.status === 'prevista' || inst.status === 'recebida') inst.status = 'cancelada';
+      /* Só prevista cancela: recebida/paga é dinheiro que já se
+       * moveu e continua histórica em borderô/folha/caixa. */
+      if (inst.status === 'prevista') inst.status = 'cancelada';
     }
     active.status = 'cancelada';
     active.cancelledAt = nowIso();
@@ -1927,7 +2207,19 @@ function backfillCommissions() {
     if (db.commissions.some((c) => c.saleId === sale.id)) continue;
     createCommissionForSale(sale, (sale.review && sale.review.at) || sale.updatedAt);
   }
-  for (const commission of db.commissions || []) withSellerShare(commission);
+  for (const commission of db.commissions || []) {
+    /* Legado: cancelamento antigo marcava recebida como cancelada.
+     * Com receivedAt gravado, ela volta a recebida (histórica);
+     * com paidAt, paga. Prevista cancelada continua cancelada. */
+    if (commission.status === 'cancelada') {
+      for (const inst of commission.installments || []) {
+        if (inst.status === 'cancelada' && inst.receivedAt) {
+          inst.status = inst.paidAt ? 'paga' : 'recebida';
+        }
+      }
+    }
+    withSellerShare(commission);
+  }
 }
 
 // ------------------------------------------------------------ estado / KPIs
@@ -1985,6 +2277,50 @@ const isPublicationWorkday = (dateStr) => {
   const dow = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
   return dow >= 1 && dow <= 5; // segunda a sexta
 };
+/* Período desligado não acumula dívida de publicações: pausa
+ * automática do dia seguinte ao desligamento até a véspera da
+ * reativação (o dia do desligamento e o da volta contam, a pessoa
+ * estava/voltou a estar na empresa). O histórico fica em
+ * seller.inactivePeriods [{from,to}] (to exclusivo, null = ainda
+ * desligado); deactivatedAt sozinho não bastava porque ele é
+ * limpo ao reativar. Base antiga com vendedor desligado e só
+ * deactivatedAt ganha o período aberto na leitura, sem migração;
+ * período já encerrado antes desta correção não tem como ser
+ * reconstruído e não é inventado. */
+function sellerInactivePeriods(seller) {
+  const periods = (Array.isArray(seller.inactivePeriods)
+    ? seller.inactivePeriods : [])
+    .filter((period) => period && isDateStr(period.from)
+      && (period.to === null || period.to === undefined || isDateStr(period.to)))
+    .map((period) => ({ from: period.from, to: period.to || null }));
+  if (seller.active === false && seller.deactivatedAt
+    && !periods.some((period) => !period.to)) {
+    const deactivatedDate = dateInSP(seller.deactivatedAt);
+    if (isDateStr(deactivatedDate)) {
+      periods.push({ from: addDays(deactivatedDate, 1), to: null });
+    }
+  }
+  return periods;
+}
+const isSellerInactiveOn = (seller, date) => sellerInactivePeriods(seller)
+  .some((period) => date >= period.from && (!period.to || date < period.to));
+function openSellerInactivePeriod(seller) {
+  if (!Array.isArray(seller.inactivePeriods)) seller.inactivePeriods = [];
+  if (seller.inactivePeriods.some((period) => period && !period.to)) return;
+  const deactivatedDate = dateInSP(seller.deactivatedAt) || todaySP();
+  seller.inactivePeriods.push({ from: addDays(deactivatedDate, 1), to: null });
+}
+function closeSellerInactivePeriod(seller) {
+  if (!Array.isArray(seller.inactivePeriods)) seller.inactivePeriods = [];
+  const today = todaySP();
+  const open = seller.inactivePeriods.find((period) => period && !period.to);
+  if (open) { open.to = today; return; }
+  const deactivatedDate = dateInSP(seller.deactivatedAt);
+  if (isDateStr(deactivatedDate)) {
+    const from = addDays(deactivatedDate, 1);
+    if (from < today) seller.inactivePeriods.push({ from, to: today });
+  }
+}
 function publicationStartDate(seller) {
   const dates = [];
   if (isDateStr(seller.publicationsStartDate)) dates.push(seller.publicationsStartDate);
@@ -2010,12 +2346,13 @@ function publicationLedger(seller, untilDate) {
     const entry = byDate.get(date) || null;
     const pause = pauseByDate.get(date) || null;
     const workday = isPublicationWorkday(date);
-    const base = workday && !pause ? PUBLICATION_DAILY_GOAL : 0;
+    const inactive = isSellerInactiveOn(seller, date);
+    const base = workday && !pause && !inactive ? PUBLICATION_DAILY_GOAL : 0;
     const goal = balance + base;
     const done = entry ? Math.max(0, Math.round(numOr(entry.total, 0))) : 0;
     const balanceAfter = Math.max(0, goal - done);
     rows.push({
-      date, workday, paused: !!pause,
+      date, workday, paused: !!pause, inactive,
       pauseReason: pause ? str(pause.reason) : '',
       base, goal, done,
       launched: !!entry, late: !!(entry && entry.late),
@@ -2047,13 +2384,26 @@ function publicationSummaryRow(seller, today) {
     if (row.done >= row.goal) streak += 1;
     else break;
   }
+  /* Meta de cada dia consultável pelo formulário (últimos 367
+   * dias, o alcance do lançamento atrasado): goalsByDate[date] é a
+   * meta daquele dia (saldo anterior + 50, ou só o saldo em fim de
+   * semana/pausa/desligamento) — sem isso o formulário de data
+   * antiga mostrava 50 mesmo com saldo acumulado. history segue
+   * curto (21 dias) p/ a tela; goalsByDate é só número por data. */
+  const goalsByDate = {};
+  const goalsFrom = addDays(today, -366);
+  for (const row of ledger) {
+    if (row.date >= goalsFrom) goalsByDate[row.date] = row.goal;
+  }
   return {
     sellerId: seller.id, name: seller.name, teamId: seller.teamId || null,
     active: seller.active !== false,
     startDate: publicationStartDate(seller),
+    goalsByDate,
     todayGoal: todayRow.goal, todayBase: todayRow.base,
     todayDone: todayRow.done, todayLaunched: todayRow.launched,
     todayPaused: todayRow.paused, todayWorkday: todayRow.workday,
+    todayInactive: !!todayRow.inactive,
     balanceBeforeToday: todayRow.balanceBefore,
     missingToday: Math.max(0, todayRow.goal - todayRow.done),
     balance, nextGoal: PUBLICATION_DAILY_GOAL + Math.max(0, todayRow.goal - todayRow.done),
@@ -2493,6 +2843,25 @@ function buildState(user, month) {
       && referralOfSale(s, leadByIdMap).source === 'indicacao');
     const bySellerMap = new Map();
     const referrerMap = new Map();
+    /* Mesmo indicador escrito de jeitos diferentes soma junto: nome
+       normalizado (espaços, acentos e caixa fora). O vínculo
+       referredByLeadId manda na chave; venda só com nome casa com o
+       cadastro de mesmo nome normalizado quando ele é único no
+       escopo de quem olha, e o leadId vem preenchido. */
+    const normalizeReferrerName = (value) => str(value)
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR');
+    const leadIdByNormalizedName = new Map();
+    const ambiguousNames = new Set();
+    for (const lead of db.leads) {
+      if (!inScope(lead.sellerId)) continue;
+      const key = normalizeReferrerName(lead.name);
+      if (!key) continue;
+      if (leadIdByNormalizedName.has(key)
+        && leadIdByNormalizedName.get(key) !== lead.id) ambiguousNames.add(key);
+      else leadIdByNormalizedName.set(key, lead.id);
+    }
+    for (const key of ambiguousNames) leadIdByNormalizedName.delete(key);
     for (const sale of referralSales) {
       const ref = referralOfSale(sale, leadByIdMap);
       const row = bySellerMap.get(sale.sellerId)
@@ -2500,12 +2869,20 @@ function buildState(user, month) {
       row.count += 1;
       row.total += numOr(sale.value, 0);
       bySellerMap.set(sale.sellerId, row);
-      const referrerName = ref.referredByName || 'Indicação sem nome registrado';
-      /* Mesmo indicador com vínculo num cliente e só nome em outro
-         soma junto: a chave é o nome normalizado. */
-      const key = referrerName.toLocaleLowerCase('pt-BR');
+      const typedName = str(ref.referredByName).replace(/\s+/g, ' ');
+      const leadId = ref.referredByLeadId
+        || (typedName
+          ? leadIdByNormalizedName.get(normalizeReferrerName(typedName)) || null
+          : null);
+      const linkedLead = leadId ? leadByIdMap.get(leadId) : null;
+      const referrerName = (linkedLead && linkedLead.name)
+        || typedName || 'Indicação sem nome registrado';
+      const key = leadId ? `lead:${leadId}`
+        : `name:${normalizeReferrerName(referrerName)}`;
       const who = referrerMap.get(key)
-        || { name: referrerName, leadId: ref.referredByLeadId, count: 0, total: 0 };
+        || { name: referrerName, leadId: leadId || null, count: 0, total: 0 };
+      if (!who.leadId && leadId) who.leadId = leadId;
+      if (linkedLead && linkedLead.name) who.name = linkedLead.name;
       who.count += 1;
       who.total += numOr(sale.value, 0);
       referrerMap.set(key, who);
@@ -2643,16 +3020,26 @@ route('POST', '/api/setup', (req, res, body) => {
    * está definido no ambiente; aí tentativa errada tem limite, para
    * não testar token à vontade. */
   const setupKey = rateLimitKey(req, 'setup-token');
+  /* Chave global adicional, com limite folgado (50 falhas na janela):
+   * rodar o X-Forwarded-For/IP não fura o limite do token, e o uso
+   * legítimo (primeiro acesso é uma vez só, com poucos erros de
+   * digitação) nunca encosta nele. O limite por IP continua valendo
+   * em paralelo. */
+  const setupGlobalKey = 'setup-token|global';
+  const SETUP_GLOBAL_MAX_FAILURES = 50;
   if (setupTokenRequired()) {
-    if (recentLoginFailures(setupKey).length >= LOGIN_MAX_FAILURES) {
+    if (recentLoginFailures(setupKey).length >= LOGIN_MAX_FAILURES
+      || recentLoginFailures(setupGlobalKey).length >= SETUP_GLOBAL_MAX_FAILURES) {
       audit('setup.failure', null, { reason: 'rate_limited' });
       throw new HttpError(429,
         'Muitas tentativas de primeiro acesso. Aguarde alguns minutos e tente novamente.');
     }
     if (!setupTokenOk(body.setupToken)) {
-      const list = recentLoginFailures(setupKey);
-      list.push(Date.now());
-      loginFailures.set(setupKey, list);
+      for (const key of [setupKey, setupGlobalKey]) {
+        const list = recentLoginFailures(key);
+        list.push(Date.now());
+        loginFailures.set(key, list);
+      }
       audit('setup.failure', null, {
         email: str(body.email).slice(0, 254).toLowerCase(), reason: 'invalid_token',
       });
@@ -2669,6 +3056,7 @@ route('POST', '/api/setup', (req, res, body) => {
   db.users.push(user);
   createSession(res, req, user.id); // já salva o banco
   loginFailures.delete(setupKey);
+  loginFailures.delete(setupGlobalKey);
   audit('setup.success', user, { email: user.email });
   return { status: 201, body: { user: publicUser(user) } };
 });
@@ -2676,14 +3064,17 @@ route('POST', '/api/setup', (req, res, body) => {
 // endereço real da conexão (socket), NUNCA o X-Forwarded-For: esse
 // cabeçalho é forjável pelo cliente e trocá-lo a cada tentativa furava
 // o limite. Atrás de proxy conhecido, CRM_TRUST_PROXY=1 faz valer o
-// primeiro IP do X-Forwarded-For. O login limita por conta (e-mail)
+// último IP do X-Forwarded-For (o que o proxy anexa; os anteriores
+// o cliente pode forjar). O login limita por conta (e-mail)
 // E por e-mail+IP: rodar IP não contorna, e o limite da conta vale
 // mesmo com IP compartilhado atrás de proxy.
 const loginFailures = new Map();
 const dummyPassword = hashPassword(crypto.randomBytes(24).toString('hex'));
 function clientIp(req) {
   if (TRUST_PROXY) {
-    const forwarded = str(req.headers['x-forwarded-for']).split(',')[0].trim();
+    const parts = str(req.headers['x-forwarded-for'])
+      .split(',').map((part) => part.trim()).filter(Boolean);
+    const forwarded = parts[parts.length - 1];
     if (forwarded) return forwarded.slice(0, 64);
   }
   return (req.socket && req.socket.remoteAddress) || 'sem-ip';
@@ -2781,19 +3172,23 @@ route('PUT', '/api/me/photo', (req, res, body) => {
 route('POST', '/api/change-password', (req, res, body) => {
   const user = requireUser(req);
   /* Mesmo limite do login: senha atual errada repetida trava por um
-     tempo (chave por usuário + endereço real da conexão). */
-  const key = rateLimitKey(req, `change-password|${user.id}`);
-  if (recentLoginFailures(key).length >= LOGIN_MAX_FAILURES) {
+     tempo. Chave por usuário E por usuário+IP, como o login por
+     conta: rodar o IP/X-Forwarded-For não fura o limite. */
+  const keys = [`change-password|usuario|${user.id}`,
+    rateLimitKey(req, `change-password|${user.id}`)];
+  if (keys.some((key) => recentLoginFailures(key).length >= LOGIN_MAX_FAILURES)) {
     throw new HttpError(429,
       'Muitas tentativas de trocar a senha. Aguarde alguns minutos e tente novamente.');
   }
   if (!verifyPassword(typeof body.current === 'string' ? body.current : '', user)) {
-    const list = recentLoginFailures(key);
-    list.push(Date.now());
-    loginFailures.set(key, list);
+    for (const key of keys) {
+      const list = recentLoginFailures(key);
+      list.push(Date.now());
+      loginFailures.set(key, list);
+    }
     throw new HttpError(401, 'Senha atual incorreta.');
   }
-  loginFailures.delete(key);
+  for (const key of keys) loginFailures.delete(key);
   validateNewPassword(body.next, 'A nova senha');
   Object.assign(user, hashPassword(body.next));
   const keep = tokenHash(sessionToken(req) || '');
@@ -3042,7 +3437,7 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
   const beforeSale = sale ? structuredClone(sale) : null;
   applyLeadFields(nextLead, leadPatch, user);
   if (!nextLead.name) throw bad('Informe o nome completo do cliente.');
-  if (nextSale) applySaleFields(nextSale, salePatch, nextLead);
+  if (nextSale) applySaleFields(nextSale, salePatch, nextLead, user);
   if (nextSale) {
     /* Salvar a ficha sem finalizar é liberado (documento pode ser fixado
      * depois), mas dado de fechamento não pode ser apagado/incompleto. */
@@ -3069,7 +3464,8 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
       name: nextLead.spouse.name || null, phone: nextLead.spouse.phone || null,
       email: nextLead.spouse.email || null, cpf: nextLead.spouse.cpf || null,
     }) || null));
-  const saleChange = nextSale ? changed(beforeSale, nextSale, FICHA_SALE_KEYS) : false;
+  const saleChange = nextSale ? changed(beforeSale, nextSale,
+    [...FICHA_SALE_KEYS, 'source', 'referredByName', 'referredByLeadId']) : false;
   let reopenedReview = false;
   if (nextSale && nextSale.status === 'aprovada' && (criticalLeadChange || saleChange)) {
     nextSale.status = 'aguardando';
@@ -3271,6 +3667,13 @@ async function handleDocumentUpload(req, res, leadId) {
     throw err;
   }
   if (previous) removeStoredFile(previous);
+  /* Auditoria do envio/substituição: só ids, categoria e se
+   * substituiu/reabriu conferência — sem conteúdo, nome de arquivo
+   * nem CPF. */
+  audit('document.uploaded', user, {
+    documentId: doc.id, leadId: lead.id, category,
+    replaced: !!previous, reopenedReview,
+  });
   return sendJson(req, res, 201, {
     document: publicDocument(doc), documents: documentsPayload(lead), reopenedReview,
   });
@@ -3398,7 +3801,7 @@ route('POST', '/api/sales', (req, res, body) => {
   };
   if (sale.sellerId && !db.sellers.some((s) => s.id === sale.sellerId)) throw bad('Vendedor não encontrado.');
   assertSellerCanReceive(sale.sellerId, null);
-  applySaleFields(sale, body, lead);
+  applySaleFields(sale, body, lead, user);
   assertClosingComplete(lead, sale); // TRAVA: 422 + missing[]
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
   if (lead.sellerId && sale.sellerId !== lead.sellerId) {
@@ -3422,7 +3825,8 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
   const saleBefore = JSON.stringify([sale.leadId, sale.sellerId, sale.value,
     sale.segment, sale.date, sale.group, sale.quota, sale.administradoraId,
     sale.code, sale.bidPercent, sale.bidValue, sale.netCredit, sale.entryValue,
-    sale.installmentOriginal, sale.installmentReduced]);
+    sale.installmentOriginal, sale.installmentReduced,
+    sale.source || null, sale.referredByName || '', sale.referredByLeadId || null]);
   let lead = findOr404(db.leads, sale.leadId, 'Lead');
   // Troca de lead: precisa existir; vendedor só para lead próprio.
   if (body.leadId !== undefined && str(body.leadId) !== sale.leadId) {
@@ -3447,7 +3851,7 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
       sale.sellerId = wanted;
     }
   }
-  applySaleFields(sale, body, lead);
+  applySaleFields(sale, body, lead, user);
   assertClosingComplete(lead, sale);
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
   if (lead.sellerId && sale.sellerId !== lead.sellerId) {
@@ -3458,7 +3862,8 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
     sale.value, sale.segment, sale.date, sale.group, sale.quota,
     sale.administradoraId, sale.code, sale.bidPercent, sale.bidValue,
     sale.netCredit, sale.entryValue, sale.installmentOriginal,
-    sale.installmentReduced]);
+    sale.installmentReduced,
+    sale.source || null, sale.referredByName || '', sale.referredByLeadId || null]);
   if (sale.status === 'aprovada' && saleChanged) {
     // Editou venda aprovada: volta para nova conferência do administrativo,
     // decisão e checklist zerados, pré-checagem pendente de novo.
@@ -3492,7 +3897,7 @@ route('POST', '/api/sales/:id/resubmit', (req, res, body, params) => {
   // Correções podem vir no corpo do reenvio ou já ter sido feitas via PUT.
   if (body && Object.keys(body).length) {
     if (body.lead && typeof body.lead === 'object') applyLeadFields(lead, body.lead, user);
-    applySaleFields(sale, body, lead);
+    applySaleFields(sale, body, lead, user);
   }
   backfillSaleFromLead(sale, lead); // mesmo sem corpo: vazio herda do lead
   assertClosingComplete(lead, sale);
@@ -3847,8 +4252,8 @@ route('POST', '/api/publications', (req, res, body) => {
   const nextGoal = PUBLICATION_DAILY_GOAL + missing;
   const message = date === today
     ? (missing > 0
-      ? `Faltaram ${missing}. Sua meta de ${nextDate === addDays(today, 1) ? 'amanhã' : 'do próximo dia útil'} é ${nextGoal}.`
-      : `Meta batida! Sua meta de ${nextDate === addDays(today, 1) ? 'amanhã' : 'do próximo dia útil'} é ${nextGoal}.`)
+      ? `Faltaram ${missing}. Sua meta ${nextDate === addDays(today, 1) ? 'de amanhã' : 'do próximo dia útil'} é ${nextGoal}.`
+      : `Meta batida! Sua meta ${nextDate === addDays(today, 1) ? 'de amanhã' : 'do próximo dia útil'} é ${nextGoal}.`)
     : (missing > 0
       ? `Lançamento atrasado salvo. Faltaram ${missing} naquele dia. Sua meta de hoje é ${summary.todayGoal}.`
       : `Lançamento atrasado salvo. Meta daquele dia batida. Sua meta de hoje é ${summary.todayGoal}.`);
@@ -3913,7 +4318,7 @@ route('POST', '/api/sellers', (req, res, body) => {
     email: capStr(body.email, 254, 'E-mail').toLowerCase(),
     phone: capStr(body.phone, 32, 'Telefone'), teamId: str(body.teamId) || null,
     goal: numField(body.goal, 'Meta') ?? 0, photo: imageOrNull(body.photo, 'Foto') ?? null,
-    active: true, deactivatedAt: null, createdAt: nowIso(),
+    active: true, deactivatedAt: null, inactivePeriods: [], createdAt: nowIso(),
     publicationsStartDate: todaySP(),
   };
   if (!seller.name) throw bad('Informe o nome do vendedor.');
@@ -3952,7 +4357,11 @@ route('PUT', '/api/sellers/:id', (req, res, body, params) => {
     /* Desligar NÃO apaga nada: perfil, leads, vendas e histórico ficam
        salvos p/ o gestor recapitular/redistribuir; só o login cai.
        Reativar o cadastro não reativa o login sozinho (segurança). */
-    if (!seller.active && wasActive) seller.deactivatedAt = nowIso();
+    if (!seller.active && wasActive) {
+      seller.deactivatedAt = nowIso();
+      openSellerInactivePeriod(seller);
+    }
+    if (seller.active && !wasActive) closeSellerInactivePeriod(seller);
     if (seller.active) seller.deactivatedAt = null;
   }
   if (!seller.active) deactivateSellerLogin(seller.id);
@@ -3983,7 +4392,10 @@ route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
   if (hasHistory) {
     // Com histórico, desliga em vez de apagar: perfil, leads, vendas e
     // histórico ficam salvos p/ recapitulação e redistribuição.
-    if (seller.active !== false) seller.deactivatedAt = nowIso();
+    if (seller.active !== false) {
+      seller.deactivatedAt = nowIso();
+      openSellerInactivePeriod(seller);
+    }
     seller.active = false;
     deactivateSellerLogin(seller.id);
     saveDb();
@@ -4392,7 +4804,11 @@ route('POST', '/api/commissions/:id/pay', (req, res, body, params) => {
   requireRole(user, ['gestor'],
     'Comissões são só do gestor. Administrativo e vendedor não têm acesso.');
   const commission = findOr404(db.commissions || [], params.id, 'Comissão');
-  if (commission.status === 'cancelada') {
+  /* Cancelada com parcela recebida histórica: o dinheiro entrou da
+   * administradora e o vendedor ainda pode receber a parte dele.
+   * Sem recebida, cancelada não paga nada. */
+  if (commission.status === 'cancelada'
+    && !(commission.installments || []).some((i) => i.status === 'recebida')) {
     throw new HttpError(409, 'Esta comissão foi cancelada e não pode ser paga.');
   }
   if (commission.amount === null || commission.amount === undefined) {
@@ -4569,6 +4985,17 @@ function borderoRow(c, inst) {
     isAdjustment: !!c.isAdjustment,
     adjustmentReason: c.adjustmentReason || '',
     manualAmount: !!c.manualAmount,
+    /* Parcela recebida/paga de comissão cancelada: histórica —
+     * dinheiro que já se moveu, visível em borderô/folha/caixa,
+     * fora do checklist de envio p/ a administradora. */
+    historical: c.status === 'cancelada',
+    cancelledCommission: c.status === 'cancelada',
+    commissionStatus: c.status,
+    cancelReason: c.cancelReason || '',
+    abatedGrossAmount: Number(inst.abatedGrossAmount) || 0,
+    abatedSellerAmount: Number(inst.abatedSellerAmount) || 0,
+    commissionAbatedGrossAmount: Number(c.abatedGrossAmount) || 0,
+    commissionAbatedSellerAmount: Number(c.abatedSellerAmount) || 0,
     /* Lançamento automático: parcela já entra no borderô da
      * semana na aprovação; pronta p/ enviar só após a assembleia
      * confirmada. Ajuste manual do gestor não depende de assembleia. */
@@ -4626,10 +5053,14 @@ function dateInBorderoPeriod(dateStr, f) {
 function borderoRows(f, { paidByPaidMonth = false } = {}) {
   const rows = [];
   for (const c of db.commissions || []) {
-    if (c.status === 'cancelada' || !commissionMatchesBordero(c, f)) continue;
+    if (!commissionMatchesBordero(c, f)) continue;
     withSellerShare(c);
     for (const inst of c.installments || []) {
       if (inst.status === 'cancelada') continue;
+      /* Cancelada só entra com parcela recebida/paga (histórica);
+       * prevista dela nunca volta ao borderô. */
+      if (c.status === 'cancelada'
+        && inst.status !== 'recebida' && inst.status !== 'paga') continue;
       const row = borderoRow(c, inst);
       const rowDate = paidByPaidMonth && inst.status === 'paga' && inst.paidAt
         ? inst.paidAt : row.dueDate;
@@ -4686,12 +5117,19 @@ function borderoFingerprint(f, rows, semValor) {
       r.anticipated ? 1 : 0, r.assemblyDate || '',
       r.assemblyConfirmed ? 1 : 0, r.clientName || '', r.sellerName || '',
       r.administradoraName || '', r.teamName || '',
-      r.anticipationReason || '', r.receivedAt || '', r.paidAt || '']),
+      r.anticipationReason || '', r.receivedAt || '', r.paidAt || '',
+      r.historical ? 1 : 0, r.abatedGrossAmount || 0,
+      r.abatedSellerAmount || 0]),
     semValor: semValor.map((c) => c.id).sort(),
   };
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 function borderoChecklist(f, rows, semValor) {
+  /* Históricas (recebida/paga de comissão cancelada) não vão p/ a
+   * administradora de novo: fora das conferências de envio, com
+   * alerta próprio p/ o gestor enxergar o que já se moveu. */
+  const historicalRows = rows.filter((r) => r.historical);
+  rows = rows.filter((r) => !r.historical);
   const items = [];
   const add = (key, label, ok, detail, blocking = true) => {
     items.push({ key, label, ok: !!ok, detail: detail || '',
@@ -4738,7 +5176,7 @@ function borderoChecklist(f, rows, semValor) {
   const brutaErrada = rows.filter((r) => {
     if (r.grossAmount === null || r.grossAmount === undefined
       || Number(r.grossAmount) === 0) return true;
-    if (r.isAdjustment || r.manualAmount) return false;
+    if (r.isAdjustment || r.manualAmount || r.abatedGrossAmount > 0) return false;
     const expected = round2(Number(r.baseValue) * Number(r.percent) / 100);
     return Math.abs(expected - Number(r.grossAmount)) > 0.10;
   });
@@ -4827,6 +5265,13 @@ function borderoChecklist(f, rows, semValor) {
   if (manuais.length) {
     add('ajustes_manuais', 'Ajustes manuais no borderô', false,
       `${manuais.length} parcela(s) com valor ajustado pelo gestor/diferença: ${names(manuais)}. Confira o motivo antes de enviar.`,
+      false);
+  }
+  if (historicalRows.length) {
+    add('historico_cancelado', 'Parcelas históricas de comissão cancelada', false,
+      `${historicalRows.length} parcela(s) já recebida(s)/paga(s) de comissão `
+      + 'cancelada aparecem como histórico e não entram no envio para a '
+      + 'administradora; na reaprovação, o já pago é abatido da comissão nova.',
       false);
   }
   const blockers = items.filter((i) => !i.ok && i.blocking);
@@ -4931,6 +5376,11 @@ route('GET', '/api/bordero', (req, res, body, params, query) => {
       pagasTax: sumRows(byInst('paga'), 'taxAmount'),
       pagasNet: sumRows(byInst('paga'), 'netAmount'),
       pagasCount: byInst('paga').length,
+      historicalCount: rows.filter((r) => r.historical).length,
+      historicalAmount: sumRows(rows.filter((r) => r.historical), 'amount'),
+      historicalNet: sumRows(rows.filter((r) => r.historical), 'netAmount'),
+      historicalSellerAmount: sumRows(
+        rows.filter((r) => r.historical), 'sellerAmount'),
       aguardandoAssembleiaCount: rows.filter((r) => !r.assemblyConfirmed).length,
       aguardandoAssembleiaNet: sumRows(
         rows.filter((r) => !r.assemblyConfirmed), 'netAmount'),
@@ -5090,9 +5540,9 @@ function sellerMonthlyRemuneration(sellerId, awardMonth) {
  *  a folha do dia 1º — NÃO altera premiação/salário do vendedor. */
 function commissionCashForMonth(month) {
   const received = [];
+  const historicalReceived = [];
   const previstas = [];
   for (const c of db.commissions || []) {
-    if (c.status === 'cancelada') continue;
     withSellerShare(c);
     for (const inst of c.installments || []) {
       if (inst.status === 'cancelada'
@@ -5105,8 +5555,11 @@ function commissionCashForMonth(month) {
           ? inst.netAmount : netForAmount(inst.amount, c.taxPercent),
       };
       if ((inst.status === 'recebida' || inst.status === 'paga')
-        && str(inst.receivedAt).slice(0, 7) === month) received.push(row);
-      if (inst.status === 'prevista'
+        && str(inst.receivedAt).slice(0, 7) === month) {
+        received.push(row);
+        if (c.status === 'cancelada') historicalReceived.push(row);
+      }
+      if (c.status !== 'cancelada' && inst.status === 'prevista'
         && str(inst.dueDate || inst.dueMonth).slice(0, 7) === month) previstas.push(row);
     }
   }
@@ -5116,7 +5569,11 @@ function commissionCashForMonth(month) {
     taxAmount: sumRows(rows, 'taxAmount'),
     netAmount: sumRows(rows, 'netAmount'),
   });
-  return { month, received: totalsOf(received), previstas: totalsOf(previstas) };
+  return {
+    month, received: totalsOf(received),
+    historicalReceived: totalsOf(historicalReceived),
+    previstas: totalsOf(previstas),
+  };
 }
 /** Folha mensal do dia 1º: fecha o mês anterior (ou o mês escolhido),
  *  lista cada colaborador e soma o caixa necessário. Só do gestor.
@@ -5129,16 +5586,33 @@ function monthlyPayroll(month) {
     .filter((sale) => !sale.isTest && sale.status === 'aprovada'
       && String(sale.date || '').slice(0, 7) === month)
     .map((sale) => sale.sellerId));
+  /* Entra na folha quem estava ativo em algum dia do mês: desligado
+   * no meio/depois do mês continua na folha do mês trabalhado, e
+   * quem entrou depois do mês não ganha salário retroativo. Mês de
+   * criação e de desligamento no fuso America/Sao_Paulo (createdAt
+   * em UTC viraria o mês no dia 1º de madrugada). Venda aprovada no
+   * mês ou baixa já feita mantêm a pessoa na folha de qualquer
+   * jeito (premiação/baixa é dela). */
+  const monthStart = `${month}-01`;
+  const monthEnd = addDays(`${shiftMonth(month, 1)}-01`, -1);
+  const activeOnDate = (seller, date) => {
+    const createdDate = dateInSP(seller.createdAt);
+    if (createdDate && date < createdDate) return false;
+    if (isSellerInactiveOn(seller, date)) return false;
+    /* Desligado sem deactivatedAt nem histórico (base muito antiga):
+     * não dá p/ saber quando saiu — só venda/baixa o mantém. */
+    if (seller.active === false && !seller.deactivatedAt
+      && !(Array.isArray(seller.inactivePeriods)
+        && seller.inactivePeriods.length)) return false;
+    return true;
+  };
   const sellerIds = new Set([
     ...(db.sellers || []).filter((seller) => {
-      /* Desligado que vendeu no mês continua na folha (premiação é
-         dele); quem entrou depois do mês não ganha salário retroativo. */
-      const createdMonth = seller.createdAt
-        ? String(seller.createdAt).slice(0, 7) : '';
-      if (createdMonth && createdMonth > month
-        && !soldInMonth.has(seller.id)
-        && !paymentBySeller.has(seller.id)) return false;
-      return seller.active !== false || soldInMonth.has(seller.id);
+      if (soldInMonth.has(seller.id) || paymentBySeller.has(seller.id)) return true;
+      for (let date = monthStart; date <= monthEnd; date = addDays(date, 1)) {
+        if (activeOnDate(seller, date)) return true;
+      }
+      return false;
     }).map((seller) => seller.id),
     ...payments.map((p) => p.sellerId),
   ]);
@@ -5162,6 +5636,16 @@ function monthlyPayroll(month) {
       paidAt: payment ? payment.paidAt : null,
       paidBy: payment ? payment.paidBy : null,
       paymentId: payment ? payment.id : null,
+      /* Fotografia da baixa p/ o recibo fechar com o total pago
+       * mesmo se o cálculo atual mudar depois (auditoria 2026-12-19). */
+      payment: payment ? {
+        amount: round2(payment.amount),
+        awards: Array.isArray(payment.awards) ? payment.awards : [],
+        linearBonus: payment.linearBonus || null,
+        awardTotal: payment.awardTotal != null ? payment.awardTotal : null,
+        linearBonusAmount: payment.linearBonusAmount != null
+          ? payment.linearBonusAmount : null,
+      } : null,
     };
   }).sort((a, b) => a.sellerName.localeCompare(b.sellerName, 'pt-BR'));
   const totalGeral = round2(rows.reduce((t, r) => t + r.total, 0));
@@ -5320,6 +5804,9 @@ route('GET', '/api/bordero/folha', (req, res, body, params, query) => {
       pagasGross: sumRows(pagas, 'grossAmount'),
       pagasTax: sumRows(pagas, 'taxAmount'),
       pagasNet: sumRows(pagas, 'netAmount'),
+      historicoCount: all.filter((r) => r.historical).length,
+      historicoAPagar: sumRows(aPagar.filter((r) => r.historical), 'sellerAmount'),
+      historicoPagas: sumRows(pagas.filter((r) => r.historical), 'sellerAmount'),
       aReceber: sumRows(aReceber, 'sellerAmount'),
       aReceberGross: sumRows(aReceber, 'grossAmount'),
       aReceberTax: sumRows(aReceber, 'taxAmount'),

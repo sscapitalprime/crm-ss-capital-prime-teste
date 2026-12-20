@@ -65,12 +65,72 @@ const LOGIN_WINDOW_MS = clampEnvInt(process.env.CRM_LOGIN_WINDOW_MS, 10 * 60 * 1
 const SETUP_TOKEN_ENV = typeof process.env.CRM_SETUP_TOKEN === 'string'
   ? process.env.CRM_SETUP_TOKEN.trim() : '';
 /* Integração ponto → CRM (relatório de fim de ciclo): segredo
- * compartilhado servidor→servidor, MESMO valor no CRM e no ponto,
- * só no ambiente do servidor — nunca no código, no banco, na API
- * nem no log de auditoria. Sem a variável (ou curta demais), a
- * rota de integração responde 503 e nada entra. */
-const SS_INTEGRATION_SECRET = typeof process.env.SS_INTEGRATION_SECRET === 'string'
-  ? process.env.SS_INTEGRATION_SECRET.trim() : '';
+ * compartilhado servidor→servidor — nunca no código, no banco, na
+ * API nem no log de auditoria. Resolução, nesta ordem:
+ * 1) SS_INTEGRATION_SECRET definida no ambiente (mesmo vazia ou
+ *    curta) manda: vazia/curta = integração desligada (503), como
+ *    sempre. É o caminho de servidores separados: mesmo valor nos
+ *    dois ambientes.
+ * 2) Variável AUSENTE e CRM_DATA_DIR explícito (oficial: CRM e ponto
+ *    no mesmo servidor, dados em pastas irmãs): a chave vive no
+ *    arquivo compartilhado irmão das pastas de dados
+ *    (dirname(CRM_DATA_DIR)/ss-integration-secret), criado sozinho
+ *    na primeira chamada com segredo aleatório forte e permissão
+ *    0600; o outro serviço lê o mesmo arquivo. Sem passo manual.
+ *    SS_INTEGRATION_SECRET_FILE, se definida, troca o caminho.
+ * Falha ao criar/ler o arquivo = integração não configurada (503),
+ * sem derrubar o servidor. O valor nunca é logado nem exposto. */
+const CRM_DATA_DIR_EXPLICIT = !!process.env.CRM_DATA_DIR;
+let ssIntegrationSecretCache = null;
+function ssIntegrationSecretFile() {
+  const override = typeof process.env.SS_INTEGRATION_SECRET_FILE === 'string'
+    ? process.env.SS_INTEGRATION_SECRET_FILE.trim() : '';
+  if (override) return path.resolve(override);
+  if (!CRM_DATA_DIR_EXPLICIT) return null;
+  return path.join(path.dirname(DATA_DIR), 'ss-integration-secret');
+}
+function readSsIntegrationSecretFile(file) {
+  /* Retry curto: o outro serviço pode ter acabado de criar o arquivo
+   * (existe, mas a escrita ainda não terminou). Arquivo inválido de
+   * verdade nunca é sobrescrito — integração fica desligada. */
+  for (let attempt = 0; attempt < 10; attempt++) {
+    let value = '';
+    try { value = fs.readFileSync(file, 'utf8').trim(); } catch { return ''; }
+    if (value.length >= 32 && !/\s/.test(value)) return value;
+    if (attempt < 9) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  return '';
+}
+function resolveSsIntegrationSecret() {
+  if (typeof process.env.SS_INTEGRATION_SECRET === 'string') {
+    return process.env.SS_INTEGRATION_SECRET.trim();
+  }
+  const file = ssIntegrationSecretFile();
+  if (!file) return '';
+  if (ssIntegrationSecretCache && ssIntegrationSecretCache.file === file) {
+    return ssIntegrationSecretCache.value;
+  }
+  let value = readSsIntegrationSecretFile(file);
+  if (!value) {
+    let fd = null;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      fd = fs.openSync(file, 'wx', 0o600);
+      value = crypto.randomBytes(32).toString('hex');
+      fs.writeFileSync(fd, `${value}\n`);
+      fs.fsyncSync(fd);
+    } catch (err) {
+      const createdHere = fd !== null;
+      value = '';
+      if (err && err.code === 'EEXIST') value = readSsIntegrationSecretFile(file);
+      else if (createdHere) { try { fs.unlinkSync(file); } catch { /* fica p/ correção manual */ } }
+    } finally {
+      if (fd !== null) { try { fs.closeSync(fd); } catch { /* já fechado */ } }
+    }
+  }
+  if (value) ssIntegrationSecretCache = { file, value };
+  return value;
+}
 /* X-Forwarded-For só é confiável atrás de proxy conhecido (A5):
  * sem CRM_TRUST_PROXY=1 vale o endereço real da conexão (socket).
  * Com proxy, vale o ÚLTIMO IP da lista: é o que o proxy anexa ao
@@ -2991,11 +3051,11 @@ function rankNotificationsFor(user) {
  * contador. Vendedor nunca recebe (nem no estado, nem o arquivo). */
 const PONTO_REPORT_STATUSES = ['pendente', 'aprovado', 'enviado'];
 const PONTO_CSV_MAX_CHARS = 4 * 1024 * 1024;
-function pontoSecretOk(candidate) {
+function pontoSecretOk(candidate, secret) {
   if (typeof candidate !== 'string' || !candidate) return false;
   /* Compara hashes: tempo constante e sem vazar o tamanho. */
   const a = crypto.createHash('sha256').update(candidate).digest();
-  const b = crypto.createHash('sha256').update(SS_INTEGRATION_SECRET).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
   return crypto.timingSafeEqual(a, b);
 }
 const pontoCut = (v, max) => str(v).slice(0, max);
@@ -6605,7 +6665,8 @@ route('POST', '/api/commissions/pay-all', (req, res, body) => {
  * sobrescrito (responde duplicate:true p/ o ponto parar de tentar).
  * Auditoria sem segredo e sem CSV. */
 route('POST', '/api/integracao/ponto-relatorio', (req, res, body) => {
-  if (SS_INTEGRATION_SECRET.length < 16) {
+  const integrationSecret = resolveSsIntegrationSecret();
+  if (integrationSecret.length < 16) {
     return {
       status: 503,
       body: {
@@ -6614,7 +6675,7 @@ route('POST', '/api/integracao/ponto-relatorio', (req, res, body) => {
       },
     };
   }
-  if (!pontoSecretOk(req.headers['x-ss-integration-secret'])) {
+  if (!pontoSecretOk(req.headers['x-ss-integration-secret'], integrationSecret)) {
     return { status: 401, body: { error: 'Segredo de integração inválido.' } };
   }
   const cycle = str(body.cycle);

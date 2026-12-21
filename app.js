@@ -81,7 +81,7 @@ const referrerOptions = (selected, excludeLeadId) => `<option value="">Quem indi
   + (D().leads || []).filter((l) => l.id !== excludeLeadId)
     .map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? "selected" : ""}>${esc(l.name)}</option>`).join("");
 const TABS = [
-  ["painel", "Painel"], ["gamificacao", "Gamificação"], ["graficos", "Gráficos"], ["leads", "Leads"],
+  ["painel", "Painel"], ["gamificacao", "Gamificação"], ["premiacao", "Premiação"], ["graficos", "Gráficos"], ["leads", "Leads"],
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
   ["publicacoes", "Publicações"],
   ["administrativo", "Administrativo"], ["comissoes", "Comissões"], ["bordero", "Borderô"],
@@ -90,6 +90,7 @@ const TABS = [
 const TAB_SUB = {
   painel: "O resultado do mês em um só lugar: meta, Corrida da Meta, indicadores de produção, funil e retornos.",
   gamificacao: "Ranking de vendedores e equipes pelo valor aprovado, mais agendamentos, visitas e conversão.",
+  premiacao: "Destaques do mês, do trimestre e do ano — só os gestores veem. Só venda aprovada conta; o prêmio quem define é a gestão.",
   graficos: "Indicadores de produção, leads por semana, produção por mês e resultado por vendedor, equipe e segmento.",
   leads: "Todos os clientes e interessados, da captação ao fechamento — com o histórico de atividades de cada um.",
   retornos: "Central de lembretes de retorno: quem precisa de contato e quando.",
@@ -151,6 +152,10 @@ const S = {
   simSeller: "", simAdm: "", simSegment: "imoveis", simCode: "4",
   simCard: 350000, simSoldMonth: 350000, simSoldLinear: 0, simDate: todaySP(),
   pubPeriod: "dia", pubDetailSeller: "", pubFormSeller: "", pubFormDate: todaySP(),
+  /* Premiação/Destaques (só gestor): busca sob demanda ao abrir a
+     aba, nunca no carregamento geral — CRM leve. */
+  premPeriodo: "mes", premRef: todaySP().slice(0, 7),
+  premData: null, premKey: "", premError: "",
   pubPauseSeller: "", pubPauseDate: todaySP(),
   loading: false
 };
@@ -341,6 +346,7 @@ function waLink(phone, text) {
 const ICON_PATHS = {
   painel: "M4 20V10M10 20V4M16 20v-8M22 20H2",
   gamificacao: "M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM7 6H4a1 1 0 0 0-1 1c0 2.2 1.8 4 4 4M17 6h3a1 1 0 0 1 1 1c0 2.2-1.8 4-4 4",
+  premiacao: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 14 7 22l5-3 5 3-1.5-8M12 6l1.2 2.4L16 9l-2 2 .5 2.8L12 12.5 9.5 13.8 10 11 8 9l2.8-.6L12 6z",
   graficos: "M4 20V6M4 20h16M8 16v-5M12 16V8M16 16v-8",
   leads: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",
   retornos: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
@@ -1373,6 +1379,8 @@ function endLocalSession() {
   S.simCard = 350000; S.simSoldMonth = 350000; S.simSoldLinear = 0; S.simDate = todaySP();
   S.borderoError = ""; S.borderoOverride = "";
   S.pubPeriod = "dia"; S.pubDetailSeller = ""; S.pubFormSeller = "";
+  S.premPeriodo = "mes"; S.premRef = todaySP().slice(0, 7);
+  S.premData = null; S.premKey = ""; S.premError = "";
   S.pubFormDate = todaySP(); S.pubPauseSeller = ""; S.pubPauseDate = todaySP();
   commissionDrafts.clear(); reviewDrafts.clear();
   pubDrafts.clear(); pubPauseDrafts.clear(); repasseDrafts.clear();
@@ -1995,6 +2003,7 @@ async function refresh(keepTab) {
   /* Estado novo pode mudar venda/comissão: borderô/folha em cache
      caducam e são buscados de novo (pré-carga em idle reaquece). */
   invalidateBordero();
+  S.premKey = ""; /* premiação recarrega ao abrir a aba, com dado novo */
   renderApp();
   if (!keepTab) window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -2129,9 +2138,10 @@ function renderAuth(isSetup, setupTokenRequired) {
 function renderApp() {
   const d = D(), u = S.user;
   const pendingPre = (d.dashboard && d.dashboard.preCheckPending) || [];
-  if ((S.tab === "bordero" || S.tab === "comissoes") && !isGestor()) S.tab = "painel";
+  if ((S.tab === "bordero" || S.tab === "comissoes" || S.tab === "premiacao") && !isGestor()) S.tab = "painel";
   if (!TABS.some(([id]) => id === S.tab)) S.tab = "painel"; /* aba antiga (ex.: Dia a dia) cai no Painel */
-  const visibleTabs = TABS.filter(([id]) => (id !== "bordero" && id !== "comissoes") || isGestor());
+  const visibleTabs = TABS.filter(([id]) =>
+    (id !== "bordero" && id !== "comissoes" && id !== "premiacao") || isGestor());
   const tabLabel = (visibleTabs.find((t) => t[0] === S.tab) || TABS[0])[1];
   /* Menu lateral no notebook (recolhível, preferência do aparelho);
      no celular a mesma navegação vira a barra fixa embaixo. */
@@ -2230,6 +2240,7 @@ function renderScreen() {
     case "vendas": return viewVendas();
     case "administrativo": return viewAdministrativo();
     case "publicacoes": return viewPublicacoes();
+    case "premiacao": return isGestor() ? viewPremiacao() : viewPainel();
     case "comissoes": return isGestor() ? viewComissoes() : viewPainel();
     case "bordero": return isGestor() ? viewBordero() : viewPainel();
     case "equipe": return viewEquipe();
@@ -3466,6 +3477,112 @@ function referralsHtml() {
       <div class="record-meta">${ref.topReferrers.map((who, i) => `<span class="badge ${i === 0 ? "badge-gold" : "badge-gray"}">${i + 1}º ${esc(who.name)} · ${plural(who.count, "fechamento", "fechamentos")} · ${fmtMoneyShort(who.total)}</span>`).join("")}</div>` : ""}
   </section>`;
 }
+
+/* Premiação / Destaques (pedido do Flavio, 2026-12-20): mês,
+   trimestre e ano, SÓ para gestores. Busca sob demanda em
+   /api/premiacao (o servidor barra administrativo/vendedor com
+   403) — nada disso entra no carregamento geral do CRM. */
+let premLoading = false;
+let premFailedKey = "";
+let premFailedAt = 0;
+function premKey() { return S.premPeriodo + "|" + S.premRef; }
+function ensurePremiacao() {
+  if (!isGestor() || premLoading) return;
+  const key = premKey();
+  if (S.premData && S.premKey === key) return;
+  if (key === premFailedKey && Date.now() - premFailedAt < 20000) return;
+  const generation = sessionGeneration;
+  const userId = S.user.id;
+  premLoading = true;
+  api("/api/premiacao?periodo=" + encodeURIComponent(S.premPeriodo)
+    + "&ref=" + encodeURIComponent(S.premRef))
+    .then((data) => {
+      if (generation !== sessionGeneration || !S.user || S.user.id !== userId) return;
+      if (key !== premKey()) return;
+      S.premData = data; S.premKey = key; S.premError = "";
+    })
+    .catch((e) => {
+      if (generation !== sessionGeneration || !S.user || S.user.id !== userId) return;
+      if (e && e.sessionEnded) return;
+      S.premError = userErrorMessage(e);
+      premFailedKey = key; premFailedAt = Date.now();
+    })
+    .finally(() => {
+      premLoading = false;
+      if (S.user && S.tab === "premiacao" && isGestor()) renderApp();
+    });
+}
+function premPeriodLabel(data) {
+  if (!data) return "";
+  if (data.periodo === "mes") return monthLabel(data.ref);
+  if (data.periodo === "ano") return "Ano de " + data.ref.slice(0, 4);
+  const tri = Math.floor((Number(data.ref.slice(5, 7)) - 1) / 3) + 1;
+  return tri + "º trimestre de " + data.ref.slice(0, 4)
+    + " (" + monthLabel(data.ref) + " a " + monthLabel(shiftMonth(data.ref, 2)) + ")";
+}
+function viewPremiacao() {
+  ensurePremiacao();
+  const data = S.premData && S.premKey === premKey() ? S.premData : null;
+  const periodBtn = (id, label) => `<button type="button" class="btn ${S.premPeriodo === id ? "btn-gold" : "btn-ghost"} btn-sm"
+    data-action="prem-periodo" data-periodo="${id}" aria-pressed="${S.premPeriodo === id}">${label}</button>`;
+  const head = `<section class="card prem-card">
+    <h3>🏅 Premiação e destaques <span class="badge badge-gold">Só gestores</span></h3>
+    <p class="hint">Quem mais vendeu no mês, no trimestre e no ano. Critério: <strong>só venda aprovada conta</strong>, pela data da venda (venda de teste fica fora). Publicações e indicações fechadas aparecem como destaques complementares. O prêmio quem define é a gestão — aqui só está quem merece.</p>
+    <div class="prem-controls" role="group" aria-label="Período da premiação">
+      ${periodBtn("mes", "Mês")}${periodBtn("trimestre", "Trimestre")}${periodBtn("ano", "Ano")}
+      <span class="prem-nav">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="prem-prev" aria-label="Período anterior">‹ Anterior</button>
+        <strong>${data ? esc(premPeriodLabel(data)) : "Carregando…"}</strong>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="prem-next" aria-label="Próximo período">Próximo ›</button>
+      </span>
+    </div>
+  </section>`;
+  if (!data) {
+    return head + `<section class="card" style="margin-top:16px">${S.premError
+      ? `<div class="error-box" role="alert">${esc(S.premError)}</div>
+         <button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="prem-retry">Tentar de novo</button>`
+      : `<p class="hint" role="status">Apurando os destaques do período…</p>`}</section>`;
+  }
+  const rows = data.ranking || [];
+  const hl = data.highlights || {};
+  const titleOf = data.periodo === "ano" ? "Melhor vendedor do ano"
+    : data.periodo === "trimestre" ? "Melhor vendedor do trimestre" : "Melhor vendedor do mês";
+  const highlightCard = (label, row, valueHtml) => `<div class="prem-highlight">
+      <span>${label}</span>
+      ${row ? `<strong>${esc(row.name)}</strong><small>${valueHtml}</small>`
+        : `<strong>—</strong><small>Sem registro no período</small>`}
+    </div>`;
+  const highlights = `<section class="card" style="margin-top:16px">
+    <h3>Destaques de ${esc(premPeriodLabel(data))}</h3>
+    <p class="hint">Total da empresa no período: <strong>${fmtMoney(data.totals.salesTotal)}</strong> em ${plural(data.totals.salesCount, "venda aprovada", "vendas aprovadas")} · ${plural(data.totals.referralCount, "fechamento por indicação", "fechamentos por indicação")} · ${fmtNum(data.totals.publicationsTotal)} publicações lançadas.</p>
+    <div class="prem-highlights">
+      ${highlightCard("👑 " + titleOf, hl.bestSeller, hl.bestSeller
+        ? `${fmtMoney(hl.bestSeller.salesTotal)} · ${plural(hl.bestSeller.salesCount, "venda", "vendas")}` : "")}
+      ${highlightCard("🎯 Mais vendas fechadas", hl.mostSales, hl.mostSales
+        ? `${plural(hl.mostSales.salesCount, "venda aprovada", "vendas aprovadas")} · ticket médio ${fmtMoney(hl.mostSales.ticketAverage)}` : "")}
+      ${highlightCard("📣 Mais publicações", hl.mostPublications, hl.mostPublications
+        ? `${fmtNum(hl.mostPublications.publicationsTotal)} publicações em ${plural(hl.mostPublications.publicationDays, "dia lançado", "dias lançados")}` : "")}
+      ${highlightCard("🤝 Mais indicações fechadas", hl.mostReferrals, hl.mostReferrals
+        ? `${plural(hl.mostReferrals.referralCount, "fechamento", "fechamentos")} · ${fmtMoney(hl.mostReferrals.referralTotal)}` : "")}
+    </div>
+  </section>`;
+  const medals = ["🥇", "🥈", "🥉"];
+  const ranking = `<section class="card" style="margin-top:16px">
+    <h3>Ranking de vendas do período</h3>
+    <p class="hint">Ordenado pelo valor aprovado. Empate no valor desempata por quantidade de vendas e depois por indicações fechadas.</p>
+    ${rows.length ? `<div class="prem-rows">${rows.map((r, i) => `<div class="prem-row${i === 0 && r.salesTotal > 0 ? " prem-row-first" : ""}">
+        <span class="prem-pos">${medals[i] || (i + 1) + "º"}</span>
+        <span class="prem-who"><strong>${esc(r.name)}</strong>${r.active === false ? ` <span class="badge badge-gray">Desligado</span>` : ""}
+          <small>${plural(r.salesCount, "venda aprovada", "vendas aprovadas")} · ticket médio ${fmtMoney(r.ticketAverage)} · ${plural(r.referralCount, "indicação fechada", "indicações fechadas")} · ${fmtNum(r.publicationsTotal)} publicações</small></span>
+        <strong class="prem-total">${fmtMoney(r.salesTotal)}</strong>
+      </div>`).join("")}</div>`
+      : emptyState("Nenhum vendedor cadastrado ainda",
+        "Cadastre a equipe na aba Equipe. Quando as vendas forem aprovadas, os destaques do mês, do trimestre e do ano aparecem aqui.",
+        "premiacao", ctaTab("equipe", "Ir para Equipe"))}
+  </section>`;
+  return head + highlights + ranking;
+}
+
 function viewGraficos() {
   const c = D().charts || { bySeller: [], byTeam: [], bySegment: [], evolution: [], leadsWeekly: [] };
   const evo = c.evolution || [];
@@ -7403,7 +7520,7 @@ function bindScreen() {
     try {
       switch (action) {
         case "tab": {
-          const targetTab = (el.dataset.tab === "bordero" || el.dataset.tab === "comissoes") && !isGestor() ? "painel" : el.dataset.tab;
+          const targetTab = (el.dataset.tab === "bordero" || el.dataset.tab === "comissoes" || el.dataset.tab === "premiacao") && !isGestor() ? "painel" : el.dataset.tab;
           const goTab = () => { S.tab = targetTab; renderApp(); window.scrollTo({ top: 0 }); };
           if (targetTab !== S.tab && S.tab === "comissoes")
             confirmCommissionDraftLeave(goTab);
@@ -7448,6 +7565,26 @@ function bindScreen() {
           toast(on ? "Som de comemoração ligado: aplausos e fogos ao fechar venda." : "Som de comemoração desligado.");
           break;
         }
+        case "prem-periodo": {
+          S.premPeriodo = el.dataset.periodo || "mes";
+          S.premError = ""; premFailedKey = "";
+          renderApp();
+          break;
+        }
+        case "prem-prev":
+        case "prem-next": {
+          const data = S.premData && S.premKey === premKey() ? S.premData : null;
+          const ref = data ? (action === "prem-prev" ? data.prevRef : data.nextRef)
+            : shiftMonth(S.premRef, action === "prem-prev" ? -1 : 1);
+          if (ref) S.premRef = ref;
+          S.premError = ""; premFailedKey = "";
+          renderApp();
+          break;
+        }
+        case "prem-retry":
+          premFailedKey = ""; premFailedAt = 0; S.premError = "";
+          renderApp();
+          break;
         case "month-prev":
         case "month-next": {
           const delta = action === "month-prev" ? -1 : 1;

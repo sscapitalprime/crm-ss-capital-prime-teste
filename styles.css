@@ -120,7 +120,7 @@ a{color:var(--royal)}
 .month-picker .month-label{min-width:168px;text-align:center;font-weight:700;font-size:15.5px;font-variant-numeric:tabular-nums}
 
 /* ---------- Abas ---------- */
-.tabs{display:grid;grid-template-columns:repeat(9,1fr);gap:10px;margin:6px 0 20px}
+.tabs{display:grid;grid-template-columns:repeat(10,1fr);gap:10px;margin:6px 0 20px}
 .tab{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 3px 11px;border:0;border-radius:16px;min-width:0;overflow-wrap:normal;word-break:normal;line-height:1.15;
   background:linear-gradient(165deg,#1d55dd,var(--royal2));color:#fff;font-weight:700;font-size:clamp(11.5px,1.12vw,13.5px);
   box-shadow:0 5px 14px rgba(20,71,200,.28);transition:transform .1s,filter .15s;text-align:center}
@@ -2708,7 +2708,7 @@ body.tv-open{overflow:hidden}
 }
 
 /* ---------- Borderô (só gestor): empresa, folha e repasse ---------- */
-.tabs.tabs-gestor{grid-template-columns:repeat(11,1fr)}
+.tabs.tabs-gestor{grid-template-columns:repeat(13,1fr)}
 .bordero-card{margin-top:16px}
 .bordero-card h3{margin:0 0 6px}
 .bordero-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
@@ -3925,3 +3925,34 @@ vendedores) e encolhem por dvh em TV/notebook baixo. */
 .rank-notification-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);min-width:0;flex-wrap:wrap;font-size:14px;line-height:1.5}
 .rank-notification-row>span{min-width:0;flex:1}
 .rank-notification-row.is-read{opacity:.65}
+
+/* ---------- Premiação / Destaques (só gestor, 2026-12-20) ---------- */
+.prem-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.prem-nav{display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap}
+.prem-highlights{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:12px}
+.prem-highlight{border:1px solid var(--line);border-radius:var(--r-md,14px);padding:14px;background:linear-gradient(165deg,rgba(242,207,92,.14),transparent 55%),var(--card)}
+.prem-highlight span{display:block;font-size:12.5px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:var(--muted)}
+.prem-highlight strong{display:block;font-size:19px;margin:5px 0 3px;overflow-wrap:anywhere}
+.prem-highlight small{color:var(--muted);line-height:1.45}
+.prem-rows{display:grid;gap:0;margin-top:6px}
+.prem-row{display:flex;align-items:center;gap:12px;padding:11px 4px;border-top:1px solid var(--line)}
+.prem-row-first{background:linear-gradient(90deg,rgba(242,207,92,.18),transparent 65%);border-radius:12px;padding-inline:10px}
+.prem-pos{flex:0 0 38px;text-align:center;font-size:17px;font-weight:800}
+.prem-who{flex:1 1 auto;min-width:0}
+.prem-who strong{overflow-wrap:anywhere}
+.prem-who small{display:block;color:var(--muted);margin-top:2px;line-height:1.45}
+.prem-total{flex:0 0 auto;font-size:17px;white-space:nowrap}
+@media (max-width:760px){
+  .prem-nav{margin-left:0}
+  .prem-total{font-size:15px}
+  .prem-row{gap:9px}
+  .prem-pos{flex-basis:30px}
+}
+/* Menu do gestor com 13 abas: compacta só a lateral do notebook
+   para caber sem rolamento (celular mantém alvo de toque). */
+@media (min-width:761px){
+  body:not(.tv-open) .sidebar .tabs.tabs-gestor{gap:3px}
+  body:not(.tv-open) .sidebar .tabs.tabs-gestor .tab{padding:7px 11px;font-size:13.5px}
+  body:not(.tv-open) .sidebar .tabs.tabs-gestor .tab svg{width:18px;height:18px}
+  body:not(.tv-open) .sidebar-collapsed .sidebar .tabs.tabs-gestor .tab{padding:8px 5px}
+}

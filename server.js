@@ -2784,6 +2784,111 @@ function totalsBySeller(sales) {
   return map;
 }
 
+/* ---------- Premiação / Destaques (pedido do Flavio, 2026-12-20) ----------
+ * Área só do gestor: melhor vendedor do mês, do trimestre e do ano
+ * (e períodos anteriores), sem pesar o CRM — cálculo sob demanda,
+ * em uma passada sobre vendas e publicações, só quando a aba abre.
+ * Critério igual ao restante do CRM: venda APROVADA conta pela data
+ * da venda; venda de teste NÃO entra (destaque é resultado real).
+ * Publicações e indicações fechadas são destaques complementares.
+ * Nenhum prêmio em dinheiro é calculado aqui: quem define é o gestor. */
+const PREMIACAO_PERIODOS = ['mes', 'trimestre', 'ano'];
+function premiacaoPeriod(periodo, refMonth) {
+  const ref = isMonthStr(refMonth) ? refMonth : todaySP().slice(0, 7);
+  const year = Number(ref.slice(0, 4));
+  const month = Number(ref.slice(5, 7));
+  if (periodo === 'ano') {
+    return { periodo, ref: `${year}-01`, start: `${year}-01-01`, end: `${year}-12-31`,
+      label: `Ano de ${year}`, prevRef: `${year - 1}-01`, nextRef: `${year + 1}-01` };
+  }
+  if (periodo === 'trimestre') {
+    const firstMonth = Math.floor((month - 1) / 3) * 3 + 1;
+    const startMonth = `${year}-${String(firstMonth).padStart(2, '0')}`;
+    const endMonth = shiftMonth(startMonth, 2);
+    return { periodo, ref: startMonth, start: `${startMonth}-01`,
+      end: addDays(`${shiftMonth(startMonth, 3)}-01`, -1),
+      label: `${Math.floor((month - 1) / 3) + 1}º trimestre de ${year} (${startMonth} a ${endMonth})`,
+      prevRef: shiftMonth(startMonth, -3), nextRef: shiftMonth(startMonth, 3) };
+  }
+  return { periodo: 'mes', ref, start: `${ref}-01`,
+    end: addDays(`${shiftMonth(ref, 1)}-01`, -1), label: ref,
+    prevRef: shiftMonth(ref, -1), nextRef: shiftMonth(ref, 1) };
+}
+function premiacaoRanking({ sellers, sales, publications, leads, start, end }) {
+  const leadByIdMap = new Map((leads || []).map((l) => [l.id, l]));
+  const rows = new Map();
+  const rowOf = (sellerId) => {
+    let row = rows.get(sellerId);
+    if (!row) {
+      row = { salesTotal: 0, salesCount: 0, referralCount: 0, referralTotal: 0,
+        publicationsTotal: 0, publicationDays: 0 };
+      rows.set(sellerId, row);
+    }
+    return row;
+  };
+  for (const sale of sales || []) {
+    if (sale.status !== 'aprovada' || sale.isTest || !sale.date
+      || sale.date < start || sale.date > end) continue;
+    const row = rowOf(sale.sellerId);
+    row.salesTotal += numOr(sale.value, 0);
+    row.salesCount += 1;
+    if (referralOfSale(sale, leadByIdMap).source === 'indicacao') {
+      row.referralCount += 1;
+      row.referralTotal += numOr(sale.value, 0);
+    }
+  }
+  for (const entry of publications || []) {
+    if (!entry.date || entry.date < start || entry.date > end) continue;
+    const row = rowOf(entry.sellerId);
+    let total = 0;
+    for (const ch of PUBLICATION_CHANNELS) {
+      total += Math.max(0, Math.round(numOr(entry.channels && entry.channels[ch.id], 0)));
+    }
+    row.publicationsTotal += total;
+    row.publicationDays += 1;
+  }
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR');
+  const ranking = (sellers || [])
+    .filter((seller) => seller.active !== false || rows.has(seller.id))
+    .map((seller) => {
+      const row = rows.get(seller.id) || { salesTotal: 0, salesCount: 0,
+        referralCount: 0, referralTotal: 0, publicationsTotal: 0, publicationDays: 0 };
+      return {
+        sellerId: seller.id, name: seller.name, teamId: seller.teamId || null,
+        active: seller.active !== false,
+        salesTotal: row.salesTotal, salesCount: row.salesCount,
+        ticketAverage: row.salesCount
+          ? Math.round((row.salesTotal / row.salesCount) * 100) / 100 : 0,
+        referralCount: row.referralCount, referralTotal: row.referralTotal,
+        publicationsTotal: row.publicationsTotal,
+        publicationDays: row.publicationDays,
+      };
+    })
+    .sort((a, b) => b.salesTotal - a.salesTotal || b.salesCount - a.salesCount
+      || b.referralCount - a.referralCount || byName(a, b));
+  const topOf = (key, tieKey) => {
+    const sorted = ranking.slice().sort((a, b) => b[key] - a[key]
+      || b[tieKey] - a[tieKey] || byName(a, b));
+    const top = sorted[0];
+    return top && top[key] > 0 ? top : null;
+  };
+  return {
+    ranking,
+    totals: {
+      salesTotal: ranking.reduce((sum, r) => sum + r.salesTotal, 0),
+      salesCount: ranking.reduce((sum, r) => sum + r.salesCount, 0),
+      referralCount: ranking.reduce((sum, r) => sum + r.referralCount, 0),
+      publicationsTotal: ranking.reduce((sum, r) => sum + r.publicationsTotal, 0),
+    },
+    highlights: {
+      bestSeller: topOf('salesTotal', 'salesCount'),
+      mostSales: topOf('salesCount', 'salesTotal'),
+      mostPublications: topOf('publicationsTotal', 'publicationDays'),
+      mostReferrals: topOf('referralCount', 'referralTotal'),
+    },
+  };
+}
+
 /* ---------- Comemoração ao vivo (SSE) ----------
  * Venda real aprovada (e venda de teste do gestor) gera um evento que
  * todos os usuários com o CRM aberto recebem na hora via Server-Sent
@@ -3710,6 +3815,23 @@ route('GET', '/api/state', (req, res, body, params, query) => {
   const user = requireUser(req);
   const month = isMonthStr(query.get('month')) ? query.get('month') : todaySP().slice(0, 7);
   return buildState(user, month);
+});
+
+/* Premiação/Destaques: SÓ gestor (Flavio e Mikaele). Administrativo
+ * e vendedor recebem 403 e nenhum dado trafega para eles. */
+route('GET', '/api/premiacao', (req, res, body, params, query) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'],
+    'Premiação e destaques são só do gestor. Administrativo e vendedor não têm acesso.');
+  const periodo = PREMIACAO_PERIODOS.includes(query.get('periodo'))
+    ? query.get('periodo') : 'mes';
+  const period = premiacaoPeriod(periodo, query.get('ref'));
+  const result = premiacaoRanking({
+    sellers: db.sellers, sales: db.sales,
+    publications: db.publications || [], leads: db.leads,
+    start: period.start, end: period.end,
+  });
+  return { ...period, ...result };
 });
 
 // Leads ---------------------------------------------------------------------
@@ -10987,7 +11109,7 @@ async function handle(req, res) {
 if (require.main !== module) {
   module.exports = {
     birthdayOccurrence, nextBirthday, secondSunday, commemorativeDates,
-    upcomingReminders,
+    upcomingReminders, premiacaoPeriod, premiacaoRanking,
   };
 } else {
 loadDb();

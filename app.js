@@ -2283,7 +2283,7 @@ function raceCarSvg(cls) {
 }
 const raceOrder = (rows) => (rows || []).slice().sort((a, b) =>
   ((b.goal > 0 ? b.goalPct : -1) - (a.goal > 0 ? a.goalPct : -1)) || (b.total - a.total));
-function raceLaneHtml(r, i, kind) {
+function raceLaneHtml(r, i, kind, opts) {
   const isTeam = kind === "team";
   const person = isTeam ? teamById(r.teamId) : sellerById(r.sellerId);
   const team = !isTeam && r.teamId ? teamById(r.teamId) : null;
@@ -2291,9 +2291,12 @@ function raceLaneHtml(r, i, kind) {
   const progress = hasGoal ? pct(r.goalPct) : 0;
   const missing = hasGoal ? Math.max(0, r.goal - r.total) : 0;
   const over = hasGoal ? Math.max(0, r.total - r.goal) : 0;
+  const tv = !!(opts && opts.tv);
   const status = !hasGoal ? "Sem meta cadastrada"
-    : missing > 0 ? `Faltam <strong>${fmtMoney(missing)}</strong> para a meta`
-    : over > 0 ? `🏁 Meta batida, <strong>${fmtMoney(over)}</strong> acima dela`
+    : missing > 0 ? (tv ? `Faltam <strong>${fmtMoney(missing)}</strong>`
+      : `Faltam <strong>${fmtMoney(missing)}</strong> para a meta`)
+    : over > 0 ? (tv ? `🏁 Meta batida +<strong>${fmtMoney(over)}</strong>`
+      : `🏁 Meta batida, <strong>${fmtMoney(over)}</strong> acima dela`)
     : "🏁 Meta batida!";
   return `<div class="race-lane ${i === 0 && hasGoal && r.total > 0 ? "race-leader" : ""} ${hasGoal && missing === 0 ? "race-finished" : ""}">
     <div class="race-who">
@@ -2323,6 +2326,23 @@ function goalPaceText(goalMissing, daysLeft, withMonth) {
   const perWeek = Math.min(goalMissing, perDay * 7);
   return ` · ${plural(daysLeft, "dia restante", "dias restantes")}${withMonth ? " no mês" : ""} · ritmo de ${fmtMoney(perDay)} por dia · ${fmtMoney(perWeek)} por semana`;
 }
+/* [tv-race-layout:start] */
+/* Corrida da Meta na TV (foto do Flavio no notebook, 2026-12-21):
+   todos os vendedores de uma vez, pistas dividindo a altura útil.
+   Até 7 em uma coluna, 8-14 em duas, acima disso em três; equipes
+   ao lado quando existem (sem equipe, a pista dos vendedores pega
+   a largura toda, sem metade da tela vazia). */
+function tvRaceLayout(sellerCount, teamCount) {
+  const n = Math.max(0, Number(sellerCount) || 0);
+  const t = Math.max(0, Number(teamCount) || 0);
+  const sellerCols = n > 14 ? 3 : n > 7 ? 2 : 1;
+  const teamCols = t > 12 ? 3 : t > 6 ? 2 : 1;
+  const sellerRows = Math.max(1, Math.ceil(n / sellerCols));
+  const teamRows = Math.max(1, Math.ceil(t / teamCols));
+  return { sellerCols, sellerRows, teamCols, teamRows,
+    rows: Math.max(sellerRows, teamRows), hasTeams: t > 0 };
+}
+/* [tv-race-layout:end] */
 function corridaMetaHtml(opts) {
   const d = D(), db = d.dashboard;
   const sellers = raceOrder(d.ranking || []);
@@ -2332,9 +2352,17 @@ function corridaMetaHtml(opts) {
   const daysLeft = isCurrentMonth
     ? new Date(Number(S.month.slice(0, 4)), Number(S.month.slice(5, 7)), 0).getDate() - Number(todaySP().slice(8, 10)) + 1
     : null;
+  const isTv = !!(opts && opts.tv);
   const laneLimit = opts && opts.limit ? opts.limit : null;
-  const shownSellers = sellers.slice(0, laneLimit || 10), shownTeams = teams.slice(0, laneLimit || 8);
-  return `<section class="race" aria-label="Corrida da Meta">
+  /* Na TV entram TODOS (antes eram só 5 pistas e o resto sumia);
+     no Painel continua o limite com o "+ N na corrida". */
+  const shownSellers = isTv ? sellers : sellers.slice(0, laneLimit || 10);
+  const shownTeams = isTv ? teams : teams.slice(0, laneLimit || 8);
+  const raceLayout = tvRaceLayout(shownSellers.length, shownTeams.length);
+  const raceCls = isTv ? ` race-tv ${raceLayout.hasTeams ? "race-has-teams" : "race-no-teams"}`
+    + ` race-sellers-${raceLayout.sellerCols}col` : "";
+  const raceStyle = isTv ? ` style="--race-rows:${raceLayout.rows};--race-seller-cols:${raceLayout.sellerCols};--race-team-cols:${raceLayout.teamCols}"` : "";
+  return `<section class="race${raceCls}"${raceStyle} aria-label="Corrida da Meta">
     <div class="race-beams" aria-hidden="true"></div>
     <header class="race-head">
       <div>
@@ -2355,19 +2383,19 @@ function corridaMetaHtml(opts) {
       </div>
     </header>
     ${sellers.length || teams.length ? `<div class="race-grid">
-      <div class="race-col">
+      <div class="race-col race-col-sellers">
         <h4>${icon("gamificacao")} Vendedores na pista</h4>
-        ${shownSellers.length ? shownSellers.map((r, i) => raceLaneHtml(r, i, "seller")).join("")
+        ${shownSellers.length ? `<div class="race-lanes race-lanes-sellers">${shownSellers.map((r, i) => raceLaneHtml(r, i, "seller", opts)).join("")}</div>`
           : `<p class="race-empty">Nenhum vendedor no grid ainda.</p>`}
         ${sellers.length > shownSellers.length ? `<p class="race-more">+ ${plural(sellers.length - shownSellers.length, "vendedor", "vendedores")} na corrida, no ranking completo da Gamificação.</p>` : ""}
       </div>
-      <div class="race-col">
+      ${isTv && !shownTeams.length ? "" : `<div class="race-col race-col-teams">
         <h4>${icon("equipe")} Equipes na pista</h4>
-        ${shownTeams.length ? shownTeams.map((t, i) => raceLaneHtml(t, i, "team")).join("")
+        ${shownTeams.length ? `<div class="race-lanes race-lanes-teams">${shownTeams.map((t, i) => raceLaneHtml(t, i, "team", opts)).join("")}</div>`
           : `<p class="race-empty">${isGestor() ? "Crie equipes com meta própria e a disputa entre equipes entra na pista." : "O gestor ainda não criou equipes."}</p>
              ${isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-team">+ Nova equipe</button>` : ""}`}
         ${teams.length > shownTeams.length ? `<p class="race-more">+ ${plural(teams.length - shownTeams.length, "equipe", "equipes")} na corrida.</p>` : ""}
-      </div>
+      </div>`}
     </div>` : `<div class="race-empty race-empty-big">
       <strong>O grid de largada está pronto.</strong>
       <p>${isGestor() ? "Cadastre vendedores e equipes com metas: na primeira venda aprovada, os carros entram na pista rumo à meta." : "Quando o gestor cadastrar vendedores e metas, a corrida aparece aqui."}</p>
@@ -2875,7 +2903,7 @@ let tvReturnFocus = null;
 function tvSlideHtml() {
   const id = TV_SLIDES[tvSlide].id;
   if (id === "top3") return top3PosterHtml({ tv: true });
-  if (id === "corrida") return corridaMetaHtml({ limit: 5 });
+  if (id === "corrida") return corridaMetaHtml({ tv: true });
   if (id === "publicacoes") return tvPublicationsHtml();
   return cineDashboardHtml({ tv: true });
 }

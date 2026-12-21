@@ -4008,3 +4008,101 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .tv-mode .race-col{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .tv-mode .race-lane{flex:1 1 0;min-height:0;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
 .tv-mode .race-track{flex:0 1 auto;height:clamp(20px,4.2dvh,40px)}
+
+/* ===== Modo TV: Corrida da Meta ocupando a tela (2026-12-21) =====
+   Foto do Flavio no notebook: quadro dos vendedores espremido no
+   canto com 4 linhas minúsculas sobrepostas, equipes vazias ao
+   lado e metade da tela azul vazia. Causa: a grade da corrida
+   tinha align-content:start e a linha da grade encolhia para o
+   conteúdo mínimo das pistas flexíveis (basis 0), deixando o
+   resto da altura vazio e cada pista abaixo do próprio conteúdo.
+   Correção, só na TV: grade em altura cheia (1fr), pistas em
+   grade dividindo a altura útil, TODOS os vendedores (até 7 em
+   1 coluna, 8-14 em 2, acima em 3), sem equipes o quadro vazio
+   some e os vendedores pegam a largura toda, e fonte/avatar/
+   carro escalam pelo número de pistas (--race-unit). Painel
+   fora da TV não muda (.race-lanes vira display:contents). */
+.race-lanes{display:contents}
+.race-tv{--race-unit:calc(46dvh / var(--race-rows,7));
+  --race-avatar:clamp(26px,calc(var(--race-unit)*.50),54px);
+  padding:clamp(72px,10dvh,110px) clamp(24px,3vw,48px) clamp(48px,6.5dvh,72px)}
+.race-tv .race-head{flex:0 0 auto;width:100%;max-width:none;
+  grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:clamp(18px,2.4vw,36px)}
+.race-tv .race-head h3{font-size:clamp(34px,5dvh,58px)}
+.race-tv .race-head p{display:none}
+.race-tv .race-company{padding:10px 20px}
+.race-tv .race-company>strong{font-size:clamp(24px,3.6dvh,40px);margin-top:5px}
+.race-tv .race-company-track{height:12px;margin-top:9px}
+.race-tv .race-company>small{font-size:clamp(12.5px,1.7dvh,15.5px);margin-top:6px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.race-tv .race-grid{flex:1 1 auto;min-height:0;width:100%;max-width:none;
+  display:grid;grid-template-rows:minmax(0,1fr);align-content:stretch;
+  gap:clamp(16px,2vw,28px);margin-top:clamp(10px,1.6dvh,18px);overflow:hidden}
+.race-tv.race-no-teams .race-grid{grid-template-columns:minmax(0,1fr)}
+.race-tv.race-has-teams .race-grid{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}
+.race-tv.race-has-teams.race-sellers-2col .race-grid,
+.race-tv.race-has-teams.race-sellers-3col .race-grid{grid-template-columns:minmax(0,1.9fr) minmax(0,1fr)}
+.race-tv .race-col{display:flex;flex-direction:column;min-height:0;height:100%;
+  padding:clamp(10px,1.6dvh,18px) clamp(14px,1.6vw,22px) clamp(8px,1.2dvh,14px);overflow:hidden}
+.race-tv .race-col>h4{flex:0 0 auto;font-size:clamp(16px,2.4dvh,22px);margin-bottom:clamp(5px,1dvh,10px)}
+.race-tv .race-lanes{flex:1 1 auto;min-height:0;display:grid;
+  grid-template-rows:repeat(var(--race-rows,1),minmax(0,1fr));grid-auto-flow:column;
+  gap:clamp(4px,.7dvh,8px) clamp(10px,1.2vw,18px)}
+.race-tv .race-lanes-sellers{grid-template-columns:repeat(var(--race-seller-cols,1),minmax(0,1fr))}
+.race-tv .race-lanes-teams{grid-template-columns:repeat(var(--race-team-cols,1),minmax(0,1fr))}
+.race-tv .race-lane{min-height:0;overflow:hidden;display:grid;
+  grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"who who" "track status";
+  align-content:center;column-gap:14px;row-gap:clamp(2px,.4dvh,5px);
+  padding:clamp(2.5px,.5dvh,7px) 12px;border:1px dashed rgba(188,210,247,.28);border-radius:14px;
+  background:rgba(8,24,56,.42)}
+.race-tv .race-lane.race-leader{border:1px solid rgba(242,207,92,.55);
+  background:linear-gradient(90deg,rgba(242,207,92,.20),rgba(8,24,56,.42) 62%)}
+.race-tv .race-who{grid-area:who;min-width:0;
+  grid-template-columns:var(--race-avatar) var(--race-avatar) minmax(0,1fr) auto;
+  gap:clamp(8px,1vw,13px)}
+.race-tv .race-pos,.race-tv .race-avatar{
+  width:var(--race-avatar);height:var(--race-avatar);
+  font-size:clamp(13px,calc(var(--race-unit)*.24),19px)}
+.race-tv .race-name strong{display:block;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;line-height:1.2;
+  font-size:clamp(14.5px,calc(var(--race-unit)*.27),24px)}
+.race-tv .race-name small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  line-height:1.3;margin-top:1px;font-size:clamp(11px,calc(var(--race-unit)*.195),15px)}
+.race-tv .race-amount strong{font-size:clamp(14.5px,calc(var(--race-unit)*.27),24px);line-height:1.2}
+.race-tv .race-amount small{font-size:clamp(11px,calc(var(--race-unit)*.195),15px);
+  line-height:1.3;margin-top:1px}
+.race-tv .race-track{grid-area:track;align-self:center;width:100%;margin-top:0;
+  height:clamp(15px,calc(var(--race-unit)*.34),42px)}
+.race-tv .race-car-wrap{width:clamp(48px,calc(var(--race-unit)*.9),92px)}
+.race-tv .race-status{grid-area:status;align-self:center;margin-top:0;
+  white-space:nowrap;font-size:clamp(12px,calc(var(--race-unit)*.20),16px)}
+.race-tv.race-sellers-2col .race-lanes-sellers .race-status,
+.race-tv.race-sellers-3col .race-lanes-sellers .race-status{display:none}
+.race-tv .race-empty-big{flex:1 1 auto;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;margin:0 auto}
+.race-tv .race-foot{flex:0 0 auto;margin:clamp(7px,1.2dvh,12px) 0 0;
+  padding:6px 2px 0;border-radius:0;font-size:clamp(13px,2dvh,19px)}
+/* Notebook baixo: título/meta encolhem p/ a pista ganhar altura */
+@media (max-height:850px){
+  .race-tv .race-head p{display:none}
+  .race-tv .race-head h3{font-size:clamp(30px,4.6dvh,42px)}
+}
+/* Tela muito baixa: pista continua legível sem vazar da linha */
+@media (max-height:700px){
+  .race-tv{padding-top:58px;padding-bottom:42px;
+    --race-avatar:clamp(21px,calc(var(--race-unit)*.42),36px)}
+  .race-tv .race-head h3{font-size:27px}
+  .race-tv .race-kicker{font-size:11px}
+  .race-tv .race-company{padding:7px 14px}
+  .race-tv .race-company>strong{font-size:21px}
+  .race-tv .race-company>small{display:none}
+  .race-tv .race-col{padding:8px 12px 6px}
+  .race-tv .race-col>h4{font-size:14.5px;margin-bottom:4px}
+  .race-tv .race-lane{padding:1.5px 10px}
+  .race-tv .race-name strong,.race-tv .race-amount strong{font-size:clamp(12.5px,calc(var(--race-unit)*.23),18px)}
+  .race-tv .race-name small{display:none}
+  .race-tv .race-amount small{font-size:10.5px}
+  .race-tv .race-track{height:clamp(11px,calc(var(--race-unit)*.28),24px)}
+  .race-tv .race-car-wrap{width:clamp(40px,calc(var(--race-unit)*.8),70px)}
+  .race-tv .race-status{font-size:11.5px}
+  .race-tv .race-foot{font-size:13px;padding-top:5px;margin-top:5px}
+}

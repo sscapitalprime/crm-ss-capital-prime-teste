@@ -2742,6 +2742,15 @@ function viewGamificacao() {
    meta de 50/dia e o saldo devedor — zera a cada ciclo novo, igual
    ao restante da TV. Números vêm do servidor (publications.cycle),
    os mesmos da aba Publicações; sem dado de cliente/comissão. */
+/* [tv-pub-layout:start] */
+function tvPublicationsLayout(count) {
+  const n = Math.max(0, Number(count) || 0);
+  const cols = n > 16 ? 3 : n > 8 ? 2 : 1;
+  return { cols, rowsPerCol: Math.max(1, Math.ceil(n / cols)),
+    density: cols === 3 ? "tv-pub-dense3" : cols === 2 ? "tv-pub-dense"
+      : n > 5 ? "tv-pub-compact" : "tv-pub-roomy" };
+}
+/* [tv-pub-layout:end] */
 function tvPublicationsHtml() {
   const pub = pubData();
   const cycle = pub.cycle || {};
@@ -2751,7 +2760,15 @@ function tvPublicationsHtml() {
       return { ...r, expected: 0, goalDays: 0, goalHitDays: 0,
         deliveryPct: null, balance: sum ? sum.balance : 0 };
     });
-  const shown = rows.slice(0, 8);
+  /* Foto do Flavio na estreia (2026-12-21): só 4 apareciam, com
+     sobreposição e o resto cortado. Agora TODOS entram de uma vez:
+     até 8 em uma coluna, 9–16 em duas, acima disso em três, e as
+     linhas dividem a altura da tela (CSS .tv-pub-* no fim do
+     styles.css) sem rolamento nem corte. */
+  const shown = rows;
+  const pubLayout = tvPublicationsLayout(shown.length);
+  const pubRowsPerCol = pubLayout.rowsPerCol;
+  const pubDensity = pubLayout.density;
   const max = Math.max(1, ...rows.map((r) => r.total || 0));
   const teamTotal = rows.reduce((acc, r) => acc + (r.total || 0), 0);
   const leader = rows.find((r) => r.total > 0);
@@ -2789,7 +2806,7 @@ function tvPublicationsHtml() {
           `${esc(shortLabel[id])} <strong>${fmtNum((r.channels && r.channels[id]) || 0)}</strong>`).join(" · ")}</div>
       </div>
       <div class="tv-pub-metrics">
-        <strong>${fmtNum(r.total)}</strong><small>publicações no ciclo</small>
+        <div class="tv-pub-total"><strong>${fmtNum(r.total)}</strong><small>publicações no ciclo</small></div>
         <span>${esc(goalText)}</span>
         <span class="${r.balance > 0 ? "tv-pub-debt" : ""}">${esc(balanceText)}</span>
       </div>
@@ -2798,7 +2815,7 @@ function tvPublicationsHtml() {
       <strong>O ranking de publicações está pronto.</strong>
       <p>Cadastre os vendedores na aba Equipe: cada lançamento das publicações do dia entra aqui, e o ranking zera a cada ciclo novo.</p>
     </div>`;
-  return `<section class="tv-pub" aria-label="Ranking de Publicações do Ciclo">
+  return `<section class="tv-pub ${pubDensity}" style="--tv-pub-rows:${pubRowsPerCol}" aria-label="Ranking de Publicações do Ciclo">
     <header class="tv-pub-head">
       <div>
         <div class="race-kicker">SS Capital Prime · ${esc(monthLabel(S.month))}</div>
@@ -2814,7 +2831,6 @@ function tvPublicationsHtml() {
     </header>
     <div class="tv-pub-legend">${legend}</div>
     <div class="tv-pub-rows">${body}</div>
-    ${rows.length > shown.length ? `<p class="tv-pub-more">+ ${plural(rows.length - shown.length, "vendedor", "vendedores")} no ranking completo da aba Publicações.</p>` : ""}
     <footer class="race-foot"><span aria-hidden="true">📣</span> Excelência <em>em resultados!</em> <span class="race-foot-brand">SS Capital Prime · Consórcios</span></footer>
   </section>`;
 }

@@ -4245,12 +4245,14 @@ function viewLevantamento() {
   const withGuarantor = surveys.filter((x) => x.hasGuarantor === "sim").length;
   const withoutGuarantor = surveys.filter((x) => x.hasGuarantor === "nao").length;
   const withRestriction = surveys.filter((x) => x.restriction).length;
+  const withReferral = surveys.filter((x) => x.referralAsked).length;
   return `
   <h2 class="section-title" style="margin-top:2px">Levantamentos de necessidade <span class="badge badge-royal">${fmtNum(surveys.length)}</span></h2>
   <div class="toolbar"><p class="muted" style="margin:0;flex:1 1 300px">Registre o que o cliente quer, quanto pode pagar, a pressa, quem decide — e se tem fiador.</p>
     ${surveys.length ? `<span class="badge badge-ok">${fmtNum(withGuarantor)} com fiador</span>
     <span class="badge badge-warn">${fmtNum(withoutGuarantor)} sem fiador</span>
-    ${withRestriction ? `<span class="badge badge-bad">${fmtNum(withRestriction)} com restrição</span>` : ""}` : ""}
+    ${withRestriction ? `<span class="badge badge-bad">${fmtNum(withRestriction)} com restrição</span>` : ""}
+    ${withReferral ? `<span class="badge badge-gold">🤝 ${fmtNum(withReferral)} com indicação pedida</span>` : ""}` : ""}
     ${canWrite() ? `<button class="btn btn-gold" data-action="new-survey">Novo levantamento</button>` : ""}</div>
   ${surveys.length ? `<div class="grid grid-2">${pagedSlice("levantamento", "", surveys).map(surveyCardHtml).join("")}</div>${showMoreHtml("levantamento", surveys.length)}`
     : emptyState("Nenhum levantamento ainda", canWrite() ? "Faça o primeiro levantamento de necessidade para entender o cliente antes da proposta." : "Ainda não há levantamentos registrados. O administrativo acompanha por aqui, em leitura; quem registra são os vendedores e o gestor.", "levantamento",
@@ -4272,8 +4274,10 @@ function surveyCardHtml(s) {
       ${guarantor ? `<span class="badge ${s.hasGuarantor === "sim" ? "badge-ok" : "badge-warn"}">${s.hasGuarantor === "sim" ? "✓ " : "⚠ "}${esc(guarantor)}${s.guarantorWho ? ": " + esc(s.guarantorWho) : ""}</span>` : ""}
       ${s.bank ? `<span class="badge badge-gray">Banco: ${esc(s.bank)}</span>` : ""}
       ${s.restriction ? `<span class="badge badge-bad">⚠ Tem restrição${s.restrictionWhat ? ": " + esc(s.restrictionWhat) : ""}</span>` : `<span class="badge badge-ok">✓ Sem restrição</span>`}
+      ${s.referralAsked ? `<span class="badge badge-gold">🤝 Indicação pedida${s.referralName ? ": " + esc(s.referralName) : ""}${s.referralPhone ? " · " + esc(s.referralPhone) : ""}</span>` : ""}
     </div>
     ${s.wantDetails ? `<p class="small muted" style="margin:11px 0 0">${esc(s.wantDetails)}</p>` : ""}
+    ${s.referralNote ? `<p class="small muted" style="margin:6px 0 0">Indicação: ${esc(s.referralNote)}</p>` : ""}
     <div class="record-actions"><span class="spacer"></span>
       ${canWrite() ? `<button class="btn btn-ghost btn-sm" data-action="edit-survey" data-id="${esc(s.id)}">Editar</button>` : ""}
       ${isGestor() ? `<button class="btn btn-danger btn-sm" data-action="delete-survey" data-id="${esc(s.id)}">Excluir</button>` : ""}
@@ -4313,6 +4317,12 @@ function surveyFormModal(survey, presetLeadId) {
       ${field("Tem fiador?", selectIn("sf-has-guarantor", optionsHtml({ sim: "Sim, tem fiador", nao: "Não tem fiador", nao_sabe: "Não sabe" }, s.hasGuarantor || "nao_sabe")), { id: "sf-has-guarantor" })}
       ${field("Sabe o que é fiador?", selectIn("sf-knows-guarantor", optionsHtml(YES_NO, s.knowsGuarantor ? "sim" : "nao")), { id: "sf-knows-guarantor" })}
       ${field("Quem é o fiador?", textIn("sf-guarantor-who", s.guarantorWho, "Nome e relação (pai, irmão, sócio…)"), { id: "sf-guarantor-who", full: true })}
+      <div class="form-section">5 · Pedir indicação</div>
+      <p class="small muted" style="grid-column:1/-1;margin:0">Peça indicação ao cliente: quem ele indicar pode ajudar na liberação do lance embutido ou na antecipação da compra dele. Fale do bem que ele quer conquistar, sem prometer data de contemplação nem liberação garantida.</p>
+      ${field("Pediu indicação?", selectIn("sf-referral-asked", optionsHtml(YES_NO, s.referralAsked ? "sim" : "nao")), { id: "sf-referral-asked" })}
+      ${field("Nome do indicado", textIn("sf-referral-name", s.referralName, "Quem o cliente indicou"), { id: "sf-referral-name" })}
+      ${field("Telefone / WhatsApp do indicado", textIn("sf-referral-phone", s.referralPhone, "Ex.: (94) 99999-9999"), { id: "sf-referral-phone" })}
+      ${field("Observação da indicação", textIn("sf-referral-note", s.referralNote, "Ex.: vai passar o contato depois, indicado quer casa…"), { id: "sf-referral-note" })}
     </div>
     <div id="form-error" style="margin-top:16px"></div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancelar</button>
@@ -4329,7 +4339,10 @@ function surveyFormModal(survey, presetLeadId) {
     knowsEmprestimo: val(form, "sf-knows-emp") === "sim",
     restriction: val(form, "sf-restriction") === "sim", restrictionWhat: val(form, "sf-restriction-what"),
     bank: val(form, "sf-bank"), hasGuarantor: val(form, "sf-has-guarantor"),
-    knowsGuarantor: val(form, "sf-knows-guarantor") === "sim", guarantorWho: val(form, "sf-guarantor-who")
+    knowsGuarantor: val(form, "sf-knows-guarantor") === "sim", guarantorWho: val(form, "sf-guarantor-who"),
+    referralAsked: val(form, "sf-referral-asked") === "sim",
+    referralName: val(form, "sf-referral-name"), referralPhone: val(form, "sf-referral-phone"),
+    referralNote: val(form, "sf-referral-note")
   }), (data) => survey ? put("/api/surveys/" + survey.id, data) : post("/api/surveys", data),
   survey ? "Levantamento atualizado." : "Levantamento salvo. Cliente entendido, proposta certeira!");
 }

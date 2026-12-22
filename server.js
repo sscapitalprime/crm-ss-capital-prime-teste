@@ -4735,6 +4735,7 @@ function applySurveyFields(survey, body, user) {
   const caps = {
     want: 160, wantDetails: 2000, urgency: 160, deadline: 160, decisor: 160,
     restrictionWhat: 2000, bank: 160, guarantorWho: 160,
+    referralName: 160, referralPhone: 40, referralNote: 2000,
   };
   for (const [key, max] of Object.entries(caps)) {
     if (body[key] !== undefined) survey[key] = capStr(body[key], max, 'Campo do levantamento');
@@ -4744,7 +4745,7 @@ function applySurveyFields(survey, body, user) {
   if (body.maritalStatus !== undefined) {
     survey.maritalStatus = enumOr(body.maritalStatus, MARITAL, 'solteiro', 'Estado civil');
   }
-  for (const key of ['knowsConsorcio', 'knowsFinanciamento', 'knowsEmprestimo', 'restriction', 'knowsGuarantor']) {
+  for (const key of ['knowsConsorcio', 'knowsFinanciamento', 'knowsEmprestimo', 'restriction', 'knowsGuarantor', 'referralAsked']) {
     if (body[key] !== undefined) survey[key] = bool(body[key]);
   }
   if (body.hasGuarantor !== undefined) {
@@ -4770,7 +4771,9 @@ route('POST', '/api/surveys', (req, res, body) => {
     installment: 0, urgency: '', deadline: '', decisor: '', maritalStatus: 'solteiro',
     knowsConsorcio: false, knowsFinanciamento: false, knowsEmprestimo: false,
     restriction: false, restrictionWhat: '', bank: '', hasGuarantor: 'nao_sabe',
-    knowsGuarantor: false, guarantorWho: '', createdAt: nowIso(),
+    knowsGuarantor: false, guarantorWho: '',
+    referralAsked: false, referralName: '', referralPhone: '', referralNote: '',
+    createdAt: nowIso(),
   }, body, user);
   db.surveys.push(survey);
   saveDb();

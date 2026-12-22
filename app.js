@@ -4268,6 +4268,7 @@ function surveyCardHtml(s) {
     <div class="record-meta">
       <span class="badge badge-royal">Quer: ${esc(WANTS[s.want] || s.want || "—")}</span>
       ${s.installment ? `<span class="badge badge-gold">Parcela até ${fmtMoney(s.installment)}</span>` : ""}
+      ${s.entryAvailable != null ? `<span class="badge badge-ok">Entrada disponível ${fmtMoney(s.entryAvailable)}</span>` : ""}
       ${s.urgency ? `<span class="badge ${s.urgency === "alta" ? "badge-bad" : s.urgency === "media" ? "badge-warn" : "badge-gray"}">Pressa: ${esc({ alta: "Alta", media: "Média", baixa: "Baixa" }[s.urgency] || s.urgency)}</span>` : ""}
       ${s.decisor ? `<span class="badge badge-gray">Decisor: ${esc(s.decisor)}</span>` : ""}
       ${s.deadline ? `<span class="badge badge-gray">Prazo: ${esc(s.deadline)}</span>` : ""}
@@ -4301,6 +4302,7 @@ function surveyFormModal(survey, presetLeadId) {
       ${field("Detalhes do desejo", textIn("sf-want-details", s.wantDetails, "Ex.: casa de 3 quartos no bairro X"), { id: "sf-want-details" })}
       ${field("Valor que atende (R$)", moneyIn("sf-value", s.value), { id: "sf-value", money: true })}
       ${field("Parcela que cabe no bolso (R$)", moneyIn("sf-installment", s.installment), { id: "sf-installment", money: true })}
+      ${field("Entrada que tem disponível (R$)", moneyIn("sf-entry-available", s.entryAvailable), { id: "sf-entry-available", money: true })}
       <div class="form-section">2 · Pressa e decisão</div>
       ${field("Pressa / urgência", selectIn("sf-urgency", optionsHtml({ alta: "Alta — quer logo", media: "Média", baixa: "Baixa — pesquisando" }, s.urgency || "media")), { id: "sf-urgency" })}
       ${field("Prazo desejado", textIn("sf-deadline", s.deadline, "Ex.: até dezembro, 6 meses…"), { id: "sf-deadline" })}
@@ -4332,6 +4334,7 @@ function surveyFormModal(survey, presetLeadId) {
     leadId: val(form, "sf-lead") || null, sellerId: val(form, "sf-seller") || null,
     want: val(form, "sf-want"), wantDetails: val(form, "sf-want-details"),
     value: moneyVal(form, "sf-value"), installment: moneyVal(form, "sf-installment"),
+    entryAvailable: val(form, "sf-entry-available") ? moneyVal(form, "sf-entry-available") : null,
     urgency: val(form, "sf-urgency"), deadline: val(form, "sf-deadline"), decisor: val(form, "sf-decisor"),
     maritalStatus: val(form, "sf-marital"),
     knowsConsorcio: val(form, "sf-knows-consorcio") === "sim",

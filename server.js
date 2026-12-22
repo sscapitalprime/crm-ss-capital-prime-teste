@@ -4742,6 +4742,7 @@ function applySurveyFields(survey, body, user) {
   }
   if (body.value !== undefined) survey.value = numField(body.value, 'Valor do levantamento') ?? 0;
   if (body.installment !== undefined) survey.installment = numField(body.installment, 'Parcela') ?? 0;
+  if (body.entryAvailable !== undefined) survey.entryAvailable = numField(body.entryAvailable, 'Entrada disponível');
   if (body.maritalStatus !== undefined) {
     survey.maritalStatus = enumOr(body.maritalStatus, MARITAL, 'solteiro', 'Estado civil');
   }
@@ -4768,7 +4769,7 @@ route('POST', '/api/surveys', (req, res, body) => {
   requireNotAdministrativo(user);
   const survey = applySurveyFields({
     id: uid(), leadId: null, sellerId: null, want: '', wantDetails: '', value: 0,
-    installment: 0, urgency: '', deadline: '', decisor: '', maritalStatus: 'solteiro',
+    installment: 0, entryAvailable: null, urgency: '', deadline: '', decisor: '', maritalStatus: 'solteiro',
     knowsConsorcio: false, knowsFinanciamento: false, knowsEmprestimo: false,
     restriction: false, restrictionWhat: '', bank: '', hasGuarantor: 'nao_sabe',
     knowsGuarantor: false, guarantorWho: '',

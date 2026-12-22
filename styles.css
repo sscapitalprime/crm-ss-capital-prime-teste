@@ -453,6 +453,9 @@ a{color:var(--royal)}
 .missing-box{background:var(--bad-bg);border:1.5px solid #f0c4c1;border-radius:14px;padding:14px 18px;color:#6d130e}
 .missing-box strong{display:block;margin-bottom:6px}
 .missing-box ul{margin:0;padding-left:20px}
+.income-rule-box{margin:14px 0}
+.income-rule{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--royal2)}
+.income-rule-conta{line-height:1.5}
 .error-box{background:var(--bad-bg);border:1.5px solid #f0c4c1;border-radius:14px;padding:13px 17px;color:#6d130e;font-weight:600}
 .photo-pick{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .photo-pick input[type=file]{max-width:100%}

@@ -1150,6 +1150,63 @@ const activeSaleOfLead = (leadId) => db.sales.some((s) => s.leadId === leadId &&
  * Comprovante de pagamento trava a aprovação; áudio da pré-checagem
  * nunca trava (só alerta âmbar até ser fixado).
  */
+/* Renda 4x (regra do Flavio, 2026-12-22): no fechamento ganho o
+ * vendedor coloca a renda do cliente e a renda tem que ser 4x o
+ * valor da parcela, com a ficha completa (RG, CPF e todos os dados).
+ * A "parcela" da conta é a MAIOR entre parcela original e reduzida.
+ * Sem renda trava para todos; abaixo de 4x trava vendedor e
+ * administrativo — só o gestor finaliza como exceção registrada na
+ * venda (quem/quando/renda/parcela/mínima) + auditoria, e a exceção
+ * válida (mesma renda e mesma parcela) libera conferência/aprovação
+ * depois. Mudou renda ou parcela e continua abaixo: exceção antiga
+ * não vale. */
+const fmtBRL = (v) => `R$ ${(Number(v) || 0).toLocaleString('pt-BR', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function incomeRuleOf(lead, sale) {
+  const monthlyIncome = lead ? num(lead.monthlyIncome) : null;
+  const installment = Math.max(num(sale && sale.installmentOriginal) || 0,
+    num(sale && sale.installmentReduced) || 0);
+  const minimumIncome = installment > 0 ? Math.round(installment * 4 * 100) / 100 : null;
+  const ex = sale && sale.incomeRuleException && typeof sale.incomeRuleException === 'object'
+    ? sale.incomeRuleException : null;
+  const exceptionValid = !!(ex && monthlyIncome > 0 && installment > 0
+    && monthlyIncome < minimumIncome
+    && num(ex.monthlyIncome) === monthlyIncome
+    && num(ex.installment) === installment);
+  return {
+    monthlyIncome, installment: installment > 0 ? installment : null,
+    minimumIncome, exception: ex, exceptionValid,
+    ok: monthlyIncome > 0 && (minimumIncome === null || monthlyIncome >= minimumIncome),
+  };
+}
+function incomeBelowItem(lead, sale) {
+  const rule = incomeRuleOf(lead, sale);
+  if (!(rule.monthlyIncome > 0) || rule.minimumIncome === null || rule.ok
+    || rule.exceptionValid) return null;
+  return `renda abaixo de 4x a parcela (parcela ${fmtBRL(rule.installment)} `
+    + `exige renda de pelo menos ${fmtBRL(rule.minimumIncome)}; `
+    + `renda informada ${fmtBRL(rule.monthlyIncome)})`;
+}
+/** Gestor finalizando com renda abaixo de 4x (e só isso faltando):
+ *  grava a exceção na venda + auditoria e libera. Qualquer outra
+ *  falta, ou outro papel, continua travando. */
+function applyGestorIncomeException(lead, sale, user, missing) {
+  if (!user || !isGestor(user) || !sale) return false;
+  const item = incomeBelowItem(lead, sale);
+  if (!item || missing.length !== 1 || missing[0] !== item) return false;
+  const rule = incomeRuleOf(lead, sale);
+  sale.incomeRuleException = {
+    byUserId: user.id, byName: user.name, at: nowIso(),
+    monthlyIncome: rule.monthlyIncome, installment: rule.installment,
+    minimumIncome: rule.minimumIncome,
+  };
+  audit('sale.income_rule_exception', user, {
+    saleId: sale.id || null, leadId: lead ? lead.id : null,
+    monthlyIncome: rule.monthlyIncome, installment: rule.installment,
+    minimumIncome: rule.minimumIncome,
+  });
+  return true;
+}
 function closingMissing(lead, sale) {
   const missing = [];
   if (!lead) return ['lead vinculado'];
@@ -1157,12 +1214,31 @@ function closingMissing(lead, sale) {
   if (digits(lead.phone).length < 10) missing.push('telefone/WhatsApp do cliente');
   if (!validEmail(lead.email)) missing.push('e-mail válido do cliente');
   if (!validCpf(lead.cpf)) missing.push('CPF válido do cliente');
+  /* Ficha completa (2026-12-22): RG, CPF e todos os dados cadastrais
+   * essenciais existentes travam o fechamento ganho. Complemento do
+   * endereço é opcional (nem todo endereço tem). */
+  if (!str(lead.rg)) missing.push('RG do cliente');
+  if (!str(lead.rgIssuer)) missing.push('órgão emissor do RG do cliente');
+  if (!isDateStr(lead.birthDate)) missing.push('data de nascimento do cliente');
+  if (!MARITAL.includes(lead.maritalStatus)) missing.push('estado civil do cliente');
+  if (!str(lead.profession)) missing.push('profissão do cliente');
+  if (!(num(lead.monthlyIncome) > 0)) missing.push('renda mensal do cliente');
+  if (!str(lead.address)) missing.push('endereço do cliente');
+  if (!str(lead.addressNumber)) missing.push('número do endereço do cliente');
+  if (!str(lead.neighborhood)) missing.push('bairro do cliente');
+  if (!str(lead.city)) missing.push('cidade do cliente');
+  if (!/^[A-Z]{2}$/.test(str(lead.state))) missing.push('UF do cliente');
+  if (digits(lead.zipCode).length !== 8) missing.push('CEP do cliente');
+  if (!SEGMENTS.includes(lead.segment)) missing.push('segmento');
+  if (!SOURCES.includes(lead.source)) missing.push('captação');
   if (lead.maritalStatus === 'casado' || lead.maritalStatus === 'uniao_estavel') {
     const sp = lead.spouse || {};
     if (!fullName(sp.name)) missing.push('nome completo do cônjuge');
     if (digits(sp.phone).length < 10) missing.push('telefone do cônjuge');
     if (!validEmail(sp.email)) missing.push('e-mail válido do cônjuge');
     if (!validCpf(sp.cpf)) missing.push('CPF válido do cônjuge');
+    if (!str(sp.rg)) missing.push('RG do cônjuge');
+    if (!isDateStr(sp.birthDate)) missing.push('data de nascimento do cônjuge');
   }
   if (!sale.sellerId && !lead.sellerId) missing.push('vendedor');
   if (!(num(lead.credit) > 0)) missing.push('crédito');
@@ -1177,6 +1253,8 @@ function closingMissing(lead, sale) {
   if (!(num(sale.installmentReduced) > 0)) missing.push('parcela reduzida');
   if (!isDateStr(sale.date)) missing.push('data da venda');
   if (!(num(sale.value) > 0)) missing.push('carta contratada (valor da venda)');
+  const incomeItem = incomeBelowItem(lead, sale);
+  if (incomeItem) missing.push(incomeItem);
   for (const key of REQUIRED_DOC_KEYS) {
     if (!documentFileExists(documentOf(lead.id, key))) {
       missing.push(`${docCategory(key).label.toLowerCase()} fixado`);
@@ -1184,8 +1262,9 @@ function closingMissing(lead, sale) {
   }
   return missing;
 }
-function assertClosingComplete(lead, sale) {
+function assertClosingComplete(lead, sale, user) {
   const missing = closingMissing(lead, sale);
+  if (missing.length && applyGestorIncomeException(lead, sale, user, missing)) return;
   if (missing.length) {
     throw new HttpError(422, `Ficha incompleta. Falta: ${missing.join(', ')}.`, missing);
   }
@@ -3839,7 +3918,7 @@ route('POST', '/api/leads', (req, res, body) => {
   const user = requireUser(req);
   requireNotAdministrativo(user);
   const lead = newLead(body, user);
-  if (lead.stage === 'fechado_ganho') assertClosingComplete(lead, body);
+  if (lead.stage === 'fechado_ganho') assertClosingComplete(lead, body, user);
   db.leads.push(lead);
   saveDb();
   return { status: 201, body: lead };
@@ -3878,7 +3957,7 @@ route('PUT', '/api/leads/:id', (req, res, body, params) => {
         'Ficha incompleta. Falta: venda registrada aguardando ou aprovada.',
         ['venda registrada aguardando ou aprovada']);
     }
-    assertClosingComplete(nextLead, sale);
+    assertClosingComplete(nextLead, sale, user);
   }
   if (approvedSales.length) {
     /* Ficha de venda aprovada não perde dado obrigatório: apagar ou
@@ -3898,6 +3977,7 @@ route('PUT', '/api/leads/:id', (req, res, body, params) => {
     for (const sale of approvedSales) {
       const missing = closingMissing(nextLead, sale)
         .filter((m) => !docMissing.has(m) && !saleOnlyMissing.has(m));
+      if (missing.length && applyGestorIncomeException(nextLead, sale, user, missing)) continue;
       if (missing.length) {
         throw new HttpError(422, `Ficha incompleta. Falta: ${missing.join(', ')}.`, missing);
       }
@@ -4051,7 +4131,8 @@ route('POST', '/api/rank-notifications/:id/read', (req, res, body, params) => {
  * A ficha é da SS Capital Prime (não é dentro do sistema da administradora):
  * o administrativo abre a ficha no nosso CRM e usa os dados organizados
  * como guia/fonte enquanto preenche no sistema da administradora.
- * Gestor e administrativo preenchem; vendedor só vê a dos próprios clientes.
+ * Gestor e administrativo preenchem qualquer uma; vendedor completa
+ * a ficha dos próprios clientes (2026-12-22) e não vê a de alheio.
  * Preencher RG/nascimento/endereço não mexe na aprovação; mudar dado
  * crítico de venda já aprovada devolve a venda para nova conferência.
  */
@@ -4097,7 +4178,12 @@ function fichaPayload(user, lead, sale, extra = {}) {
     seller: seller ? { id: seller.id, name: seller.name } : null,
     administradora: administradora
       ? { id: administradora.id, name: administradora.name } : null,
-    canEdit: isGestor(user) || isAdministrativo(user),
+    /* Vendedor completa a ficha dos próprios clientes (regra do
+     * Flavio, 2026-12-22: RG, CPF e todos os dados no fechamento);
+     * cliente alheio continua invisível (assertOwns nas rotas). */
+    canEdit: isGestor(user) || isAdministrativo(user)
+      || (isVendedor(user) && !!user.sellerId && lead.sellerId === user.sellerId),
+    incomeRule: sale ? incomeRuleOf(lead, sale) : null,
     /* Enviar/substituir documento: gestor ou vendedor dono do cliente.
      * Administrativo lê/abre na conferência; excluir é só do gestor. */
     canUploadDocuments: isGestor(user)
@@ -4117,9 +4203,10 @@ route('GET', '/api/leads/:id/ficha', (req, res, body, params, query) => {
 });
 route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
   const user = requireUser(req);
-  requireRole(user, ['gestor', 'administrativo'],
-    'Só o gestor ou o administrativo pode preencher a ficha cadastral.');
   const lead = findOr404(db.leads, params.id, 'Cliente');
+  /* Gestor/administrativo preenchem qualquer ficha; vendedor só a
+   * dos próprios clientes (alheio = 404, igual a inexistente). */
+  assertOwns(user, lead.sellerId);
   const sale = fichaSaleFor(lead, str(body.saleId || query.get('saleId')));
   const leadPatch = pickKeys(body.lead, FICHA_LEAD_KEYS);
   const salePatch = pickKeys(body.sale, FICHA_SALE_KEYS);
@@ -4141,7 +4228,7 @@ route('PUT', '/api/leads/:id/ficha', (req, res, body, params, query) => {
       .map((key) => `${docCategory(key).label.toLowerCase()} fixado`));
     const missing = closingMissing(nextLead, nextSale)
       .filter((m) => !docMissing.has(m));
-    if (missing.length) {
+    if (missing.length && !applyGestorIncomeException(nextLead, nextSale, user, missing)) {
       throw new HttpError(422, `Ficha incompleta. Falta: ${missing.join(', ')}.`, missing);
     }
     assertNoDuplicateSale(nextSale);
@@ -4498,7 +4585,14 @@ route('POST', '/api/sales', (req, res, body) => {
   if (sale.sellerId && !db.sellers.some((s) => s.id === sale.sellerId)) throw bad('Vendedor não encontrado.');
   assertSellerCanReceive(sale.sellerId, null);
   applySaleFields(sale, body, lead, user);
-  assertClosingComplete(lead, sale); // TRAVA: 422 + missing[]
+  /* Renda do fechamento (body.monthlyIncome) grava no cadastro do
+   * cliente; confere em cópia p/ falha da trava não deixar nada. */
+  const leadForCheck = { ...lead };
+  if (body.monthlyIncome !== undefined) {
+    leadForCheck.monthlyIncome = numField(body.monthlyIncome, 'Renda mensal');
+  }
+  assertClosingComplete(leadForCheck, sale, user); // TRAVA: 422 + missing[]
+  lead.monthlyIncome = leadForCheck.monthlyIncome;
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
   if (lead.sellerId && sale.sellerId !== lead.sellerId) {
     throw bad('O vendedor da venda precisa ser o dono do lead. Redistribua o lead antes, se for trocar o vendedor.');
@@ -4548,7 +4642,12 @@ route('PUT', '/api/sales/:id', (req, res, body, params) => {
     }
   }
   applySaleFields(sale, body, lead, user);
-  assertClosingComplete(lead, sale);
+  const leadForCheck = { ...lead };
+  if (body.monthlyIncome !== undefined) {
+    leadForCheck.monthlyIncome = numField(body.monthlyIncome, 'Renda mensal');
+  }
+  assertClosingComplete(leadForCheck, sale, user);
+  lead.monthlyIncome = leadForCheck.monthlyIncome;
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
   if (lead.sellerId && sale.sellerId !== lead.sellerId) {
     throw bad('O vendedor da venda precisa ser o dono do lead. Redistribua o lead antes, se for trocar o vendedor.');
@@ -4595,8 +4694,11 @@ route('POST', '/api/sales/:id/resubmit', (req, res, body, params) => {
     if (body.lead && typeof body.lead === 'object') applyLeadFields(lead, body.lead, user);
     applySaleFields(sale, body, lead, user);
   }
+  if (body && body.monthlyIncome !== undefined) {
+    lead.monthlyIncome = numField(body.monthlyIncome, 'Renda mensal');
+  }
   backfillSaleFromLead(sale, lead); // mesmo sem corpo: vazio herda do lead
-  assertClosingComplete(lead, sale);
+  assertClosingComplete(lead, sale, user);
   if (!sale.sellerId) sale.sellerId = lead.sellerId;
   assertNoDuplicateSale(sale); // duplicidade confere depois do backfill
   sale.status = 'aguardando';
@@ -4640,7 +4742,8 @@ route('POST', '/api/sales/:id/review', (req, res, body, params) => {
     if (!(sale.code >= 1 && sale.code <= 7)) {
       missing.push('código da venda (Código 1 a 7) selecionado pelo administrativo');
     }
-    if (missing.length) {
+    if (missing.length
+      && !applyGestorIncomeException(leadForCheck, sale, user, missing)) {
       throw new HttpError(422, `Não dá para aprovar. Falta: ${missing.join(', ')}.`, missing);
     }
   }

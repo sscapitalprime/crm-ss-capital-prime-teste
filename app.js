@@ -316,6 +316,54 @@ function parseMoney(str) {
   const value = parseInt(d, 10) / 100;
   return /^\s*-/.test(String(str)) ? -value : value;
 }
+/* Renda 4x (regra do Flavio, 2026-12-22): no fechamento ganho o
+   vendedor coloca a renda do cliente, a renda tem que ser 4x o valor
+   da parcela (a MAIOR entre original e reduzida) e a ficha vai
+   completa (RG, CPF e todos os dados). A conta ao vivo aparece no
+   fechamento e na ficha; quem trava de verdade é o servidor. */
+const INCOME_RULE_REMINDER = "Renda tem que ser 4x o valor da parcela — complete a ficha do cliente (RG, CPF e todos os dados).";
+function incomeRuleCalc(monthlyIncome, installmentOriginal, installmentReduced) {
+  const income = Number(monthlyIncome) > 0 ? Number(monthlyIncome) : null;
+  const installment = Math.max(Number(installmentOriginal) || 0,
+    Number(installmentReduced) || 0);
+  const minimumIncome = installment > 0 ? Math.round(installment * 4 * 100) / 100 : null;
+  return {
+    monthlyIncome: income,
+    installment: installment > 0 ? installment : null,
+    minimumIncome,
+    ok: !!income && minimumIncome !== null && income >= minimumIncome
+  };
+}
+function incomeRuleBoxHtml(id) {
+  return `<div class="income-rule-box">
+    <p class="form-note" style="margin:0 0 10px"><strong>${INCOME_RULE_REMINDER}</strong></p>
+    <div id="${id}" class="income-rule" role="status"></div>
+  </div>`;
+}
+function paintIncomeRule(el, calc, exception) {
+  if (!el) return;
+  const conta = calc.installment
+    ? `Parcela (maior): <strong>${fmtMoney(calc.installment)}</strong>`
+      + ` · Renda mínima (4x a parcela): <strong>${fmtMoney(calc.minimumIncome)}</strong>`
+      + ` · Renda informada: <strong>${calc.monthlyIncome ? fmtMoney(calc.monthlyIncome) : "não informada"}</strong>`
+    : "Informe a parcela original e a reduzida para conferir a renda mínima (4x a maior parcela).";
+  let selo;
+  if (!calc.monthlyIncome) {
+    selo = `<span class="badge badge-bad">Sem renda informada — a venda não finaliza sem a renda do cliente</span>`;
+  } else if (!calc.installment) {
+    selo = `<span class="badge badge-warn">Falta a parcela para conferir os 4x</span>`;
+  } else if (calc.ok) {
+    selo = `<span class="badge badge-ok">✓ Renda atinge 4x a parcela</span>`;
+  } else if (exception && Number(exception.monthlyIncome) === calc.monthlyIncome
+    && Number(exception.installment) === calc.installment) {
+    selo = `<span class="badge badge-warn">Renda abaixo de 4x a parcela — exceção do gestor registrada`
+      + `${exception.byName ? " por " + esc(exception.byName) : ""}`
+      + `${exception.at ? " em " + esc(fmtDateTime(exception.at)) : ""}</span>`;
+  } else {
+    selo = `<span class="badge badge-bad">Renda abaixo de 4x a parcela — falta ${fmtMoney(calc.minimumIncome - calc.monthlyIncome)} de renda para finalizar</span>`;
+  }
+  el.innerHTML = `<span class="income-rule-conta">${conta}</span> ${selo}`;
+}
 function moneyInputValue(v) {
   /* Zero de verdade (ex.: entrada zerada) mostra 0,00; campo vazio
      (null/undefined/"") continua em branco — não vira zero nem null.
@@ -4557,9 +4605,11 @@ function saleFormModal(sale, presetLeadId) {
       ${field("Valor de entrada (R$)", moneyIn("vf-entry", s.entryValue), { id: "vf-entry", money: true, help: "Pode ficar em branco se não houver entrada." })}
       ${field("Parcela original (R$)", moneyIn("vf-inst-orig", s.installmentOriginal), { id: "vf-inst-orig", money: true, required: true })}
       ${field("Parcela reduzida (R$)", moneyIn("vf-inst-red", s.installmentReduced), { id: "vf-inst-red", money: true, required: true })}
+      ${field("Renda mensal do cliente (R$)", moneyIn("vf-income", lead && lead.monthlyIncome), { id: "vf-income", money: true, required: true, help: "Obrigatória no fechamento e fica gravada no cadastro do cliente." })}
+      <div class="field full">${incomeRuleBoxHtml("vf-income-rule")}</div>
       <div class="form-section">Documentação obrigatória e pré-checagem</div>
       <div class="field full">
-        <p class="form-note" style="margin:0 0 12px"><strong>Trava de finalização:</strong> a venda só finaliza com os <strong>4 documentos obrigatórios fixados</strong> no cliente (documento pessoal, comprovante de residência, comprovante de renda e contrato/proposta). O <strong>comprovante de pagamento</strong> é obrigatório para o administrativo aprovar. O <strong>áudio da pré-checagem</strong> pode chegar depois (2 a 4 dias após o contrato): não trava, mas o alerta âmbar continua até fixar. Salvar o cadastro do cliente sem finalizar continua liberado.</p>
+        <p class="form-note" style="margin:0 0 12px"><strong>Trava de finalização:</strong> a venda só finaliza com a <strong>ficha completa</strong> do cliente (RG, CPF, nascimento, estado civil, profissão, endereço completo, segmento e captação), a <strong>renda mensal de pelo menos 4x a parcela</strong> e os <strong>4 documentos obrigatórios fixados</strong> no cliente (documento pessoal, comprovante de residência, comprovante de renda e contrato/proposta). O <strong>comprovante de pagamento</strong> é obrigatório para o administrativo aprovar. O <strong>áudio da pré-checagem</strong> pode chegar depois (2 a 4 dias após o contrato): não trava, mas o alerta âmbar continua até fixar. Salvar o cadastro do cliente sem finalizar continua liberado.</p>
         <div id="vf-docs">${docsPanelHtml(leadId)}</div>
       </div>
     </div>
@@ -4602,8 +4652,19 @@ function saleFormModal(sale, presetLeadId) {
     const typed = $("#vf-net", form).value ? parseMoney($("#vf-net", form).value) : null;
     netManual = typed !== null && typed !== autoNetCredit(value, bidPercent());
   });
+  const updateIncomeRule = () => {
+    const typed = $("#vf-income", form).value.trim();
+    paintIncomeRule($("#vf-income-rule", form), incomeRuleCalc(
+      typed ? parseMoney(typed) : null,
+      parseMoney($("#vf-inst-orig", form).value),
+      parseMoney($("#vf-inst-red", form).value)),
+      sale && sale.incomeRuleException);
+  };
   form.addEventListener("input", updateEstimate);
   form.addEventListener("change", updateEstimate);
+  form.addEventListener("input", updateIncomeRule);
+  form.addEventListener("change", updateIncomeRule);
+  updateIncomeRule();
   /* Troca de cliente: com upload/gravação/pedido de microfone em
      andamento o select está travado (syncSaleLeadLock); se mesmo
      assim houver tentativa, volta para o cliente anterior e avisa.
@@ -4639,7 +4700,13 @@ function saleFormModal(sale, presetLeadId) {
       toggleSaleReferral();
       if (l.group && !$("#vf-group", form).value) $("#vf-group", form).value = l.group;
       if (l.quota && !$("#vf-quota", form).value) $("#vf-quota", form).value = l.quota;
+      /* Renda é do cliente: trocar o cliente troca a renda exibida. */
+      $("#vf-income", form).value = moneyInputValue(l.monthlyIncome);
       updateEstimate();
+      updateIncomeRule();
+    } else {
+      $("#vf-income", form).value = "";
+      updateIncomeRule();
     }
     const holder = $("#vf-docs", form);
     if (holder) { holder.innerHTML = docsPanelHtml(nextLeadId); wireSaleDocs(); }
@@ -4662,7 +4729,8 @@ function saleFormModal(sale, presetLeadId) {
       bidPercent: pctBid, bidValue: Math.round(value * pctBid) / 100,
       netCredit: val(f, "vf-net") ? moneyVal(f, "vf-net") : null,
       entryValue: val(f, "vf-entry") ? moneyVal(f, "vf-entry") : null,
-      installmentOriginal: moneyVal(f, "vf-inst-orig"), installmentReduced: moneyVal(f, "vf-inst-red")
+      installmentOriginal: moneyVal(f, "vf-inst-orig"), installmentReduced: moneyVal(f, "vf-inst-red"),
+      monthlyIncome: val(f, "vf-income") ? moneyVal(f, "vf-income") : null
     };
   }, async (data) => {
     if (sale) {
@@ -5107,7 +5175,8 @@ function assemblyModal(sale) {
    FICHA CADASTRAL — guia do administrativo junto à administradora
    A ficha é da SS Capital Prime: os dados ficam organizados aqui
    para copiar/preencher no sistema da administradora, sem redigitar.
-   Gestor e administrativo preenchem; vendedor só vê a dos próprios.
+   Gestor e administrativo preenchem qualquer uma; vendedor completa
+   a ficha dos próprios clientes (2026-12-22), sem ver a de alheio.
    ============================================================ */
 const fichaFieldId = (path) => "ficha-" + path.replace(/[^a-z0-9]+/gi, "-");
 function fichaGet(data, path) {
@@ -5368,6 +5437,7 @@ function renderFicha(root, data) {
   <p class="form-note">Ficha da <strong>SS Capital Prime</strong>: use os dados abaixo como guia enquanto preenche no sistema da administradora. Copie campo a campo ou a ficha inteira, sem redigitar.${data.canEdit ? " Complete o que faltar (RG, nascimento, endereço…) e salve: fica guardado no cadastro do cliente." : " Você está vendo a ficha do seu cliente em leitura."}</p>
   ${data.missing && data.missing.length ? `<div class="missing-box" role="alert"><strong>Para a venda ficar completa, ainda falta:</strong>
     <ul>${data.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul></div>` : ""}
+  ${incomeRuleBoxHtml("ficha-income-rule")}
   <div class="ficha-toolbar">
     <button type="button" class="btn btn-royal btn-sm" data-ficha-copy-all>Copiar ficha inteira</button>
     <button type="button" class="btn btn-ghost btn-sm" data-ficha-print>Imprimir / PDF</button>
@@ -5441,10 +5511,25 @@ function renderFicha(root, data) {
       }
     });
   }
+  const fichaMoneyNow = (path) => {
+    const el = $("#" + fichaFieldId(path), root);
+    if (el && el.tagName === "INPUT") return el.value.trim() ? parseMoney(el.value) : null;
+    const raw = fichaGet(data, path);
+    return raw == null ? null : Number(raw);
+  };
+  const updateFichaIncomeRule = () => paintIncomeRule(
+    $("#ficha-income-rule", root),
+    incomeRuleCalc(fichaMoneyNow("lead.monthlyIncome"),
+      fichaMoneyNow("sale.installmentOriginal"),
+      fichaMoneyNow("sale.installmentReduced")),
+    sale && sale.incomeRuleException);
   if (fichaForm) {
     fichaForm.addEventListener("input", syncCopyButtons);
     fichaForm.addEventListener("change", syncCopyButtons);
+    fichaForm.addEventListener("input", updateFichaIncomeRule);
+    fichaForm.addEventListener("change", updateFichaIncomeRule);
   }
+  updateFichaIncomeRule();
   syncCopyButtons();
   $$("[data-ficha-print]", root).forEach((btn) => btn.addEventListener("click", () => printFicha(root, data)));
   $("[data-ficha-close]", root).addEventListener("click", requestCloseModal);

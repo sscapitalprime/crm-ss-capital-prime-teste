@@ -2292,6 +2292,10 @@ function raceLaneHtml(r, i, kind, opts) {
   const missing = hasGoal ? Math.max(0, r.goal - r.total) : 0;
   const over = hasGoal ? Math.max(0, r.total - r.goal) : 0;
   const tv = !!(opts && opts.tv);
+  /* TV com várias colunas de pistas (equipe maior): a coluna da
+     direita encurta (meta abreviada) e o "faltam" sobe para a
+     linha de apoio do nome, para nada cortar nem sobrepor. */
+  const tvMulti = tv && Number(opts && opts.tvCols) > 1;
   const status = !hasGoal ? "Sem meta cadastrada"
     : missing > 0 ? (tv ? `Faltam <strong>${fmtMoney(missing)}</strong>`
       : `Faltam <strong>${fmtMoney(missing)}</strong> para a meta`)
@@ -2303,10 +2307,14 @@ function raceLaneHtml(r, i, kind, opts) {
       <span class="race-pos p${Math.min(i + 1, 4)}">${i + 1}º</span>
       ${avatarHtml(person || { name: r.name }, "race-avatar")}
       <div class="race-name"><strong>${esc(r.name)}</strong>
-        <small>${isTeam ? plural(r.count, "venda", "vendas") + " · " + plural(r.quotas, "cota", "cotas")
+        <small>${tvMulti
+          ? (!hasGoal ? "Sem meta cadastrada"
+            : missing > 0 ? "Faltam " + fmtMoneyShort(missing)
+            : over > 0 ? "🏁 Meta batida +" + fmtMoneyShort(over) : "🏁 Meta batida!")
+          : isTeam ? plural(r.count, "venda", "vendas") + " · " + plural(r.quotas, "cota", "cotas")
           : (team ? esc(team.name) + " · " : "Sem equipe · ") + "Nível " + esc(r.level || "Bronze")}${r.testCount ? ` · <span class="badge badge-test">🧪 teste</span>` : ""}</small></div>
       <div class="race-amount"><strong>${fmtMoney(r.total)}</strong>
-        <small>${hasGoal ? "meta " + fmtMoney(r.goal) + " · " + fmtPct(r.goalPct) : "sem meta"}</small></div>
+        <small>${hasGoal ? "meta " + (tvMulti ? fmtMoneyShort(r.goal) : fmtMoney(r.goal)) + " · " + fmtPct(r.goalPct) : "sem meta"}</small></div>
     </div>
     <div class="race-track" role="img" aria-label="${esc(r.name)}: ${fmtMoney(r.total)} de ${hasGoal ? fmtMoney(r.goal) : "meta não cadastrada"}${hasGoal ? ", " + fmtPct(r.goalPct) + " da meta" : ""}">
       <span class="race-fill" style="--race-pct:${progress}"></span>
@@ -2327,16 +2335,18 @@ function goalPaceText(goalMissing, daysLeft, withMonth) {
   return ` · ${plural(daysLeft, "dia restante", "dias restantes")}${withMonth ? " no mês" : ""} · ritmo de ${fmtMoney(perDay)} por dia · ${fmtMoney(perWeek)} por semana`;
 }
 /* [tv-race-layout:start] */
-/* Corrida da Meta na TV (foto do Flavio no notebook, 2026-12-21):
-   todos os vendedores de uma vez, pistas dividindo a altura útil.
-   Até 7 em uma coluna, 8-14 em duas, acima disso em três; equipes
-   ao lado quando existem (sem equipe, a pista dos vendedores pega
-   a largura toda, sem metade da tela vazia). */
+/* Corrida da Meta na TV (fotos do Flavio, 2026-12-21/22): todos
+   os vendedores de uma vez, pistas dividindo a altura útil e o
+   desenho se ajustando sozinho conforme a equipe cresce (pedido
+   dele: "ainda tem mais vendedores pra colocar"). Até 7 em uma
+   coluna, 8-14 em duas, 15-21 em três, acima disso em quatro;
+   equipes ao lado quando existem (sem equipe, a pista dos
+   vendedores pega a largura toda, sem metade da tela vazia). */
 function tvRaceLayout(sellerCount, teamCount) {
   const n = Math.max(0, Number(sellerCount) || 0);
   const t = Math.max(0, Number(teamCount) || 0);
-  const sellerCols = n > 14 ? 3 : n > 7 ? 2 : 1;
-  const teamCols = t > 12 ? 3 : t > 6 ? 2 : 1;
+  const sellerCols = n > 21 ? 4 : n > 14 ? 3 : n > 7 ? 2 : 1;
+  const teamCols = t > 18 ? 4 : t > 12 ? 3 : t > 6 ? 2 : 1;
   const sellerRows = Math.max(1, Math.ceil(n / sellerCols));
   const teamRows = Math.max(1, Math.ceil(t / teamCols));
   return { sellerCols, sellerRows, teamCols, teamRows,
@@ -2360,7 +2370,8 @@ function corridaMetaHtml(opts) {
   const shownTeams = isTv ? teams : teams.slice(0, laneLimit || 8);
   const raceLayout = tvRaceLayout(shownSellers.length, shownTeams.length);
   const raceCls = isTv ? ` race-tv ${raceLayout.hasTeams ? "race-has-teams" : "race-no-teams"}`
-    + ` race-sellers-${raceLayout.sellerCols}col` : "";
+    + ` race-sellers-${raceLayout.sellerCols}col`
+    + (raceLayout.rows >= 7 ? " race-dense" : raceLayout.rows >= 6 ? " race-many" : "") : "";
   const raceStyle = isTv ? ` style="--race-rows:${raceLayout.rows};--race-seller-cols:${raceLayout.sellerCols};--race-team-cols:${raceLayout.teamCols}"` : "";
   return `<section class="race${raceCls}"${raceStyle} aria-label="Corrida da Meta">
     <div class="race-beams" aria-hidden="true"></div>
@@ -2385,13 +2396,13 @@ function corridaMetaHtml(opts) {
     ${sellers.length || teams.length ? `<div class="race-grid">
       <div class="race-col race-col-sellers">
         <h4>${icon("gamificacao")} Vendedores na pista</h4>
-        ${shownSellers.length ? `<div class="race-lanes race-lanes-sellers">${shownSellers.map((r, i) => raceLaneHtml(r, i, "seller", opts)).join("")}</div>`
+        ${shownSellers.length ? `<div class="race-lanes race-lanes-sellers">${shownSellers.map((r, i) => raceLaneHtml(r, i, "seller", { ...opts, tvCols: raceLayout.sellerCols })).join("")}</div>`
           : `<p class="race-empty">Nenhum vendedor no grid ainda.</p>`}
         ${sellers.length > shownSellers.length ? `<p class="race-more">+ ${plural(sellers.length - shownSellers.length, "vendedor", "vendedores")} na corrida, no ranking completo da Gamificação.</p>` : ""}
       </div>
       ${isTv && !shownTeams.length ? "" : `<div class="race-col race-col-teams">
         <h4>${icon("equipe")} Equipes na pista</h4>
-        ${shownTeams.length ? `<div class="race-lanes race-lanes-teams">${shownTeams.map((t, i) => raceLaneHtml(t, i, "team", opts)).join("")}</div>`
+        ${shownTeams.length ? `<div class="race-lanes race-lanes-teams">${shownTeams.map((t, i) => raceLaneHtml(t, i, "team", { ...opts, tvCols: raceLayout.teamCols })).join("")}</div>`
           : `<p class="race-empty">${isGestor() ? "Crie equipes com meta própria e a disputa entre equipes entra na pista." : "O gestor ainda não criou equipes."}</p>
              ${isGestor() ? `<button class="btn btn-gold btn-sm" data-action="new-team">+ Nova equipe</button>` : ""}`}
         ${teams.length > shownTeams.length ? `<p class="race-more">+ ${plural(teams.length - shownTeams.length, "equipe", "equipes")} na corrida.</p>` : ""}
@@ -2773,9 +2784,10 @@ function viewGamificacao() {
 /* [tv-pub-layout:start] */
 function tvPublicationsLayout(count) {
   const n = Math.max(0, Number(count) || 0);
-  const cols = n > 16 ? 3 : n > 8 ? 2 : 1;
+  const cols = n > 24 ? 4 : n > 16 ? 3 : n > 8 ? 2 : 1;
   return { cols, rowsPerCol: Math.max(1, Math.ceil(n / cols)),
-    density: cols === 3 ? "tv-pub-dense3" : cols === 2 ? "tv-pub-dense"
+    density: cols === 4 ? "tv-pub-dense4" : cols === 3 ? "tv-pub-dense3"
+      : cols === 2 ? "tv-pub-dense"
       : n > 5 ? "tv-pub-compact" : "tv-pub-roomy" };
 }
 /* [tv-pub-layout:end] */

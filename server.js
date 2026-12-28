@@ -143,7 +143,7 @@ const DB_BLOCKED_MSG = 'CRM em manutenção no momento. Nenhum dado foi apagado.
 
 const SEGMENTS = ['veiculos', 'imoveis', 'pesados', 'rural', 'outros'];
 const STAGES = ['novo', 'contato', 'qualificacao', 'proposta', 'negociacao', 'fechado_ganho', 'fechado_perdido'];
-const SOURCES = ['tiktok', 'facebook', 'instagram', 'trafego_pago', 'captacao_propria', 'whatsapp', 'indicacao', 'site', 'evento'];
+const SOURCES = ['tiktok', 'facebook', 'instagram', 'trafego_pago', 'captacao_propria', 'plantao_vendas', 'whatsapp', 'indicacao', 'site', 'evento'];
 const MARITAL = ['solteiro', 'casado', 'uniao_estavel', 'divorciado', 'viuvo'];
 const ROLES = ['gestor', 'administrativo', 'vendedor'];
 const ACTIVITY_TYPES = ['ligacao', 'whatsapp', 'reuniao', 'visita'];

@@ -9,7 +9,7 @@
 /* ---------- Constantes do contrato ---------- */
 const SEGMENTS = { veiculos: "Veículos", imoveis: "Imóveis", pesados: "Veículos pesados", rural: "Crédito rural", outros: "Outros" };
 const STAGES = { novo: "Novo", contato: "Em contato", qualificacao: "Qualificação", proposta: "Proposta", negociacao: "Negociação", fechado_ganho: "Fechado (ganho)", fechado_perdido: "Fechado (perdido)" };
-const SOURCES = { tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram", trafego_pago: "Tráfego pago", captacao_propria: "Captação própria", whatsapp: "WhatsApp", indicacao: "Indicação", site: "Site", evento: "Evento" };
+const SOURCES = { tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram", trafego_pago: "Tráfego pago", captacao_propria: "Captação própria", plantao_vendas: "Plantão de vendas", whatsapp: "WhatsApp", indicacao: "Indicação", site: "Site", evento: "Evento" };
 const MARITAL = { solteiro: "Solteiro(a)", casado: "Casado(a)", uniao_estavel: "União estável", divorciado: "Divorciado(a)", viuvo: "Viúvo(a)" };
 const ROLES = { gestor: "Gestor", administrativo: "Administrativo", vendedor: "Vendedor" };
 /* Nome completo vigente da empresa (decisão do Flavio em 2026-12-14).
@@ -4062,7 +4062,7 @@ function leadFormModal(lead) {
       ${field("Estado civil", selectIn("lf-marital", optionsHtml(MARITAL, l.maritalStatus || "solteiro")), { id: "lf-marital" })}
       ${field("Segmento", selectIn("lf-segment", optionsHtml(SEGMENTS, l.segment || "veiculos")), { id: "lf-segment" })}
       ${field("Crédito desejado (R$)", moneyIn("lf-credit", l.credit), { id: "lf-credit", money: true, help: "Digite só os números: vira 300.000,00 automaticamente." })}
-      ${field("Captação", selectIn("lf-source", optionsHtml(SOURCES, l.source || "captacao_propria")), { id: "lf-source", help: "Cliente veio por indicação? Marque Indicação e quem indicou: entra no controle de quem mais fecha por indicação." })}
+      ${field("Captação", selectIn("lf-source", optionsHtml(SOURCES, l.source || "captacao_propria")), { id: "lf-source", help: "Cliente chegou na loja sem falar com ninguém? Marque Plantão de vendas (é de quem tá na vez). Veio por indicação? Marque Indicação e quem indicou." })}
       <div id="lf-referral-fields" style="display:none;grid-column:1/-1"><div class="form-grid">
         ${field("Indicado por (cliente cadastrado)", selectIn("lf-referred-lead", referrerOptions(l.referredByLeadId || "", l.id || "")), { id: "lf-referred-lead", help: "Se quem indicou já é cliente, selecione aqui." })}
         ${field("Indicado por (nome)", textIn("lf-referred-name", l.referredByName, "Nome de quem indicou"), { id: "lf-referred-name", help: "Ou escreva o nome de quem indicou." })}

@@ -541,9 +541,10 @@ function laurelSvg(metal) {
    direita, arco dourado luminoso separando e ondas douradas no
    canto inferior esquerdo. O asset é referenciado pelo nome simples
    para funcionar em public/ local e na raiz publicada achatada. */
-/* Logo nova enviada pelo Flavio em 2026-12-14
-   (logo-ss-empreendimentos.png, fundo transparente): monograma SS
-   dourado e o nome completo CAPITAL PRIME EMPREENDIMENTOS fundidos
+/* Logomarca oficial definida pelo Flavio em 2026-12-28
+   (logo-ss-empreendimentos.png, fundo transparente extraído da arte
+   azul-marinho): SS dourado 3D, Capital prateado, Prime dourado e
+   EMPREENDIMENTOS fundidos
    ao fundo da tela, sem retângulo preto — por isso
    nenhum texto de nome acompanha a imagem (nada duplicado). A URL
    versionada vem do <link> do index; o nome simples é a reserva e
@@ -564,9 +565,9 @@ function brandLogoUrl() {
    entrada, Modo TV e cartaz da Gamificação mantêm a animação. */
 function brandLogoHtml(cls, opts) {
   const url = brandLogoUrl();
-  const img = `<img class="${cls}" src="${esc(url)}" alt="${esc(companyName())}" width="880" height="673" decoding="async">`;
+  const img = `<img class="${cls}" src="${esc(url)}" alt="${esc(companyName())}" width="880" height="579" decoding="async">`;
   if (opts && opts.static) return `<span class="logo-static">${img}</span>`;
-  return `<span class="logo-shine">${img}<img class="logo-shine-copy" src="${esc(url)}" alt="" aria-hidden="true" width="880" height="673" decoding="async"></span>`;
+  return `<span class="logo-shine">${img}<img class="logo-shine-copy" src="${esc(url)}" alt="" aria-hidden="true" width="880" height="579" decoding="async"></span>`;
 }
 function bannerPhotoUrl() {
   /* Seletor específico da foto do prédio: o <link> de preload de
@@ -5364,7 +5365,7 @@ function printFicha(root, data) {
     <th>${esc(doc.label)}</th>
     <td>${doc.status === "fixado" ? "Fixado no cliente" : doc.status === "pendente" ? "Pendente (alerta ativo)" : "Faltando"}</td></tr>`).join("");
   printRoot.innerHTML = `<div class="print-sheet">
-    <header><div class="print-logo"><img src="${esc(brandLogoUrl())}" alt="${esc(companyName())}" width="880" height="673"></div>
+    <header><div class="print-logo"><img src="${esc(brandLogoUrl())}" alt="${esc(companyName())}" width="880" height="579"></div>
       <p>Ficha cadastral</p></header>
     <h1>${esc(fichaCurrentDisplay(root, data, { path: "lead.name", type: "text" }) || "Cliente")}</h1>
     <p class="print-sub">Ficha da SS Capital Prime para preenchimento junto à administradora · Emitida em ${esc(fmtDateTime(new Date().toISOString()))}</p>
@@ -6505,7 +6506,7 @@ function doPrintSheet(html) {
 }
 function printSheetShell(title, sub, meta, bodyHtml, footNote, signLabel) {
   return `<div class="print-sheet print-bordero-sheet">
-    <header><div class="print-logo"><img src="${esc(brandLogoUrl())}" alt="${esc(companyName())}" width="880" height="673"></div></header>
+    <header><div class="print-logo"><img src="${esc(brandLogoUrl())}" alt="${esc(companyName())}" width="880" height="579"></div></header>
     <h1>${esc(title)}</h1>
     <p class="print-sub">${esc(sub)}</p>
     <table class="print-meta">${meta.map(([k, v]) =>

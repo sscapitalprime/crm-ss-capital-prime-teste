@@ -3717,16 +3717,16 @@ function ensureTraining() {
     .finally(() => { trainLoading = false; if (S.tab === "treinamentos") renderApp(); });
 }
 const TRAIN_VENDAS = [
-  ["Bem primeiro, consórcio depois", "O cliente quer comprar o bem: casa, carro, moto, máquina, terra. Faça ele sonhar com o bem e mostre que você entrega a solução. Nada de consórcio logo de cara — o meio só é nomeado no final, quando ele já entendeu que consegue comprar. Ele sai da empresa sabendo que é consórcio, sem garantia nem data de contemplação.", "Cliente entra querendo casa. Qual a abertura certa?", ["Explicar que é consórcio e a parcela", "Fazer ele sonhar com a casa e mostrar que consegue comprar", "Prometer contemplação em 3 meses"], 1],
-  ["Levantamento rápido na ligação", "Antes da baia: tem entrada? Pode pagar parcela? Mora de aluguel? É o único decisor? Casado ou solteiro? Quem mais decide? Traga cliente malhado pro fechamento.", "Pra que serve o levantamento rápido?", ["Vender por mensagem", "Trazer cliente qualificado pro fechamento", "Passar todos os valores no WhatsApp"], 1],
-  ["Crédito antes da casa", "Quem quer visitar primeiro: as casas existem, são de corretores parceiros, e corretor só leva quem já tem algo liberado — financiamento, carta de crédito ou compra à vista. Primeiro verifica o crédito no nome dele, depois visita. Nunca diga que a imagem é ilustrativa.", "Cliente: quero visitar a casa primeiro.", ["A imagem é ilustrativa", "Primeiro liberamos o crédito no seu nome; corretor só leva quem tem algo liberado", "Passo o endereço pra você ir sozinho"], 1],
-  ["Analogia do supermercado", "Senhor Raimundo, o senhor vai no supermercado, enche o carrinho, vai no caixa e na hora de pagar não tem. Consegue levar as compras pra casa? Não. Com a casa é igual: primeiro o crédito liberado, depois a visita.", "A analogia serve pra mostrar que:", ["Visitar sem crédito não leva a lugar nenhum", "Casa é igual a compra de mercado no preço", "Ele deve pagar à vista"], 0],
-  ["Antecipação de compra", "O lance embutido se chama antecipação de compra. Valorize muito essa ideia, repita até fixar: é o lance por parte da empresa que antecipa a compra do bem. Cliente só fecha se tiver lance da empresa.", "Como chamamos o lance embutido pro cliente?", ["Lance embutido mesmo", "Antecipação de compra", "Desconto da administradora"], 1],
-  ["Grupo em andamento", "Não é consórcio convencional de só parcela e bem no final. Trabalhamos com grupos em andamento, consolidados, contemplando 10, 15, 20 consorciados através da antecipação de compra.", "O que diferencia nosso trabalho?", ["Parcela mais barata que todos", "Grupos em andamento contemplando pelo lance", "Garantia de data"], 1],
-  ["Venda de impacto na baia", "Cliente de Tucuruí fecha presencial, na baia de atendimento. Quem quer resolver tudo pelo celular não recebe tudo por mensagem: insista pra vir à empresa. Ligação, videochamada e fechamento online só pra cliente de fora.", "Cliente da cidade quer tudo por WhatsApp.", ["Mando tudo por mensagem", "Insisto pra vir à empresa fechar na baia", "Ofereço videochamada"], 1],
-  ["Objeção: quero ver e testar", "Carro, moto, máquina: o bem existe com parceiros, mas ver/testar é depois do crédito liberado — ninguém entrega bem pra teste sem capacidade de compra verificada. Conduza pro crédito primeiro, sem inventar endereço.", "Cliente quer testar a moto do anúncio antes de tudo.", ["Marco o teste amanhã", "Primeiro verificamos seu crédito; com algo liberado, você vê e testa com o parceiro", "Digo que a foto é ilustrativa"], 1],
-  ["Sem promessa de contemplação", "Nunca dê garantia nem prometa data de contemplação. Contemplação é por sorteio ou lance nas assembleias. Venda honesta: adesão e código altos, sim, sem enganar.", "Cliente pede garantia de contemplação.", ["Garanto em 6 meses", "Não damos garantia de data; contemplação é por sorteio ou lance, e a antecipação de compra acelera", "Assino um papel prometendo"], 1],
-  ["Fechamento e indicação", "No fechamento: ficha completa, renda de pelo menos 4x a parcela, pré-checagem registrada no CRM e pedir indicação — indicação ajuda na liberação da antecipação de compra.", "No fechamento ganho, o que não pode faltar?", ["Só a entrada", "Ficha completa, renda 4x a parcela e pedir indicação", "Promessa de data"], 1],
+  ["Bem primeiro, consórcio depois", "O cliente quer comprar o bem: casa, carro, moto, máquina, terra. Faça ele sonhar com o bem e mostre que você entrega a solução. Nada de consórcio logo de cara — o meio só é nomeado no final, quando ele já entendeu que consegue comprar. Ele sai da empresa sabendo que é consórcio, sem garantia nem data de contemplação.", "Cliente entra querendo casa e pergunta de cara: 'isso é consórcio?'. Qual a condução certa?", ["Confirmar na hora e já abrir a tabela de parcelas pra ele comparar", "Negar que é consórcio e só contar depois da assinatura", "Fazer ele sonhar com a casa, mostrar que consegue comprar e nomear o meio no final, sem esconder nada", "Falar só da parcela baixa e deixar o bem pra depois"], 2],
+  ["Levantamento rápido na ligação", "Antes da baia: tem entrada? Pode pagar parcela? Mora de aluguel? É o único decisor? Casado ou solteiro? Quem mais decide? Traga cliente malhado pro fechamento.", "Na ligação, o cliente tem entrada e parcela, mas diz que precisa falar com a esposa. O que o levantamento manda fazer?", ["Fechar só com ele mesmo, sem a esposa saber", "Convidar os dois pra reunião na baia, já sabendo entrada, parcela e quem decide", "Mandar a proposta completa no WhatsApp pra esposa aprovar sozinha", "Desistir, porque cliente casado nunca fecha"], 1],
+  ["Crédito antes da casa", "Quem quer visitar primeiro: as casas existem, são de corretores parceiros, e corretor só leva quem já tem algo liberado — financiamento, carta de crédito ou compra à vista. Primeiro verifica o crédito no nome dele, depois visita. Nunca diga que a imagem é ilustrativa.", "Cliente insiste: 'só visito se for na casa do anúncio, hoje'. Qual a quebra certa?", ["Dizer que a imagem do anúncio é ilustrativa e mostrar outra casa", "Passar o endereço pra ele ir sozinho e depois voltar", "Marcar a visita hoje e verificar o crédito depois, pra não perder o cliente", "Explicar que as casas são de corretores parceiros, que só levam quem tem algo liberado — primeiro o crédito no nome dele, depois a visita"], 3],
+  ["Analogia do supermercado", "Senhor Raimundo, o senhor vai no supermercado, enche o carrinho, vai no caixa e na hora de pagar não tem. Consegue levar as compras pra casa? Não. Com a casa é igual: primeiro o crédito liberado, depois a visita.", "Na analogia, o 'caixa do supermercado' representa o quê na venda da casa?", ["O momento de verificar se ele tem crédito liberado pra comprar", "A entrada que ele paga na assinatura", "A assembleia do grupo", "A visita com o corretor parceiro"], 0],
+  ["Antecipação de compra", "O lance embutido se chama antecipação de compra. Valorize muito essa ideia, repita até fixar: é o lance por parte da empresa que antecipa a compra do bem. Cliente só fecha se tiver lance da empresa.", "Cliente pergunta: 'esse lance embutido sai do meu bolso?'. Como responder no método?", ["Sim, é um valor a mais que você junta todo mês", "É a antecipação de compra: o lance por parte da empresa que antecipa a compra do seu bem", "É um desconto que a administradora dá na adesão", "É a entrada que você já tem guardada"], 1],
+  ["Grupo em andamento", "Não é consórcio convencional de só parcela e bem no final. Trabalhamos com grupos em andamento, consolidados, contemplando 10, 15, 20 consorciados através da antecipação de compra.", "Qual frase diferencia nosso trabalho sem prometer o que não pode?", ["Aqui você pega o bem no primeiro mês, garantido", "Aqui a parcela é a menor do mercado", "Não é o consórcio convencional de só pagar parcela: são grupos em andamento, consolidados, contemplando pelo lance", "Aqui não precisa de entrada nem de renda"], 2],
+  ["Venda de impacto na baia", "Cliente de Tucuruí fecha presencial, na baia de atendimento. Quem quer resolver tudo pelo celular não recebe tudo por mensagem: insista pra vir à empresa. Ligação, videochamada e fechamento online só pra cliente de fora.", "Cliente mora em Tucuruí, tem entrada e parcela, mas só quer resolver pelo celular. E agora?", ["Mandar tudo por mensagem pra não perder a venda", "Oferecer videochamada, que é mais rápido", "Insistir pra vir à empresa e fechar na baia, com dois horários pra escolher", "Passar o preço final e esperar ele decidir sozinho"], 2],
+  ["Objeção: quero ver e testar", "Carro, moto, máquina: o bem existe com parceiros, mas ver/testar é depois do crédito liberado — ninguém entrega bem pra teste sem capacidade de compra verificada. Conduza pro crédito primeiro, sem inventar endereço.", "Cliente quer testar a moto do anúncio antes de qualquer conversa. Qual a condução?", ["Marcar o teste amanhã e falar de crédito depois", "Dizer que a foto é ilustrativa e a moto de verdade é outra", "Inventar um endereço pra ele ir ver a moto", "O bem existe com parceiro; primeiro verificamos seu crédito e, com algo liberado, você vê e testa"], 3],
+  ["Sem promessa de contemplação", "Nunca dê garantia nem prometa data de contemplação. Contemplação é por sorteio ou lance nas assembleias. Venda honesta: adesão e código altos, sim, sem enganar.", "Cliente diz: 'só fecho se você garantir a contemplação em 6 meses'. Qual a resposta que mantém a venda e a honestidade?", ["Não damos garantia de data: contemplação é por sorteio ou lance, e a antecipação de compra é o que acelera sua compra", "Garanto em 6 meses, pode confiar", "Assino um papel aqui prometendo a data", "Falo que garanto, mas não coloco no contrato"], 0],
+  ["Fechamento e indicação", "No fechamento: ficha completa, renda de pelo menos 4x a parcela, pré-checagem registrada no CRM e pedir indicação — indicação ajuda na liberação da antecipação de compra.", "Parcela de R$ 2.500 e renda do cliente de R$ 8.000. O que acontece no fechamento ganho?", ["Fecha normal, renda não importa", "Fecha se ele tiver entrada alta", "Não finaliza: a renda tem que ser pelo menos 4x a parcela (R$ 10.000), salvo liberação do gestor registrada", "Fecha prometendo contemplação mais rápida"], 2],
 ];
 const TRAIN_ORATORIA = [
   ["Básico", "Respiração e base", "Pés na largura do quadril, ombros relaxados, respiração pela barriga. Fale 1 minuto sobre seu sonho sem prender o ar."],
@@ -3861,9 +3861,18 @@ function viewTreinamentos() {
   const vendas = TRAIN_VENDAS.map((v, i) => {
     const id = "vendas-" + String(i + 1).padStart(2, "0");
     const prev = i === 0 || done["vendas-" + String(i).padStart(2, "0")];
-    const quiz = `<p><strong>${esc(v[2])}</strong></p>` + v[3].map((opt, j) =>
-      `<label class="train-opt"><input type="radio" name="quiz-${id}" value="${j}"> ${esc(opt)}</label>`).join("")
-      + `<button class="btn btn-gold btn-sm" data-action="train-quiz" data-item="${id}" data-correct="${v[4]}">Responder e concluir etapa</button>`;
+    /* Alternativas embaralhadas a cada abertura (pedido do Flavio,
+       2026-12-28): a certa varia entre A, B, C e D pra ninguém
+       decorar posição. O índice certo acompanha o embaralhamento. */
+    const ordem = v[3].map((opt, j) => ({ opt, certa: j === v[4] }));
+    for (let k = ordem.length - 1; k > 0; k--) {
+      const r = Math.floor(Math.random() * (k + 1));
+      [ordem[k], ordem[r]] = [ordem[r], ordem[k]];
+    }
+    const certaPos = ordem.findIndex((o) => o.certa);
+    const quiz = `<p><strong>${esc(v[2])}</strong></p>` + ordem.map((o, j) =>
+      `<label class="train-opt"><input type="radio" name="quiz-${id}" value="${j}"> <strong>${"ABCD"[j]})</strong> ${esc(o.opt)}</label>`).join("")
+      + `<button class="btn btn-gold btn-sm" data-action="train-quiz" data-item="${id}" data-correct="${certaPos}">Responder e concluir etapa</button>`;
     return trainItemHtml(id, (i + 1) + ". " + v[0], v[1], done[id], !prev, done[id] ? "" : quiz);
   }).join("");
   const oratoria = TRAIN_ORATORIA.map((o, i) => {
@@ -8029,13 +8038,88 @@ function bindScreen() {
           const avg = scored.length ? (scored.reduce((a, x) => a + x.score, 0) / scored.length).toFixed(1).replace(".", ",") : "—";
           const code = "SS-TREINO-" + Math.abs([...(data.name + el.dataset.track)].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7)).toString(36).toUpperCase();
           const w = window.open("", "_blank");
-          if (w) { w.document.write(`<html><head><title>Certificado</title></head>
-            <body style="font-family:Georgia,serif;background:#07122e;color:#f5e6b8;text-align:center;padding:60px">
-            <h2>SS Capital Prime Empreendimentos</h2><h1>Certificado</h1>
-            <p>Certificamos que</p><h2 style="color:#fff">${esc(data.name)}</h2>
-            <p>concluiu o treinamento de <strong>${esc(el.dataset.track)}</strong>, etapa por etapa,
-            com nota média ${avg}.</p><p>${new Date().toLocaleDateString("pt-BR")} · Código ${code}</p>
-            <p>Grandes sonhos, conquistas reais.</p><script>window.print()<\/script></body></html>`);
+          if (w) {
+            /* Certificado no modelo visual do Flavio (2026-12-28):
+               azul-marinho escuro, faixas douradas diagonais nos
+               cantos, logomarca oficial no topo, selo dourado SS com
+               fitas azuis, nome em cursiva sobre linha dourada e as
+               assinaturas dos representantes para assinar à mão (sem
+               rubrica inventada). Sem carga horária inventada: o
+               texto não afirma horas que o CRM não mede. Vale para
+               Vendas e Oratória; imprime em A4 paisagem. */
+            const logoUrl = new URL(brandLogoUrl(), window.location.href).href;
+            const hoje = new Date().toLocaleDateString("pt-BR",
+              { day: "numeric", month: "long", year: "numeric" });
+            w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
+            <title>Certificado — ${esc(el.dataset.track)} — SS Capital Prime</title><style>
+            @page{size:A4 landscape;margin:0}
+            *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+            body{margin:0;font-family:Georgia,"Times New Roman",serif;background:#040b21;color:#eef1f8}
+            .folha{width:297mm;height:210mm;margin:0 auto;position:relative;overflow:hidden;
+              background:radial-gradient(ellipse at 50% 38%,#12295e 0%,#0a1c44 52%,#050f2b 100%);
+              padding:10mm 18mm 8mm;text-align:center}
+            .faixa{position:absolute;width:120mm;height:7mm;transform:rotate(-38deg);
+              background:linear-gradient(90deg,#8a6d1c,#f6dd8a 45%,#c9a227 70%,#8a6d1c)}
+            .faixa.f1{top:-2mm;left:-42mm}.faixa.f2{top:6mm;left:-46mm;height:2.2mm;opacity:.85}
+            .faixa.f3{bottom:-2mm;right:-42mm}.faixa.f4{bottom:6mm;right:-46mm;height:2.2mm;opacity:.85}
+            .moldura{position:absolute;inset:5mm;border:.35mm solid rgba(217,188,95,.75);pointer-events:none}
+            .logo{height:24mm}
+            .selo{position:absolute;top:13mm;right:17mm;width:25mm;text-align:center}
+            .medalha{width:21mm;height:21mm;margin:0 auto;border-radius:50%;position:relative;z-index:1;
+              background:radial-gradient(circle at 35% 30%,#fff3c4,#e9c85e 45%,#b8912a 78%,#8a6d1c);
+              border:.7mm solid #f6dd8a;box-shadow:0 1.5mm 4mm rgba(0,0,0,.5);
+              display:flex;align-items:center;justify-content:center;
+              font-size:8.5mm;font-weight:700;color:#5a4308;letter-spacing:.4mm}
+            .fitas{display:flex;justify-content:center;gap:2mm;margin-top:-3mm}
+            .fita{width:6mm;height:15mm;background:linear-gradient(#1d4396,#0a1c44);
+              clip-path:polygon(0 0,100% 0,100% 100%,50% 82%,0 100%)}
+            h1{margin:2mm 0 0;font-size:16mm;letter-spacing:3mm;text-transform:uppercase;font-weight:700;
+              color:#e8ecf4;text-shadow:0 .6mm 1.2mm rgba(0,0,0,.55)}
+            .sub{display:flex;align-items:center;justify-content:center;gap:5mm;margin-top:1mm;
+              color:#e9c85e;font-size:5.5mm;letter-spacing:2.4mm;text-transform:uppercase}
+            .sub:before,.sub:after{content:"";width:34mm;border-top:.35mm solid #c9a227}
+            .certificamos{margin:4mm 0 0;font-size:5mm;font-style:italic;color:#cfd8ee}
+            .nome{margin:1mm auto 0;max-width:220mm;font-family:"Segoe Script","Brush Script MT","Apple Chancery",cursive;
+              font-size:13mm;line-height:1.25;color:#fff;text-transform:capitalize;
+              border-bottom:.4mm solid #d9bc5f;padding:0 8mm 1mm}
+            .texto{margin:4mm auto 0;max-width:222mm;font-size:5.1mm;line-height:1.5;color:#e6ebf7}
+            .texto strong{color:#f6dd8a}
+            .juntos{display:flex;align-items:center;justify-content:center;gap:5mm;margin-top:5mm;
+              color:#e9c85e;font-size:5mm;letter-spacing:1.8mm;text-transform:uppercase}
+            .juntos:before,.juntos:after{content:"";width:30mm;border-top:.35mm solid #c9a227}
+            .assinaturas{display:flex;justify-content:space-between;margin:8mm 8mm 0}
+            .assinatura{width:78mm}
+            .linha{border-bottom:.4mm solid #d9bc5f;height:11mm}
+            .quem{margin-top:2mm;font-size:5mm;font-weight:700;color:#fff}
+            .cargo{font-size:3.7mm;color:#cfd8ee;margin-top:.6mm}
+            .local{margin:5mm 0 0;font-size:4.2mm;color:#cfd8ee}
+            .codigo{margin:1.2mm 0 0;font-size:3.4mm;color:#93a5cc;letter-spacing:.4mm}
+            @media screen{body{padding:8mm 0}.folha{box-shadow:0 4mm 14mm rgba(0,0,0,.6)}}
+            </style></head><body><div class="folha">
+            <div class="faixa f1"></div><div class="faixa f2"></div>
+            <div class="faixa f3"></div><div class="faixa f4"></div><div class="moldura"></div>
+            <div class="selo"><div class="medalha">SS</div>
+              <div class="fitas"><div class="fita"></div><div class="fita"></div></div></div>
+            <img class="logo" src="${esc(logoUrl)}" alt="SS Capital Prime Empreendimentos">
+            <h1>Certificado</h1><div class="sub">De Participação</div>
+            <p class="certificamos">Certificamos que</p>
+            <div class="nome">${esc(data.name)}</div>
+            <p class="texto">participou e concluiu com êxito o treinamento de
+            <strong>${esc(el.dataset.track)}</strong>, etapa por etapa, com nota média
+            <strong>${avg}</strong>, realizado em ${hoje}, visando ao desenvolvimento
+            de competências e ao aprimoramento profissional.</p>
+            <div class="juntos">Juntos, conquistamos mais</div>
+            <div class="assinaturas">
+              <div class="assinatura"><div class="linha"></div>
+                <div class="quem">Flavio Souza</div>
+                <div class="cargo">Representante — SS Capital Prime Empreendimentos</div></div>
+              <div class="assinatura"><div class="linha"></div>
+                <div class="quem">Mikaele Souza</div>
+                <div class="cargo">Representante — SS Capital Prime Empreendimentos</div></div>
+            </div>
+            <p class="local">Tucuruí, ${hoje}</p>
+            <p class="codigo">Código de verificação ${code} · Grandes sonhos, conquistas reais.</p>
+            </div><script>window.onload=function(){window.print()}<\/script></body></html>`);
             w.document.close(); }
           break;
         }

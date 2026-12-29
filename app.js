@@ -762,6 +762,7 @@ function unlockCelebrationSound() {
    chegar com aplausos; sem gesto, o navegador bloqueia autoplay e a
    festa aparece só visual (cartão + fogos), como deve ser. */
 document.addEventListener("pointerdown", unlockCelebrationSound, { passive: true });
+document.addEventListener("input", (e) => { if (e.target && e.target.id === "sim-text") { const c = document.getElementById("sim-count"); if (c) c.textContent = e.target.value.length; } });
 document.addEventListener("keydown", unlockCelebrationSound);
 function playCelebrationSound(kind, remote, raceSound) {
   if (!celebrationSoundOn()) return;
@@ -3768,7 +3769,7 @@ function trainItemHtml(id, title, body, done, locked, extra) {
 /* Catálogo numerado de treinamentos (2026-12-28): novos treinamentos
  * entram nesta lista e aparecem numerados na abertura da aba. */
 const TRAIN_CATALOG = [
-  { id: "vendas", icon: "🦅", title: "Treinamento de Vendas", desc: "Método SS etapa por etapa: bem primeiro, crédito antes da casa, antecipação de compra e fechamento na baia.", total: () => TRAIN_VENDAS.length + " etapas com quiz", progress: (done) => Object.keys(done).filter((k) => k.startsWith("vendas-")).length + "/" + TRAIN_VENDAS.length },
+  { id: "vendas", icon: "🦅", title: "Treinamento de Vendas", desc: "Método SS etapa por etapa: bem primeiro, crédito antes da casa, antecipação de compra e fechamento na baia.", total: () => TRAIN_VENDAS.length + " etapas com quiz + simulação de clientes", progress: (done) => Object.keys(done).filter((k) => k.startsWith("vendas-")).length + "/" + TRAIN_VENDAS.length },
   { id: "oratoria", icon: "🎤", title: "Oratória", desc: "Básico, intermediário e avançado, com prática falada e videoaulas de postura, gestos e movimentação.", total: () => TRAIN_ORATORIA.length + " etapas + " + TRAIN_VIDEOS.length + " videoaulas", progress: (done) => Object.keys(done).filter((k) => k.startsWith("oratoria-")).length + "/" + TRAIN_ORATORIA.length + " · vídeos " + Object.keys(done).filter((k) => k.startsWith("video-")).length + "/" + TRAIN_VIDEOS.length },
 ];
 function trainCatalogHtml(done, locked) {
@@ -3781,6 +3782,50 @@ function trainCatalogHtml(done, locked) {
       <span class="train-card-go">${locked ? "🔒" : "Abrir ›"}</span>
     </button>`).join("") + `</div>
     <p class="hint">Novos treinamentos entram nesta lista numerada conforme a gestão adicionar.</p>`;
+}
+/* Simulação de clientes dentro do Treinamento de Vendas (2026-12-28):
+ * cliente simulado por regras no servidor do CRM, nota por fala,
+ * termômetro e veredito final. Áudio = ditado do aparelho. */
+function simHtml(data) {
+  const sim = S.sim;
+  const personas = data.simPersonas || [];
+  const mySims = (data.sims || []).filter((x) => !data.sellers || x.sellerId === data.sellerId);
+  const hist = mySims.length ? `<p class="hint">Suas reuniões: ${mySims.length} · última nota ${String(mySims[mySims.length - 1].nota).replace(".", ",")} (${mySims[mySims.length - 1].fecharia ? "fecharia ✅" : "não fecharia"})</p>` : "";
+  if (!sim) {
+    return `<h4>🎭 Simulação de clientes</h4>
+      <p class="hint">Reunião simulada no método SS: bem primeiro, nada de consórcio de cara, crédito antes de visitar,
+      antecipação de compra e fechamento na baia (online só pra cliente de fora). Responda digitando ou ditando por áudio,
+      receba nota a cada fala e, no final, o veredito do cliente.</p>${hist}
+      <div class="sim-grid">${personas.map((p) => `<button class="train-card sim-persona" data-action="sim-start" data-persona="${esc(p.id)}">
+        <span class="train-card-body"><strong>${esc(p.name)}</strong>
+        <small>${esc(p.segmentLabel)} · quer ${esc(p.bem)}</small>
+        <small>${p.local ? "🏢 Baia presencial" : "📹 Videochamada (de fora)"} · nível ${p.level}</small></span></button>`).join("")}</div>
+      <p><button class="btn btn-gold btn-sm" data-action="sim-start" data-persona="">🎲 Cliente surpresa</button></p>`;
+  }
+  const msgs = sim.msgs.map((m) => m.who === "cliente"
+    ? `<div class="sim-msg sim-client"><strong>${esc(sim.persona.name)}</strong><p>${esc(m.text)}</p></div>`
+    : `<div class="sim-msg sim-seller"><strong>Você ${m.score != null ? "· nota " + String(m.score).replace(".", ",") : ""}</strong><p>${esc(m.text)}</p>
+       ${m.goods && m.goods.length ? `<small>✅ ${esc(m.goods.join("; "))}</small>` : ""}
+       ${m.bads && m.bads.length ? `<small>⚠️ ${esc(m.bads.join("; "))}</small>` : ""}</div>`).join("");
+  const verdict = sim.verdict ? `<section class="card train-celebrate" style="margin-top:12px">
+      <h3>${sim.verdict.fecharia ? "🏆 Ele fecharia contigo, águia!" : "❌ Ele não fecharia contigo"}</h3>
+      <p><strong>Veredito do cliente: nota ${String(sim.verdict.nota).replace(".", ",")} de 10</strong></p>
+      <p>“${esc(sim.verdict.fala)}”</p>
+      ${sim.verdict.convenceu.length ? `<p class="hint">O que convenceu: ${esc(sim.verdict.convenceu.join("; "))}</p>` : ""}
+      ${sim.verdict.travou.length ? `<p class="hint">O que travou: ${esc(sim.verdict.travou.join("; "))}</p>` : ""}
+      <p class="hint">O que faltou: ${esc(sim.verdict.faltou)}</p>
+      <button class="btn btn-gold btn-sm" data-action="sim-start" data-persona="${esc(sim.persona.id)}">Repetir com o mesmo cliente</button>
+      <button class="btn btn-ghost btn-sm" data-action="sim-reset">Escolher outro cliente</button></section>` : "";
+  const input = sim.verdict ? "" : `<textarea id="sim-text" rows="4" maxlength="3000" style="width:100%"
+      placeholder="Sua fala pro cliente… (digite ou dite por áudio)"></textarea>
+    <p class="hint"><span id="sim-count">0</span>/3.000 caracteres</p>
+    <button class="btn btn-ghost btn-sm" data-action="train-mic" data-item="sim">🎙️ Responder por áudio</button>
+    <button class="btn btn-gold btn-sm" data-action="sim-reply">Enviar fala</button>`;
+  return `<h4>🎭 Reunião com ${esc(sim.persona.name)} — ${esc(sim.persona.segmentLabel)}</h4>
+    <p class="hint">${esc(sim.canal)} · quer ${esc(sim.persona.bem)} · fala ${Math.min(sim.step + 1, 5)} de 5</p>
+    <p class="hint">🌡️ Termômetro de fechamento: <strong>${sim.temp}%</strong></p>
+    <div class="train-bar"><span style="width:${sim.temp}%"></span></div>
+    <div class="sim-chat">${msgs}</div>${input}${verdict}`;
 }
 function viewTreinamentos() {
   ensureTraining();
@@ -3843,7 +3888,7 @@ function viewTreinamentos() {
     <button class="btn btn-gold btn-sm" data-action="train-goal-save">Salvar meta</button></p>
     <div class="train-table">${data.sellers.map((s) => `<div class="train-row">
       <span><strong>${esc(s.name)}</strong><small>${s.unlocked ? "Liberado" + (s.cycle ? " · ciclo " + esc(s.cycle) : "") + (s.manual ? " (manual)" : "") : "Travado · vendeu " + fmtMoney(s.currentTotal) + " no ciclo"}</small></span>
-      <span>Vendas ${s.vendas}/10 · Oratória ${s.oratoria}/18 · Vídeos ${s.videos}/11${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
+      <span>Vendas ${s.vendas}/10 · Simulações ${s.sims || 0}${s.simAvg != null ? " (média " + String(s.simAvg).replace(".", ",") + ")" : ""} · Oratória ${s.oratoria}/18 · Vídeos ${s.videos}/11${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
       <button class="btn btn-ghost btn-sm" data-action="train-unlock" data-seller="${esc(s.sellerId)}" data-unlocked="${s.unlocked && s.manual ? "0" : "1"}">${s.unlocked && s.manual ? "Retirar liberação manual" : "Liberar manualmente"}</button>
     </div>`).join("") || "<p class='hint'>Nenhum vendedor cadastrado.</p>"}</div></section>` : "";
   const hero = `<section class="card train-hero">
@@ -3857,9 +3902,14 @@ function viewTreinamentos() {
          <button class="btn btn-gold btn-sm" data-action="train-practice" data-item="${desafioId}">Concluir desafio do dia</button>`}
   </section>`;
   const back = `<p><button class="btn btn-ghost btn-sm" data-action="train-open" data-track="">‹ Todos os treinamentos</button></p>`;
-  if (S.trainOpen === "vendas")
+  if (S.trainOpen === "vendas") {
+    const mode = S.trainVendasMode === "sim" ? "sim" : "aula";
+    const tabs = `<p><button class="btn ${mode === "aula" ? "btn-gold" : "btn-ghost"} btn-sm" data-action="train-vendas-mode" data-mode="aula">📚 Aula e quiz</button>
+      <button class="btn ${mode === "sim" ? "btn-gold" : "btn-ghost"} btn-sm" data-action="train-vendas-mode" data-mode="sim">🎭 Simulação de clientes</button></p>`;
     return celebrate + back + `<section class="card"><h3>1. 🦅 Treinamento de Vendas</h3>
-      <p class="hint">Progresso ${count("vendas-", 10)} · ${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")}</p>${vendas}</section>`;
+      <p class="hint">Progresso ${count("vendas-", 10)} · ${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")}</p>
+      ${tabs}${mode === "sim" ? simHtml(data) : vendas}</section>`;
+  }
   if (S.trainOpen === "oratoria")
     return celebrate + back + `<section class="card"><h3>2. 🎤 Oratória — básico, intermediário e avançado</h3>
       <p class="hint">Progresso ${count("oratoria-", 18)} · ${certBtn("oratoria", "Oratória", 18, "oratoria-")}</p>${oratoria}</section>
@@ -7903,6 +7953,26 @@ function bindScreen() {
           break;
         }
         case "train-open": { S.trainOpen = el.dataset.track || null; renderApp(); break; }
+        case "train-vendas-mode": { S.trainVendasMode = el.dataset.mode; renderApp(); break; }
+        case "sim-reset": { S.sim = null; renderApp(); break; }
+        case "sim-start": {
+          const r = await api("/api/training/sim/start", { method: "POST", body: { personaId: el.dataset.persona || "" } });
+          S.sim = { sessionId: r.sessionId, persona: r.persona, canal: r.canal, temp: r.temp, step: 0,
+            msgs: [{ who: "cliente", text: r.abertura }], verdict: null };
+          renderApp(); break;
+        }
+        case "sim-reply": {
+          const ta = document.getElementById("sim-text");
+          const text = ta ? ta.value.trim() : "";
+          if (!text) { toast("Escreva ou dite sua fala primeiro.", true); break; }
+          const r = await api("/api/training/sim/reply", { method: "POST",
+            body: { sessionId: S.sim.sessionId, text } });
+          S.sim.msgs.push({ who: "vendedor", text, score: r.score, goods: r.goods, bads: r.bads });
+          S.sim.temp = r.temp; S.sim.step = r.step;
+          if (r.cliente) S.sim.msgs.push({ who: "cliente", text: r.cliente });
+          if (r.done) { S.sim.verdict = r.verdict; S.trainData = null; }
+          renderApp(); break;
+        }
         case "train-celebrate": {
           await api("/api/training/celebrate", { method: "POST", body: {} });
           S.trainData = null; renderApp(); break;
@@ -7928,7 +7998,7 @@ function bindScreen() {
         }
         case "train-mic": {
           const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-          const ta = document.getElementById("practice-" + el.dataset.item);
+          const ta = el.dataset.item === "sim" ? document.getElementById("sim-text") : document.getElementById("practice-" + el.dataset.item);
           if (!Rec || !ta) { toast("Este aparelho não dita aqui — escreva sua fala.", true); break; }
           const rec = new Rec(); rec.lang = "pt-BR"; rec.interimResults = false;
           rec.onresult = (e) => { ta.value += (ta.value ? " " : "") + e.results[0][0].transcript; };

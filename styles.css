@@ -4246,3 +4246,12 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .train-num{flex:0 0 auto;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;background:linear-gradient(160deg,#f2cf5c,#a87f1d);color:#07122e}
 .train-card-body{flex:1;display:grid;gap:3px}.train-card-body small{opacity:.8}
 .train-card-go{font-weight:700;color:#c9a227;white-space:nowrap}
+
+.sim-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:12px 0}
+.sim-persona{padding:12px}
+.sim-chat{display:grid;gap:10px;margin:12px 0}
+.sim-msg{padding:10px 14px;border-radius:14px;max-width:88%}
+.sim-msg p{margin:4px 0}
+.sim-msg small{display:block;opacity:.85}
+.sim-client{background:rgba(127,127,127,.16);justify-self:start}
+.sim-seller{background:linear-gradient(160deg,rgba(212,175,55,.22),rgba(212,175,55,.08));justify-self:end}

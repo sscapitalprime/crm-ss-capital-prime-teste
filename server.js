@@ -372,7 +372,7 @@ function emptyDb() {
     pontoReports: [],
     /* Treinamentos (bônus de meta, 2026-12-28): progresso por vendedor
        e liberações por ciclo. Só quem bate a meta do ciclo acessa. */
-    trainingProgress: [], trainingUnlocks: [],
+    trainingProgress: [], trainingUnlocks: [], trainingSimulations: [],
   };
 }
 
@@ -520,7 +520,7 @@ function loadDb() {
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
       'commissions', 'payrollPayments', 'borderoChecks',
       'publications', 'publicationPauses', 'rankNotifications', 'pontoReports',
-      'trainingProgress', 'trainingUnlocks']) {
+      'trainingProgress', 'trainingUnlocks', 'trainingSimulations']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Elemento mínimo de cada coleção: item que não é objeto (null,
@@ -2900,11 +2900,18 @@ function trainingStatus(user) {
   const currentTotal = sellerId ? trainingTotal(sellerId, month) : 0;
   const progress = (db.trainingProgress || [])
     .filter((x) => gestor || x.sellerId === sellerId);
+  const sims = (db.trainingSimulations || [])
+    .filter((x) => x.done && (gestor || x.sellerId === sellerId))
+    .slice(-30).map((x) => ({ id: x.id, sellerId: x.sellerId, persona: x.persona.name,
+      segment: x.persona.segment, nota: x.verdict ? x.verdict.nota : null,
+      fecharia: !!(x.verdict && x.verdict.fecharia), doneAt: x.doneAt }));
   const out = {
     goal, month, unlocked: !!unlock, unlock: unlock || null,
     sellerId, name: user.name, currentTotal,
     missing: Math.max(0, goal - currentTotal),
-    progress,
+    progress, sims,
+    simPersonas: SIM_PERSONAS.map((p) => ({ id: p.id, name: p.name, segment: p.segment,
+      segmentLabel: SIM_SEG_LABEL[p.segment], bem: p.bem, local: p.local, level: p.level })),
   };
   if (gestor) {
     out.sellers = db.sellers.filter((x) => x.active !== false).map((seller) => {
@@ -2919,6 +2926,9 @@ function trainingStatus(user) {
         vendas: mine.filter((x) => x.itemId.startsWith('vendas-')).length,
         oratoria: mine.filter((x) => x.itemId.startsWith('oratoria-')).length,
         videos: mine.filter((x) => x.itemId.startsWith('video-')).length,
+        sims: (db.trainingSimulations || []).filter((x) => x.done && x.sellerId === seller.id).length,
+        simAvg: (() => { const done = (db.trainingSimulations || []).filter((x) => x.done && x.sellerId === seller.id && x.verdict);
+          return done.length ? Math.round(done.reduce((a, x) => a + x.verdict.nota, 0) / done.length * 10) / 10 : null; })(),
         avgScore: scored.length
           ? Math.round(scored.reduce((a, x) => a + Number(x.score), 0) / scored.length * 10) / 10 : null,
         lastAt: mine.map((x) => x.doneAt).sort().pop() || null,
@@ -2927,6 +2937,98 @@ function trainingStatus(user) {
     });
   }
   return out;
+}
+
+/* ---------- Simulação de clientes (2026-12-28) ----------
+ * Cliente simulado por regras/roteiro dentro do próprio CRM: sem
+ * custo novo, sem serviço externo, sem chave de IA. Reage ao que o
+ * vendedor escreveu/falou detectando acertos e erros do método SS. */
+const SIM_PERSONAS = [
+  { id: 'raimundo', name: 'Seu Raimundo', segment: 'imovel', bem: 'uma casa pra sair do aluguel', local: true, level: 2, dor: 'paga aluguel há 12 anos' },
+  { id: 'maria', name: 'Dona Maria', segment: 'imovel', bem: 'uma casinha com quintal pros netos', local: true, level: 1, dor: 'mora de favor na casa da filha' },
+  { id: 'joao-fora', name: 'João de fora', segment: 'imovel', bem: 'uma casa em Tucuruí pra voltar pra família', local: false, level: 2, dor: 'trabalha fora e quer voltar' },
+  { id: 'carlos', name: 'Carlos do aplicativo', segment: 'carro', bem: 'um carro pra rodar no aplicativo', local: true, level: 2, dor: 'o carro atual vive na oficina' },
+  { id: 'ana', name: 'Ana enfermeira', segment: 'carro', bem: 'um carro econômico pra ir ao hospital', local: true, level: 1, dor: 'depende de ônibus de madrugada' },
+  { id: 'pedro-fora', name: 'Pedro da estrada', segment: 'carro', bem: 'uma caminhonete pra trabalhar', local: false, level: 3, dor: 'roda a região toda de carro emprestado' },
+  { id: 'lucas', name: 'Lucas entregador', segment: 'moto', bem: 'uma moto nova pras entregas', local: true, level: 1, dor: 'a moto velha quebra toda semana' },
+  { id: 'fernanda', name: 'Fernanda', segment: 'moto', bem: 'uma moto pra ir ao trabalho', local: true, level: 2, dor: 'gasta muito de mototáxi' },
+  { id: 'roberto', name: 'Roberto', segment: 'moto', bem: 'uma moto maior pra viajar', local: false, level: 3, dor: 'quer trocar sem pagar juros' },
+  { id: 'antonio', name: 'Seu Antônio', segment: 'pesados', bem: 'uma retroescavadeira pra pegar serviço', local: true, level: 3, dor: 'perde serviço por não ter máquina' },
+  { id: 'marcos', name: 'Marcos do frete', segment: 'pesados', bem: 'um caminhão próprio', local: true, level: 2, dor: 'paga aluguel de caminhão todo mês' },
+  { id: 'paulo-fora', name: 'Paulo da obra', segment: 'pesados', bem: 'uma escavadeira pra empresa', local: false, level: 3, dor: 'a obra não pode esperar' },
+  { id: 'jose', name: 'Seu José do cacau', segment: 'rural', bem: 'terra pra plantar cacau', local: true, level: 2, dor: 'planta em terra arrendada' },
+  { id: 'francisca', name: 'Dona Francisca', segment: 'rural', bem: 'um trator pra roça', local: true, level: 2, dor: 'depende de alugar trator na safra' },
+  { id: 'emanuel', name: 'Emanuel', segment: 'rural', bem: 'mais terra pra crescer a produção', local: false, level: 3, dor: 'a produção travou por falta de área' },
+];
+const SIM_SEG_LABEL = { imovel: 'Imóvel', carro: 'Carro', moto: 'Moto', pesados: 'Pesados', rural: 'Rural' };
+const simNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function simEvaluate(text, session) {
+  const t = simNorm(text);
+  const has = (...words) => words.some((w) => t.includes(w));
+  const goods = [], bads = [];
+  let score = 5;
+  const add = (pts, label, good) => { score += pts; (good ? goods : bads).push(label); };
+  if (has('imagem ilustrativa', 'foto ilustrativa', 'ilustrativa')) add(-3, 'falou "imagem ilustrativa" pro cliente — só a gente sabe disso', false);
+  if (has('garanto', 'garantia de contemplacao', 'prometo', 'certeza que contempla', 'contempla em', 'data garantida')) add(-3, 'prometeu/garantiu contemplação — nunca damos garantia nem data', false);
+  const consorcio = has('consorcio');
+  if (consorcio && session.step <= 1) add(-3, 'falou consórcio de cara — o cliente esfria e vai embora; bem primeiro, meio no final', false);
+  else if (consorcio) add(0.5, 'nomeou o meio na hora certa, depois do bem', true);
+  if (has('sonho', 'imagina', 'imagine', 'sua casa', 'seu carro', 'sua moto', 'sua maquina', 'sua terra', 'sair do aluguel', 'conquista')) add(1.5, 'fez o cliente sonhar com o bem', true);
+  if (has('entrada') && has('parcela')) add(1, 'levantamento: entrada e parcela que cabe', true);
+  if (has('aluguel') && has('decide', 'decisor', 'casado', 'esposa', 'marido', 'sozinho')) add(1, 'levantamento completo: aluguel e quem decide', true);
+  if (has('credito primeiro', 'primeiro o credito', 'primeiro verificamos', 'liberado no seu nome', 'liberar no seu nome', 'algo liberado', 'verificar seu credito', 'verificamos seu credito')) add(2, 'crédito primeiro, antes de visitar/ver o bem', true);
+  if (has('corretor', 'parceiro', 'parceria')) add(1, 'bem real com parceiro, visita com algo liberado', true);
+  if (has('supermercado', 'carrinho', 'caixa')) add(1.5, 'analogia do supermercado', true);
+  if (has('antecipacao de compra')) add(2, 'antecipação de compra valorizada', true);
+  if (has('lance da empresa', 'lance por parte da empresa', 'empresa entra com')) add(1, 'lance por parte da empresa', true);
+  if (has('grupo em andamento', 'grupos em andamento', 'grupo consolidado', 'grupos consolidados', 'contemplando')) add(1, 'grupo em andamento consolidado, não é consórcio convencional', true);
+  const pessoa = session.persona;
+  if (has('whatsapp', 'por mensagem', 'mando tudo', 'te passo tudo aqui', 'resolve tudo pelo celular')) add(-2.5, 'entregando tudo por mensagem — venda de impacto é na baia', false);
+  if ((has('videochamada', 'video chamada', 'online')) && pessoa.local) add(-2, 'ofereceu online pra cliente da cidade — ele vem à empresa', false);
+  if ((has('videochamada', 'video chamada')) && !pessoa.local) add(1.5, 'videochamada pra cliente de fora, certo', true);
+  if (has('baia', 'vem a empresa', 'vir a empresa', 'vem aqui', 'presencial', 'dois horarios', 'amanha as', 'hoje as')) add(pessoa.local ? 1.5 : 0.5, 'conduziu pro fechamento com horário', true);
+  if (has('indicacao', 'indicar')) add(0.5, 'pediu indicação', true);
+  if (text.trim().length < 40) add(-1.5, 'fala muito curta — cliente precisa sentir a solução', false);
+  score = Math.max(1, Math.min(10, Math.round(score * 10) / 10));
+  return { score, goods, bads };
+}
+function simClientReply(session, ev) {
+  const p = session.persona;
+  const verBem = p.segment === 'imovel' ? 'quero visitar a casa primeiro, ver onde fica'
+    : p.segment === 'rural' ? 'quero ver a terra primeiro'
+    : 'quero ver e testar primeiro, antes de qualquer coisa';
+  if (ev.bads.some((b) => b.includes('imagem ilustrativa')))
+    return 'Como assim ilustrativa? Então a casa do anúncio não existe? Aí eu já fico com o pé atrás...';
+  if (ev.bads.some((b) => b.includes('garantiu')))
+    return 'Garantia mesmo? Outro vendedor me prometeu e não cumpriu. Quero ver isso por escrito.';
+  if (ev.bads.some((b) => b.includes('consórcio de cara')))
+    return 'Consórcio? Ah não, consórcio eu não quero não. Paga, paga e só pega no final. Acho que vou deixar pra depois.';
+  if (ev.bads.some((b) => b.includes('mensagem')) || ev.bads.some((b) => b.includes('online pra cliente')))
+    return 'Por mensagem é mais fácil pra mim mesmo... me manda os valores aí que eu penso.';
+  const steps = [
+    `Entendi... mas eu ${verBem}. Como é que funciona isso aí?`,
+    'E quanto eu preciso ter de entrada? Parcela eu consigo pagar, mas entrada grande eu não tenho.',
+    'Tá, e isso aí é o quê exatamente? Como é que eu consigo comprar desse jeito?',
+    'Preciso falar com minha esposa antes de decidir qualquer coisa, viu?',
+    p.local ? 'Se for pra ir aí na empresa, que dia e que horas seria?' : 'Como eu moro fora, dá pra resolver por videochamada?',
+  ];
+  return steps[Math.min(session.step, steps.length - 1)];
+}
+function simVerdict(session) {
+  const scores = session.scores;
+  const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+  const nota = Math.max(0, Math.min(10, Math.round((avg * 0.7 + session.temp / 10 * 0.3) * 10) / 10));
+  const fecharia = nota >= 7;
+  const goods = [...new Set(session.goods)], bads = [...new Set(session.bads)];
+  return {
+    nota, fecharia,
+    fala: fecharia
+      ? `Eu fecharia contigo. Você me fez enxergar ${session.persona.bem} e me mostrou o caminho sem me enrolar.`
+      : 'Eu não fecharia contigo dessa vez. Não senti segurança no caminho pra comprar meu bem.',
+    convenceu: goods.slice(0, 4), travou: bads.slice(0, 4),
+    faltou: fecharia ? 'Manter esse ritmo e pedir a indicação no fechamento.'
+      : 'Bem primeiro, crédito antes de visitar, antecipação de compra valorizada e conduzir pro fechamento — sem promessa de contemplação.',
+  };
 }
 
 function approvedIn(month) {
@@ -4038,6 +4140,59 @@ route('POST', '/api/training/celebrate', (req) => {
     saveDb();
   }
   return { ok: true };
+});
+
+route('POST', '/api/training/sim/start', (req, res, body) => {
+  const user = requireUser(req);
+  const status = trainingStatus(user);
+  if (!status.unlocked) throw new HttpError(403, 'Treinamento travado: bata a meta do ciclo para liberar.');
+  const sellerId = user.sellerId || (user.role === 'gestor' ? str(body.sellerId) : '');
+  if (!sellerId || !db.sellers.some((x) => x.id === sellerId)) throw bad('Vendedor não identificado pelo login.');
+  let persona = SIM_PERSONAS.find((p) => p.id === str(body.personaId));
+  if (!persona) persona = SIM_PERSONAS[Math.floor(Math.random() * SIM_PERSONAS.length)];
+  if (!Array.isArray(db.trainingSimulations)) db.trainingSimulations = [];
+  const session = { id: uid(), sellerId, persona, step: 0,
+    temp: 55 - persona.level * 5, scores: [], goods: [], bads: [],
+    history: [], done: false, verdict: null, startedAt: nowIso(), doneAt: null };
+  db.trainingSimulations.push(session);
+  saveDb();
+  const abertura = `Oi, eu vi o anúncio e quero ${persona.bem}. Eu ${persona.dor}. Como é que funciona?`;
+  session.history.push({ who: 'cliente', text: abertura });
+  return { sessionId: session.id, persona: { id: persona.id, name: persona.name,
+    segment: persona.segment, segmentLabel: SIM_SEG_LABEL[persona.segment],
+    bem: persona.bem, local: persona.local, level: persona.level },
+    canal: persona.local ? 'Baia presencial (cliente da cidade)' : 'Videochamada (cliente de fora)',
+    temp: session.temp, abertura };
+});
+route('POST', '/api/training/sim/reply', (req, res, body) => {
+  const user = requireUser(req);
+  const status = trainingStatus(user);
+  if (!status.unlocked) throw new HttpError(403, 'Treinamento travado: bata a meta do ciclo para liberar.');
+  const text = str(body.text).trim();
+  if (!text) throw bad('Escreva ou dite sua fala pro cliente.');
+  if (text.length > 3000) throw bad('Fala passou de 3.000 caracteres. Resume e manda de novo.');
+  const session = (db.trainingSimulations || []).find((x) => x.id === str(body.sessionId) && !x.done);
+  if (!session) throw bad('Reunião não encontrada. Comece uma nova simulação.');
+  if (user.role !== 'gestor' && session.sellerId !== user.sellerId) throw bad('Reunião de outro vendedor.');
+  const ev = simEvaluate(text, session);
+  session.scores.push(ev.score);
+  session.goods.push(...ev.goods); session.bads.push(...ev.bads);
+  session.temp = Math.max(0, Math.min(100, session.temp + Math.round((ev.score - 5) * 6)));
+  session.history.push({ who: 'vendedor', text: text.slice(0, 500), score: ev.score });
+  const reply = simClientReply(session, ev);
+  session.step += 1;
+  const done = session.step >= 5;
+  let verdict = null;
+  if (done) {
+    session.done = true; session.doneAt = nowIso();
+    verdict = simVerdict(session); session.verdict = verdict;
+    audit('training.sim_done', user, { sellerId: session.sellerId, persona: session.persona.id, nota: verdict.nota });
+  } else {
+    session.history.push({ who: 'cliente', text: reply });
+  }
+  saveDb();
+  return { score: ev.score, goods: ev.goods, bads: ev.bads, temp: session.temp,
+    cliente: done ? null : reply, done, verdict, step: session.step, totalSteps: 5 };
 });
 route('PUT', '/api/training/goal', (req, res, body) => {
   const user = requireUser(req);

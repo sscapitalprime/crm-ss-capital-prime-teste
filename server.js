@@ -2895,7 +2895,8 @@ function trainingStatus(user) {
   const month = todaySP().slice(0, 7);
   const goal = trainingGoal();
   const gestor = user.role === 'gestor';
-  const sellerId = user.sellerId || null;
+  /* Gestor sem vendedor vinculado treina no próprio nome (2026-12-28). */
+  const sellerId = user.sellerId || (gestor ? 'gestor:' + user.id : null);
   const unlock = gestor ? { manual: false, gestor: true } : trainingUnlockFor(sellerId);
   const currentTotal = sellerId ? trainingTotal(sellerId, month) : 0;
   const progress = (db.trainingProgress || [])
@@ -4109,8 +4110,10 @@ route('POST', '/api/training/progress', (req, res, body) => {
   const user = requireUser(req);
   const status = trainingStatus(user);
   if (!status.unlocked) throw new HttpError(403, 'Treinamento travado: bata a meta do ciclo para liberar.');
-  const sellerId = user.sellerId || (user.role === 'gestor' ? str(body.sellerId) : '');
-  if (!sellerId || !db.sellers.some((x) => x.id === sellerId)) {
+  const sellerId = user.sellerId
+    || (user.role === 'gestor' ? (str(body.sellerId) || 'gestor:' + user.id) : '');
+  if (!sellerId || !(db.sellers.some((x) => x.id === sellerId)
+    || sellerId === 'gestor:' + user.id)) {
     throw bad('Vendedor não identificado pelo login.');
   }
   const itemId = str(body.itemId);
@@ -4146,8 +4149,10 @@ route('POST', '/api/training/sim/start', (req, res, body) => {
   const user = requireUser(req);
   const status = trainingStatus(user);
   if (!status.unlocked) throw new HttpError(403, 'Treinamento travado: bata a meta do ciclo para liberar.');
-  const sellerId = user.sellerId || (user.role === 'gestor' ? str(body.sellerId) : '');
-  if (!sellerId || !db.sellers.some((x) => x.id === sellerId)) throw bad('Vendedor não identificado pelo login.');
+  const sellerId = user.sellerId
+    || (user.role === 'gestor' ? (str(body.sellerId) || 'gestor:' + user.id) : '');
+  if (!sellerId || !(db.sellers.some((x) => x.id === sellerId)
+    || sellerId === 'gestor:' + user.id)) throw bad('Vendedor não identificado pelo login.');
   let persona = SIM_PERSONAS.find((p) => p.id === str(body.personaId));
   if (!persona) persona = SIM_PERSONAS[Math.floor(Math.random() * SIM_PERSONAS.length)];
   if (!Array.isArray(db.trainingSimulations)) db.trainingSimulations = [];

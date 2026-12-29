@@ -639,10 +639,17 @@ function handleUnauthorized(path, generation) {
 }
 async function api(path, opts) {
   const generation = sessionGeneration;
+  const options = Object.assign({}, opts || {});
+  /* Corpo objeto vira JSON aqui (2026-12-28): as chamadas do
+     treinamento passavam body como objeto e o fetch mandava
+     "[object Object]", que o servidor recusava como ilegível. */
+  if (options.body != null && typeof options.body !== "string") {
+    options.body = JSON.stringify(options.body);
+  }
   let res;
   try {
     res = await fetch(path, Object.assign(
-      { headers: { "Content-Type": "application/json", "X-CRM-Tab": CRM_TAB_ID } }, opts || {}));
+      { headers: { "Content-Type": "application/json", "X-CRM-Tab": CRM_TAB_ID } }, options));
   } catch (e) {
     throw new Error("Não consegui concluir agora. Confira sua conexão e tente de novo.");
   }

@@ -357,6 +357,7 @@ function emptyDb() {
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
     publications: [], publicationPauses: [], publicationGoalChanges: [],
+    publicationBalanceAdjustments: [],
     celebrations: [], celebrationSeq: 0, rankNotifications: [],
     /* Comissões: grade ÚNICA por administradora + código 1–7 (vale para
      * imóvel, autos, pesados e demais segmentos), com cronograma de
@@ -519,8 +520,8 @@ function loadDb() {
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
       'commissions', 'payrollPayments', 'borderoChecks',
-      'publications', 'publicationPauses', 'rankNotifications', 'pontoReports',
-      'trainingProgress', 'trainingUnlocks', 'trainingSimulations']) {
+      'publications', 'publicationPauses', 'publicationBalanceAdjustments',
+      'rankNotifications', 'pontoReports', 'trainingProgress', 'trainingUnlocks', 'trainingSimulations']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Elemento mínimo de cada coleção: item que não é objeto (null,
@@ -538,7 +539,8 @@ function loadDb() {
     for (const key of ['sellers', 'teams', 'leads', 'sales', 'surveys',
       'activities', 'administradoras', 'documents', 'commissions',
       'payrollPayments', 'borderoChecks', 'publications',
-      'publicationPauses', 'rankNotifications', 'pontoReports']) {
+      'publicationPauses', 'publicationBalanceAdjustments',
+      'rankNotifications', 'pontoReports']) {
       if (!Array.isArray(db[key])) continue;
       for (const item of db[key]) {
         if (!isRecord(item) || !isId(item.id)) invalidCollection(key);
@@ -594,7 +596,8 @@ function loadDb() {
       }
     }
     for (const entry of [...(db.publications || []),
-      ...(db.publicationPauses || [])]) {
+      ...(db.publicationPauses || []),
+      ...(db.publicationBalanceAdjustments || [])]) {
       if (!isId(entry.sellerId) || !isDateStr(entry.date)) {
         invalidCollection('publications');
       }
@@ -627,8 +630,8 @@ function loadDb() {
        vazio (sem dados) continua abrindo o primeiro acesso. */
     const hasBusinessData = ['leads', 'sales', 'documents', 'sellers', 'teams',
       'surveys', 'activities', 'commissions', 'payrollPayments', 'borderoChecks',
-      'publications', 'publicationPauses', 'pontoReports']
-      .some((key) => Array.isArray(db[key]) && db[key].length > 0);
+      'publications', 'publicationPauses', 'publicationBalanceAdjustments',
+      'pontoReports'].some((key) => Array.isArray(db[key]) && db[key].length > 0);
     if (hasBusinessData && (!Array.isArray(db.users) || db.users.length === 0)) {
       throw new Error('banco com dados mas sem usuários (setup não reabre)');
     }
@@ -2589,6 +2592,14 @@ const publicationEntriesOf = (sellerId) => (db.publications || [])
   .filter((e) => e && e.sellerId === sellerId && isDateStr(e.date));
 const publicationPausesOf = (sellerId) => (db.publicationPauses || [])
   .filter((e) => e && e.sellerId === sellerId && isDateStr(e.date));
+/* Retirada manual do saldo pelo gestor (pedido do Flavio,
+ * 2026-12-29): registro próprio, sem apagar lançamento nenhum.
+ * Vale no dia em que foi feita: abate primeiro o saldo que vinha
+ * de antes (a meta do dia cai na hora) e o restante, se houver,
+ * abate o que faltou no próprio dia. */
+const publicationAdjustmentsOf = (sellerId) => (db.publicationBalanceAdjustments || [])
+  .filter((e) => e && e.sellerId === sellerId && isDateStr(e.date)
+    && Number.isFinite(Number(e.amount)) && Number(e.amount) > 0);
 const isPublicationWorkday = (dateStr) => {
   const dow = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
   return dow >= 1 && dow <= 5; // segunda a sexta
@@ -2660,6 +2671,11 @@ function publicationLedger(seller, untilDate) {
   const start = publicationStartDate(seller);
   const byDate = new Map(publicationEntriesOf(seller.id).map((e) => [e.date, e]));
   const pauseByDate = new Map(publicationPausesOf(seller.id).map((e) => [e.date, e]));
+  const adjustmentByDate = new Map();
+  for (const adj of publicationAdjustmentsOf(seller.id)) {
+    adjustmentByDate.set(adj.date,
+      (adjustmentByDate.get(adj.date) || 0) + Math.round(Number(adj.amount)));
+  }
   const rows = [];
   let balance = 0;
   let date = start <= untilDate ? start : untilDate;
@@ -2670,15 +2686,23 @@ function publicationLedger(seller, untilDate) {
     const inactive = isSellerInactiveOn(seller, date);
     const base = workday && !pause && !inactive
       ? publicationGoalFor(seller.id, date) : 0;
+    /* Retirada manual do dia: abate o saldo anterior primeiro
+     * (meta do dia recalcula) e o resto abate a falta do dia. */
+    const adjustment = adjustmentByDate.get(date) || 0;
+    const appliedBefore = Math.min(adjustment, balance);
+    balance -= appliedBefore;
     const goal = balance + base;
     const done = entry ? Math.max(0, Math.round(numOr(entry.total, 0))) : 0;
-    const balanceAfter = Math.max(0, goal - done);
+    const rawAfter = Math.max(0, goal - done);
+    const appliedAfter = Math.min(adjustment - appliedBefore, rawAfter);
+    const balanceAfter = rawAfter - appliedAfter;
     rows.push({
       date, workday, paused: !!pause, inactive,
       pauseReason: pause ? str(pause.reason) : '',
       base, goal, done,
       launched: !!entry, late: !!(entry && entry.late),
       missing: balanceAfter, excess: Math.max(0, done - goal),
+      adjustment: appliedBefore + appliedAfter,
       balanceBefore: balance, balanceAfter,
     });
     balance = balanceAfter;
@@ -2846,6 +2870,9 @@ function publicationsPayload(user, month) {
     pauses: (db.publicationPauses || [])
       .filter((e) => visibleIds.has(e.sellerId))
       .slice().sort((a, b) => String(b.date).localeCompare(String(a.date))),
+    balanceAdjustments: (db.publicationBalanceAdjustments || [])
+      .filter((e) => visibleIds.has(e.sellerId))
+      .slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))),
     summary: visible.map((s) => publicationSummaryRow(s, today))
       .sort((a, b) => b.balance - a.balance || b.missingToday - a.missingToday
         || String(a.name).localeCompare(String(b.name), 'pt-BR')),
@@ -5489,6 +5516,71 @@ route('DELETE', '/api/publications/pause/:id', (req, res, body, params) => {
 });
 
 
+/* Retirar o saldo devedor manualmente (só gestor, pedido do
+ * Flavio em 2026-12-29): zera o saldo atual do vendedor escolhido
+ * sem apagar lançamento nenhum — fica o registro do ajuste e a
+ * auditoria (quem retirou, de quem, quanto, quando). Desfazer
+ * devolve o saldo, também auditado. */
+route('POST', '/api/publications/balance-zero', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor retira o saldo devedor de publicações.');
+  const seller = findOr404(db.sellers, str(body.sellerId), 'Vendedor');
+  const today = todaySP();
+  const before = publicationSummaryRow(seller, today);
+  const amount = before.balance;
+  if (!(amount > 0)) {
+    throw new HttpError(409, `O saldo devedor de ${seller.name} já está zerado.`);
+  }
+  if (!Array.isArray(db.publicationBalanceAdjustments)) {
+    db.publicationBalanceAdjustments = [];
+  }
+  const adjustment = {
+    id: uid(), sellerId: seller.id, sellerName: seller.name,
+    amount, date: today,
+    reason: capStr(body.reason, 200, 'Motivo da retirada') || 'Retirada manual do gestor',
+    createdByUserId: user.id, createdByName: user.name, createdAt: nowIso(),
+  };
+  db.publicationBalanceAdjustments.push(adjustment);
+  saveDb();
+  audit('publication.balance_zeroed', user, {
+    adjustmentId: adjustment.id, sellerId: seller.id, amount, date: today,
+  });
+  const after = publicationSummaryRow(seller, today);
+  return {
+    status: 201,
+    body: {
+      adjustment, amount, balanceBefore: amount,
+      balance: after.balance, todayGoal: after.todayGoal,
+      nextGoal: after.nextGoal,
+      message: `Saldo de ${seller.name} retirado: ${amount}. `
+        + `Saldo devedor agora: ${after.balance} · meta de hoje: ${after.todayGoal}.`,
+    },
+  };
+});
+route('DELETE', '/api/publications/balance-adjustment/:id', (req, res, body, params) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor desfaz a retirada de saldo de publicações.');
+  const adjustment = findOr404(
+    db.publicationBalanceAdjustments || [], params.id, 'Retirada de saldo');
+  db.publicationBalanceAdjustments = db.publicationBalanceAdjustments
+    .filter((x) => x.id !== adjustment.id);
+  saveDb();
+  audit('publication.balance_zero_removed', user, {
+    adjustmentId: adjustment.id, sellerId: adjustment.sellerId,
+    amount: adjustment.amount, date: adjustment.date,
+  });
+  const seller = db.sellers.find((s) => s.id === adjustment.sellerId);
+  const summary = seller ? publicationSummaryRow(seller, todaySP()) : null;
+  return {
+    ok: true,
+    balance: summary ? summary.balance : null,
+    todayGoal: summary ? summary.todayGoal : null,
+    message: summary
+      ? `Retirada desfeita. Saldo devedor de ${seller.name} agora: ${summary.balance} · meta de hoje: ${summary.todayGoal}.`
+      : 'Retirada desfeita. Saldo recalculado.',
+  };
+});
+
 /* Editar meta diária de publicações: só gestor. Vale a partir de
  * amanhã (from = hoje+1) p/ não mudar dia já lançado nem o saldo
  * acumulado. sellerId ausente = padrão da equipe; com sellerId =
@@ -5627,6 +5719,7 @@ route('DELETE', '/api/sellers/:id', (req, res, body, params) => {
     || db.activities.some((x) => x.sellerId === seller.id)
     || (db.publications || []).some((x) => x.sellerId === seller.id)
     || (db.publicationPauses || []).some((x) => x.sellerId === seller.id)
+    || (db.publicationBalanceAdjustments || []).some((x) => x.sellerId === seller.id)
     || (db.commissions || []).some((x) => x.sellerId === seller.id);
   if (hasHistory) {
     // Com histórico, desliga em vez de apagar: perfil, leads, vendas e
@@ -7399,7 +7492,8 @@ function serveBackup(req, res) {
   for (const key of ['users', 'sellers', 'teams', 'leads', 'sales', 'surveys',
     'activities', 'administradoras', 'documents', 'commissions',
     'payrollPayments', 'borderoChecks', 'celebrations',
-    'publications', 'publicationPauses', 'rankNotifications', 'pontoReports']) {
+    'publications', 'publicationPauses', 'publicationBalanceAdjustments',
+    'rankNotifications', 'pontoReports']) {
     counts[key] = Array.isArray(database[key]) ? database[key].length : 0;
   }
   const payload = {

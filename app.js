@@ -157,7 +157,7 @@ const S = {
      aba, nunca no carregamento geral — CRM leve. */
   premPeriodo: "mes", premRef: todaySP().slice(0, 7),
   premData: null, premKey: "", premError: "", trainData: null, trainError: "",
-  pubPauseSeller: "", pubPauseDate: todaySP(),
+  pubPauseSeller: "", pubPauseDate: todaySP(), pubZeroSeller: "",
   loading: false
 };
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -3417,6 +3417,7 @@ function pubDetailHtml() {
       ${r.paused ? `<span class="badge badge-gray">Pausado${r.pauseReason ? " · " + esc(r.pauseReason) : ""}</span>` : ""}
       ${!r.workday && !r.paused ? `<span class="badge badge-gray">Fim de semana</span>` : ""}
       ${r.late ? `<span class="badge badge-warn">Lançamento atrasado</span>` : ""}
+      ${r.adjustment > 0 ? `<span class="badge badge-royal">Saldo retirado pela gestão: ${fmtNum(r.adjustment)}</span>` : ""}
       ${r.base > 0 && !r.launched && r.date < pub.today ? `<span class="badge badge-bad">Não lançou</span>` : ""}</span>
       <span class="muted">Meta ${fmtNum(r.goal)} · fez <strong>${fmtNum(r.done)}</strong> · saldo ${fmtNum(r.balanceAfter)}</span>
     </div>`).join("");
@@ -3572,10 +3573,34 @@ function viewPublicacoes() {
         <span class="badge badge-gray">${esc(pause.reason || "Pausado")}</span></span>
         <button type="button" class="btn btn-ghost btn-sm" data-action="pub-pause-remove" data-id="${esc(pause.id)}">Desfazer pausa</button></div>`).join("")}</div>` : ""}
     </section>` : "";
+  const zeroSellerSel = activeSellers.some((x) => x.id === S.pubZeroSeller)
+    ? S.pubZeroSeller : (activeSellers[0] && activeSellers[0].id);
+  const zeroSum = zeroSellerSel ? pubSummaryOf(zeroSellerSel) : null;
+  const zeroHtml = isGestor() && activeSellers.length ? `<section class="card" style="margin-top:16px">
+      <h3>Retirar saldo devedor manualmente</h3>
+      <p class="hint">Selecione o vendedor, confira o saldo dele e retire de uma vez. Não apaga nenhum lançamento — fica registrado quem retirou, de quem, quanto e quando. Saldo e meta do dia recalculam na hora.</p>
+      <form id="pub-zero-form" novalidate><div class="form-grid">
+        ${field("Vendedor", `<select id="pub-zero-seller" name="pub-zero-seller">${activeSellers.map((x) => {
+          const sum = pubSummaryOf(x.id);
+          return `<option value="${esc(x.id)}" ${x.id === zeroSellerSel ? "selected" : ""}>${esc(x.name)} — saldo devedor ${fmtNum(sum ? sum.balance : 0)}</option>`;
+        }).join("")}</select>`, { id: "pub-zero-seller" })}
+        ${field("Motivo (opcional)", `<input id="pub-zero-reason" name="pub-zero-reason" placeholder="Ex.: feriado, acerto da gestão">`, { id: "pub-zero-reason" })}
+      </div>
+      <div class="pub-form-foot"><span class="muted">${zeroSum
+        ? `Saldo devedor atual: <strong>${fmtNum(zeroSum.balance)}</strong> · meta de hoje: <strong>${fmtNum(zeroSum.todayGoal)}</strong>`
+        : ""}</span><button type="submit" class="btn btn-royal" ${zeroSum && zeroSum.balance > 0 ? "" : "disabled"}>Retirar saldo devedor</button></div>
+      <div id="pub-zero-error" style="margin-top:12px"></div></form>
+      ${(pub.balanceAdjustments || []).length ? `<h4 class="pub-subtitle">Retiradas de saldo</h4><div class="pub-history">${pub.balanceAdjustments.slice(0, 20).map((adj) =>
+        `<div class="pub-history-row"><span><strong>${esc(adj.sellerName || sellerName(adj.sellerId))}</strong> · ${fmtNum(adj.amount)} retirado(s) em ${esc(fmtDate(adj.date))}
+        <span class="badge badge-gray">${esc(adj.reason || "Retirada manual")}</span>
+        <small class="muted" style="display:block">por ${esc(adj.createdByName || "gestão")}</small></span>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="pub-zero-remove" data-id="${esc(adj.id)}">Desfazer retirada</button></div>`).join("")}</div>` : ""}
+    </section>` : "";
   return `${formHtml}
   <div style="margin-top:16px">${pubChartHtml()}</div>
   ${summaryCards}
   ${pubDetailHtml()}
+  ${zeroHtml}
   ${goalHtml}
   ${pauseHtml}`;
 }
@@ -8364,6 +8389,16 @@ function bindScreen() {
             }, { destructive: true });
           break;
         }
+        case "pub-zero-remove": {
+          const adj = (pubData().balanceAdjustments || []).find((x) => x.id === id);
+          confirmModal("Desfazer retirada de saldo",
+            `Devolver o saldo de ${adj ? fmtNum(adj.amount) : ""} de ${adj ? (adj.sellerName || sellerName(adj.sellerId)) : "este vendedor"}? O saldo devedor volta e a meta recalcula na hora.`,
+            "Desfazer retirada", async () => {
+              const r = await del("/api/publications/balance-adjustment/" + id);
+              toast((r && r.message) || "Retirada desfeita. Saldo recalculado.");
+            }, { destructive: true });
+          break;
+        }
         case "edit-goal": goalModal(); break;
         case "download-backup": backupModal(); break;
         case "commission-goto-rates": {
@@ -8847,6 +8882,29 @@ function bindScreen() {
       if (errBox) errBox.innerHTML = formErrorHtml(e);
       else toast(userErrorMessage(e), true);
     }
+  });
+  const pubZeroSeller = $("#pub-zero-seller", app);
+  if (pubZeroSeller) pubZeroSeller.addEventListener("change", () => {
+    S.pubZeroSeller = pubZeroSeller.value;
+    renderKeepingFocus("#pub-zero-seller");
+  });
+  const pubZeroForm = $("#pub-zero-form", app);
+  if (pubZeroForm) pubZeroForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const sellerId = ($("#pub-zero-seller", pubZeroForm) || {}).value || "";
+    const reason = ($("#pub-zero-reason", pubZeroForm) || {}).value || "";
+    const sum = pubSummaryOf(sellerId);
+    const name = sum ? sum.name : sellerName(sellerId);
+    const amount = sum ? sum.balance : 0;
+    if (!(amount > 0)) { toast("O saldo devedor dele já está zerado."); return; }
+    confirmModal("Retirar saldo devedor",
+      `Retirar ${fmtNum(amount)} de saldo devedor de ${name}? O saldo vai a zero e a meta de hoje recalcula na hora. Nenhum lançamento é apagado e fica registrado quem retirou.`,
+      "Retirar saldo", async () => {
+        const r = await post("/api/publications/balance-zero", { sellerId, reason });
+        S.pubZeroSeller = sellerId;
+        S.pubDetailSeller = sellerId;
+        toast(r.message || "Saldo retirado.");
+      });
   });
   const pubGoalForm = $("#pub-goal-form", app);
   if (pubGoalForm) pubGoalForm.addEventListener("submit", async (ev) => {

@@ -352,7 +352,7 @@ function cpfField(v, label = 'CPF') {
 function emptyDb() {
   return {
     version: 1,
-    settings: { companyName: COMPANY_NAME_DEFAULT, companyGoal: 5000000 },
+    settings: { companyName: COMPANY_NAME_DEFAULT, companyGoal: 5000000, trainingGoal: 500000 },
     administradoras: [{ id: uid(), name: 'Promove Consórcio', linear: false, awardPrimary: true }],
     users: [], sessions: [], sellers: [], teams: [],
     leads: [], sales: [], surveys: [], activities: [], documents: [],
@@ -370,6 +370,9 @@ function emptyDb() {
      * integração servidor→servidor: um por ciclo (AAAA-MM), com o
      * CSV do contador guardado p/ download na aba Administrativo. */
     pontoReports: [],
+    /* Treinamentos (bônus de meta, 2026-12-28): progresso por vendedor
+       e liberações por ciclo. Só quem bate a meta do ciclo acessa. */
+    trainingProgress: [], trainingUnlocks: [],
   };
 }
 
@@ -516,7 +519,8 @@ function loadDb() {
     for (const key of ['users', 'sessions', 'sellers', 'teams', 'leads', 'sales',
       'surveys', 'activities', 'administradoras', 'documents', 'celebrations',
       'commissions', 'payrollPayments', 'borderoChecks',
-      'publications', 'publicationPauses', 'rankNotifications', 'pontoReports']) {
+      'publications', 'publicationPauses', 'rankNotifications', 'pontoReports',
+      'trainingProgress', 'trainingUnlocks']) {
       if (db[key] !== undefined && !Array.isArray(db[key])) throw new Error(`coleção ${key} inválida`);
     }
     /* Elemento mínimo de cada coleção: item que não é objeto (null,
@@ -652,6 +656,7 @@ function loadDb() {
   const base = emptyDb();
   for (const key of Object.keys(base)) if (db[key] === undefined) db[key] = base[key];
   if (!db.settings || typeof db.settings.companyGoal !== 'number') db.settings = base.settings;
+  if (!(Number(db.settings.trainingGoal) > 0)) db.settings.trainingGoal = 500000;
   /* Migração suave do nome da empresa: sem nome gravado ou com o nome
    * padrão antigo, passa ao vigente; personalizado fica como está. */
   if (typeof db.settings.companyName !== 'string' || !db.settings.companyName.trim()
@@ -2848,6 +2853,82 @@ function publicationsPayload(user, month) {
   };
 }
 
+
+/* ---------- Treinamentos: bônus de quem bate a meta (2026-12-28) ----------
+ * Regra do Flavio: só acessa a aba Treinamentos o vendedor que bater
+ * a meta do ciclo (padrão R$ 500 mil, editável pelo gestor). O CRM
+ * identifica sozinho pelas vendas APROVADAS (teste fora) do ciclo
+ * encerrado e abre a aba; a liberação fica registrada e não fecha
+ * de novo. Gestor sempre acessa e controla o progresso de todos.
+ * Quem não bateu vê só a tela motivacional (quanto falta), sem
+ * conteúdo. Nome vem do login (sellerId do usuário), sem escolha. */
+const TRAINING_ITEM_IDS = new Set([
+  ...Array.from({ length: 10 }, (_, i) => `vendas-${String(i + 1).padStart(2, '0')}`),
+  ...Array.from({ length: 18 }, (_, i) => `oratoria-${String(i + 1).padStart(2, '0')}`),
+  ...Array.from({ length: 11 }, (_, i) => `video-${String(i + 1).padStart(2, '0')}`),
+]);
+const trainingGoal = () => (Number(db.settings.trainingGoal) > 0
+  ? Number(db.settings.trainingGoal) : 500000);
+function trainingTotal(sellerId, month) {
+  return db.sales.filter((x) => x.sellerId === sellerId && x.status === 'aprovada'
+    && !x.isTest && x.date && x.date.startsWith(month))
+    .reduce((sum, x) => sum + numOr(x.value, 0), 0);
+}
+function trainingUnlockFor(sellerId) {
+  if (!sellerId) return null;
+  if (!Array.isArray(db.trainingUnlocks)) db.trainingUnlocks = [];
+  let unlock = db.trainingUnlocks.find((u) => u.sellerId === sellerId);
+  if (unlock) return unlock;
+  const goal = trainingGoal();
+  const prevMonth = shiftMonth(todaySP().slice(0, 7), -1);
+  const prevTotal = trainingTotal(sellerId, prevMonth);
+  if (prevTotal >= goal) {
+    unlock = { id: uid(), sellerId, cycle: prevMonth, total: prevTotal, goal,
+      unlockedAt: nowIso(), celebratedAt: null, manual: false };
+    db.trainingUnlocks.push(unlock);
+    saveDb();
+    return unlock;
+  }
+  return null;
+}
+function trainingStatus(user) {
+  const month = todaySP().slice(0, 7);
+  const goal = trainingGoal();
+  const gestor = user.role === 'gestor';
+  const sellerId = user.sellerId || null;
+  const unlock = gestor ? { manual: false, gestor: true } : trainingUnlockFor(sellerId);
+  const currentTotal = sellerId ? trainingTotal(sellerId, month) : 0;
+  const progress = (db.trainingProgress || [])
+    .filter((x) => gestor || x.sellerId === sellerId);
+  const out = {
+    goal, month, unlocked: !!unlock, unlock: unlock || null,
+    sellerId, name: user.name, currentTotal,
+    missing: Math.max(0, goal - currentTotal),
+    progress,
+  };
+  if (gestor) {
+    out.sellers = db.sellers.filter((x) => x.active !== false).map((seller) => {
+      const u = trainingUnlockFor(seller.id);
+      const mine = (db.trainingProgress || []).filter((x) => x.sellerId === seller.id);
+      const scored = mine.filter((x) => Number(x.score) > 0);
+      return {
+        sellerId: seller.id, name: seller.name, unlocked: !!u,
+        cycle: u ? u.cycle : null, manual: !!(u && u.manual),
+        currentTotal: trainingTotal(seller.id, month),
+        done: mine.length,
+        vendas: mine.filter((x) => x.itemId.startsWith('vendas-')).length,
+        oratoria: mine.filter((x) => x.itemId.startsWith('oratoria-')).length,
+        videos: mine.filter((x) => x.itemId.startsWith('video-')).length,
+        avgScore: scored.length
+          ? Math.round(scored.reduce((a, x) => a + Number(x.score), 0) / scored.length * 10) / 10 : null,
+        lastAt: mine.map((x) => x.doneAt).sort().pop() || null,
+        items: mine.map((x) => x.itemId),
+      };
+    });
+  }
+  return out;
+}
+
 function approvedIn(month) {
   return db.sales.filter((s) => s.status === 'aprovada' && s.date && s.date.startsWith(month));
 }
@@ -3911,6 +3992,81 @@ route('GET', '/api/premiacao', (req, res, body, params, query) => {
     start: period.start, end: period.end,
   });
   return { ...period, ...result };
+});
+
+
+/* Treinamentos (bônus de meta): status sob demanda ao abrir a aba. */
+route('GET', '/api/training', (req) => {
+  const user = requireUser(req);
+  if (user.role === 'administrativo') {
+    throw new HttpError(403, 'Treinamentos são bônus do vendedor que bate a meta; administrativo não acessa.');
+  }
+  return trainingStatus(user);
+});
+route('POST', '/api/training/progress', (req, res, body) => {
+  const user = requireUser(req);
+  const status = trainingStatus(user);
+  if (!status.unlocked) throw new HttpError(403, 'Treinamento travado: bata a meta do ciclo para liberar.');
+  const sellerId = user.sellerId || (user.role === 'gestor' ? str(body.sellerId) : '');
+  if (!sellerId || !db.sellers.some((x) => x.id === sellerId)) {
+    throw bad('Vendedor não identificado pelo login.');
+  }
+  const itemId = str(body.itemId);
+  if (!TRAINING_ITEM_IDS.has(itemId) && !/^desafio-\d{4}-\d{2}-\d{2}$/.test(itemId)) {
+    throw bad('Etapa de treinamento inválida.');
+  }
+  const score = body.score === undefined || body.score === null ? null
+    : Math.max(0, Math.min(10, num(body.score) || 0));
+  if (!Array.isArray(db.trainingProgress)) db.trainingProgress = [];
+  let row = db.trainingProgress.find((x) => x.sellerId === sellerId && x.itemId === itemId);
+  if (!row) {
+    row = { id: uid(), sellerId, itemId, score, doneAt: nowIso() };
+    db.trainingProgress.push(row);
+  } else {
+    if (score !== null && (row.score === null || score > row.score)) row.score = score;
+    row.doneAt = nowIso();
+  }
+  saveDb();
+  audit('training.progress', user, { sellerId, itemId, score: row.score });
+  return { ok: true, progress: row };
+});
+route('POST', '/api/training/celebrate', (req) => {
+  const user = requireUser(req);
+  const unlock = user.sellerId ? trainingUnlockFor(user.sellerId) : null;
+  if (unlock && !unlock.celebratedAt) {
+    unlock.celebratedAt = nowIso();
+    saveDb();
+  }
+  return { ok: true };
+});
+route('PUT', '/api/training/goal', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor edita a meta que libera os Treinamentos.');
+  const goal = numField(body.goal, 'Meta dos Treinamentos');
+  if (!(goal > 0)) throw bad('Informe a meta que libera os Treinamentos.');
+  db.settings.trainingGoal = goal;
+  saveDb();
+  audit('training.goal_changed', user, { goal });
+  return { ok: true, goal };
+});
+route('POST', '/api/training/unlock', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'], 'Só o gestor libera Treinamentos manualmente.');
+  const sellerId = str(body.sellerId);
+  if (!db.sellers.some((x) => x.id === sellerId)) throw bad('Vendedor não encontrado.');
+  if (!Array.isArray(db.trainingUnlocks)) db.trainingUnlocks = [];
+  if (body.unlocked) {
+    if (!db.trainingUnlocks.some((u) => u.sellerId === sellerId)) {
+      db.trainingUnlocks.push({ id: uid(), sellerId, cycle: todaySP().slice(0, 7),
+        total: trainingTotal(sellerId, todaySP().slice(0, 7)), goal: trainingGoal(),
+        unlockedAt: nowIso(), celebratedAt: null, manual: true });
+    }
+  } else {
+    db.trainingUnlocks = db.trainingUnlocks.filter((u) => !(u.sellerId === sellerId && u.manual));
+  }
+  saveDb();
+  audit('training.unlock_changed', user, { sellerId, unlocked: !!body.unlocked });
+  return { ok: true };
 });
 
 // Leads ---------------------------------------------------------------------
@@ -9678,7 +9834,7 @@ async function handle(req, res) {
 if (require.main !== module) {
   module.exports = {
     birthdayOccurrence, nextBirthday, secondSunday, commemorativeDates,
-    upcomingReminders, premiacaoPeriod, premiacaoRanking,
+    upcomingReminders, premiacaoPeriod, premiacaoRanking, trainingGoal,
   };
 } else {
 loadDb();

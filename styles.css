@@ -4228,3 +4228,14 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
   .tv-pub-dense3 .tv-pub-total>strong,.tv-pub-dense4 .tv-pub-total>strong{font-size:15px}
   .tv-pub-dense3 .tv-pub-metrics>span,.tv-pub-dense4 .tv-pub-metrics>span{font-size:10px}
 }
+
+/* Treinamentos (bônus de meta) */
+.train-hero{border:1px solid rgba(212,175,55,.55)}
+.train-celebrate{text-align:center;border:2px solid #d4af37;background:linear-gradient(160deg,rgba(212,175,55,.18),transparent)}
+.train-bar{height:14px;border-radius:8px;background:rgba(127,127,127,.25);overflow:hidden;margin:10px 0}
+.train-bar span{display:block;height:100%;background:linear-gradient(90deg,#a87f1d,#f2cf5c)}
+.train-item{border-top:1px solid rgba(127,127,127,.25);padding:12px 0}
+.train-item-head{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.train-locked{opacity:.55}.train-opt{display:block;margin:6px 0}
+.train-row{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(127,127,127,.25);flex-wrap:wrap}
+.train-row small{display:block;opacity:.75}

@@ -85,7 +85,7 @@ const TABS = [
   ["retornos", "Retornos"], ["levantamento", "Levantamento"], ["vendas", "Vendas"],
   ["publicacoes", "Publicações"],
   ["administrativo", "Administrativo"], ["comissoes", "Comissões"], ["bordero", "Borderô"],
-  ["equipe", "Equipe"]
+  ["equipe", "Equipe"], ["treinamentos", "Treinamentos"]
 ];
 const TAB_SUB = {
   painel: "O resultado do mês em um só lugar: meta, Corrida da Meta, indicadores de produção, funil e retornos.",
@@ -100,7 +100,8 @@ const TAB_SUB = {
   administrativo: "Conferência da documentação, pré-checagem, pagamento e comprovante antes da Gamificação.",
   comissoes: "Comissão de cada venda aprovada, pela grade única da administradora e código — vale para todos os segmentos — com parcelas de recebimento previstas, recebidas e pagas.",
   bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
-  equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio."
+  equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio.",
+  treinamentos: "Bônus de quem bate a meta do ciclo: Treinamento de Vendas e Oratória, etapa por etapa, com certificado."
 };
 
 let shellSignature = null; /* estrutura (banner/menu/sessão) já montada */
@@ -155,7 +156,7 @@ const S = {
   /* Premiação/Destaques (só gestor): busca sob demanda ao abrir a
      aba, nunca no carregamento geral — CRM leve. */
   premPeriodo: "mes", premRef: todaySP().slice(0, 7),
-  premData: null, premKey: "", premError: "",
+  premData: null, premKey: "", premError: "", trainData: null, trainError: "",
   pubPauseSeller: "", pubPauseDate: todaySP(),
   loading: false
 };
@@ -406,6 +407,7 @@ const ICON_PATHS = {
   bordero: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h6M9 17h6",
   atividades: "M8 2v4M16 2v4M3 9h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4",
   equipe: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",
+  treinamentos: "M12 3L2 8l10 5 10-5zM6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8v6",
   busca: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
   alerta: "M12 3L2 20h20L12 3zM12 10v4M12 17.5v.5",
   meta: "M12 12h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z",
@@ -2191,6 +2193,11 @@ function renderApp() {
   if (!TABS.some(([id]) => id === S.tab)) S.tab = "painel"; /* aba antiga (ex.: Dia a dia) cai no Painel */
   const visibleTabs = TABS.filter(([id]) =>
     (id !== "bordero" && id !== "comissoes" && id !== "premiacao") || isGestor());
+  if (u.role === "administrativo") {
+    const ti = visibleTabs.findIndex(([id]) => id === "treinamentos");
+    if (ti >= 0) visibleTabs.splice(ti, 1);
+    if (S.tab === "treinamentos") S.tab = "painel";
+  }
   const tabLabel = (visibleTabs.find((t) => t[0] === S.tab) || TABS[0])[1];
   /* Menu lateral no notebook (recolhível, preferência do aparelho);
      no celular a mesma navegação vira a barra fixa embaixo. */
@@ -2293,6 +2300,7 @@ function renderScreen() {
     case "comissoes": return isGestor() ? viewComissoes() : viewPainel();
     case "bordero": return isGestor() ? viewBordero() : viewPainel();
     case "equipe": return viewEquipe();
+    case "treinamentos": return viewTreinamentos();
     default: return viewPainel();
   }
 }
@@ -3686,6 +3694,155 @@ function viewPremiacao() {
         "premiacao", ctaTab("equipe", "Ir para Equipe"))}
   </section>`;
   return head + highlights + ranking;
+}
+
+/* ---------- Treinamentos: bônus de quem bate a meta (2026-12-28) ----------
+ * Aba liberada só pra quem bateu a meta do ciclo (servidor decide;
+ * nome vem do login). Vendas no método do Flavio + Oratória em
+ * níveis + videoaulas de postura/gestos + desafio do dia. */
+let trainLoading = false;
+function ensureTraining() {
+  if (trainLoading || S.trainData) return;
+  trainLoading = true;
+  api("/api/training").then((data) => { S.trainData = data; S.trainError = ""; })
+    .catch((e) => { if (!e.sessionEnded) S.trainError = userErrorMessage(e); })
+    .finally(() => { trainLoading = false; if (S.tab === "treinamentos") renderApp(); });
+}
+const TRAIN_VENDAS = [
+  ["Bem primeiro, consórcio depois", "O cliente quer comprar o bem: casa, carro, moto, máquina, terra. Faça ele sonhar com o bem e mostre que você entrega a solução. Nada de consórcio logo de cara — o meio só é nomeado no final, quando ele já entendeu que consegue comprar. Ele sai da empresa sabendo que é consórcio, sem garantia nem data de contemplação.", "Cliente entra querendo casa. Qual a abertura certa?", ["Explicar que é consórcio e a parcela", "Fazer ele sonhar com a casa e mostrar que consegue comprar", "Prometer contemplação em 3 meses"], 1],
+  ["Levantamento rápido na ligação", "Antes da baia: tem entrada? Pode pagar parcela? Mora de aluguel? É o único decisor? Casado ou solteiro? Quem mais decide? Traga cliente malhado pro fechamento.", "Pra que serve o levantamento rápido?", ["Vender por mensagem", "Trazer cliente qualificado pro fechamento", "Passar todos os valores no WhatsApp"], 1],
+  ["Crédito antes da casa", "Quem quer visitar primeiro: as casas existem, são de corretores parceiros, e corretor só leva quem já tem algo liberado — financiamento, carta de crédito ou compra à vista. Primeiro verifica o crédito no nome dele, depois visita. Nunca diga que a imagem é ilustrativa.", "Cliente: quero visitar a casa primeiro.", ["A imagem é ilustrativa", "Primeiro liberamos o crédito no seu nome; corretor só leva quem tem algo liberado", "Passo o endereço pra você ir sozinho"], 1],
+  ["Analogia do supermercado", "Senhor Raimundo, o senhor vai no supermercado, enche o carrinho, vai no caixa e na hora de pagar não tem. Consegue levar as compras pra casa? Não. Com a casa é igual: primeiro o crédito liberado, depois a visita.", "A analogia serve pra mostrar que:", ["Visitar sem crédito não leva a lugar nenhum", "Casa é igual a compra de mercado no preço", "Ele deve pagar à vista"], 0],
+  ["Antecipação de compra", "O lance embutido se chama antecipação de compra. Valorize muito essa ideia, repita até fixar: é o lance por parte da empresa que antecipa a compra do bem. Cliente só fecha se tiver lance da empresa.", "Como chamamos o lance embutido pro cliente?", ["Lance embutido mesmo", "Antecipação de compra", "Desconto da administradora"], 1],
+  ["Grupo em andamento", "Não é consórcio convencional de só parcela e bem no final. Trabalhamos com grupos em andamento, consolidados, contemplando 10, 15, 20 consorciados através da antecipação de compra.", "O que diferencia nosso trabalho?", ["Parcela mais barata que todos", "Grupos em andamento contemplando pelo lance", "Garantia de data"], 1],
+  ["Venda de impacto na baia", "Cliente de Tucuruí fecha presencial, na baia de atendimento. Quem quer resolver tudo pelo celular não recebe tudo por mensagem: insista pra vir à empresa. Ligação, videochamada e fechamento online só pra cliente de fora.", "Cliente da cidade quer tudo por WhatsApp.", ["Mando tudo por mensagem", "Insisto pra vir à empresa fechar na baia", "Ofereço videochamada"], 1],
+  ["Objeção: quero ver e testar", "Carro, moto, máquina: o bem existe com parceiros, mas ver/testar é depois do crédito liberado — ninguém entrega bem pra teste sem capacidade de compra verificada. Conduza pro crédito primeiro, sem inventar endereço.", "Cliente quer testar a moto do anúncio antes de tudo.", ["Marco o teste amanhã", "Primeiro verificamos seu crédito; com algo liberado, você vê e testa com o parceiro", "Digo que a foto é ilustrativa"], 1],
+  ["Sem promessa de contemplação", "Nunca dê garantia nem prometa data de contemplação. Contemplação é por sorteio ou lance nas assembleias. Venda honesta: adesão e código altos, sim, sem enganar.", "Cliente pede garantia de contemplação.", ["Garanto em 6 meses", "Não damos garantia de data; contemplação é por sorteio ou lance, e a antecipação de compra acelera", "Assino um papel prometendo"], 1],
+  ["Fechamento e indicação", "No fechamento: ficha completa, renda de pelo menos 4x a parcela, pré-checagem registrada no CRM e pedir indicação — indicação ajuda na liberação da antecipação de compra.", "No fechamento ganho, o que não pode faltar?", ["Só a entrada", "Ficha completa, renda 4x a parcela e pedir indicação", "Promessa de data"], 1],
+];
+const TRAIN_ORATORIA = [
+  ["Básico", "Respiração e base", "Pés na largura do quadril, ombros relaxados, respiração pela barriga. Fale 1 minuto sobre seu sonho sem prender o ar."],
+  ["Básico", "Voz que chega longe", "Projete a voz pro fundo da sala sem gritar. Leia um versículo em voz alta, devagar."],
+  ["Básico", "Dicção limpa", "Trava-línguas por 2 minutos: o rato roeu a roupa do rei de Roma. Depois fale sua apresentação."],
+  ["Básico", "Pausa que pesa", "Silêncio antes da frase forte. Conte uma história curta usando 3 pausas de propósito."],
+  ["Básico", "Olhar um por um", "Termine cada frase olhando pra uma pessoa. Treine apresentando a SS pra sala imaginária."],
+  ["Básico", "Abertura forte", "Primeiros 10 segundos decidem. Abra com pergunta ou frase de impacto, sem 'boa tarde, meu nome é'."],
+  ["Intermediário", "História que prende", "Conte uma conquista real: dor, virada, resultado. 2 minutos, sem ler."],
+  ["Intermediário", "Gestos que desenham", "Mãos na caixa entre cintura e peito, gesto acompanha a palavra. Apresente a antecipação de compra gesticulando."],
+  ["Intermediário", "Movimento com intenção", "Caminhe pra mudar de ideia, pare pra dizer a ideia. Nada de pêndulo."],
+  ["Intermediário", "Ritmo e energia", "Varie velocidade e volume: rápido na empolgação, lento no ponto sério."],
+  ["Intermediário", "Sem vícios de linguagem", "Corte 'né', 'tipo', 'ééé'. Grave 2 minutos e conte os vícios."],
+  ["Intermediário", "Fechamento que fica", "Termine com chamada clara e frase repetível. Nada de 'era isso, obrigado'."],
+  ["Avançado", "Palco grande", "Presença pra 500 pessoas: gesto amplo, voz projetada, pausa longa."],
+  ["Avançado", "Motivar a equipe", "Discurso de segunda de manhã: meta, sangue nos olhos, janeiro é nosso — sem passar medo."],
+  ["Avançado", "Improviso sob pressão", "Tema sorteado, 30 segundos pra pensar, 2 minutos falando sem travar."],
+  ["Avançado", "Emoção com verdade", "Fé e gratidão na fala, do seu jeito, sem decorar. Conte de onde você veio."],
+  ["Avançado", "Dominar a câmera", "Vídeo de bom dia no carro: olhar na lente, versículo, ideia central, chamada pra ação em 60 segundos."],
+  ["Avançado", "Prova final: palestra de 5 minutos", "Palestra completa: abertura forte, história, 3 pontos, fechamento que fica na cabeça."],
+];
+const TRAIN_VIDEOS = [
+  "Erros de linguagem corporal", "Postura de confiança ao falar em público",
+  "O que fazer com as mãos ao apresentar", "Contato visual em apresentações",
+  "Postura corporal com o cliente", "Linguagem corporal em vendas",
+  "Carisma e presença", "Expressão corporal e gestos",
+  "Movimentação no palco", "Presença de palco", "Oratória para câmera e vídeo",
+];
+const TRAIN_DESAFIOS = [
+  "Fale 2 minutos sobre por que janeiro é nosso.", "Apresente a SS em 60 segundos como se fosse pra um cliente.",
+  "Conte uma história de cliente que saiu do aluguel.", "Explique a antecipação de compra sem falar consórcio no começo.",
+  "Motivação de segunda: fale pra equipe bater a meta.", "Fale sobre fé e trabalho em 2 minutos.",
+  "Quebre a objeção 'quero visitar a casa primeiro' em voz alta.", "Abertura de palestra: primeiros 30 segundos que prendem.",
+];
+function trainDoneMap(data) {
+  const map = {};
+  (data.progress || []).forEach((x) => { if (!data.sellers || x.sellerId === data.sellerId) map[x.itemId] = x; });
+  return map;
+}
+function trainItemHtml(id, title, body, done, locked, extra) {
+  return `<div class="train-item${done ? " train-done" : ""}${locked ? " train-locked" : ""}">
+    <div class="train-item-head"><strong>${done ? "✅" : locked ? "🔒" : "▶️"} ${esc(title)}</strong>
+    ${done && done.score != null ? `<span class="badge badge-gold">Nota ${esc(String(done.score).replace(".", ","))}</span>` : ""}</div>
+    <p class="hint">${esc(body)}</p>${locked ? `<p class="hint">Conclua a etapa anterior pra liberar esta.</p>` : (extra || "")}
+  </div>`;
+}
+function viewTreinamentos() {
+  ensureTraining();
+  const data = S.trainData;
+  if (!data) return `<section class="card"><h3>🎓 Treinamentos</h3>${S.trainError
+    ? `<div class="error-box" role="alert">${esc(S.trainError)}</div>` : `<p class="hint">Carregando…</p>`}</section>`;
+  if (!data.unlocked) {
+    const pctDone = Math.min(100, data.goal ? Math.round(data.currentTotal / data.goal * 100) : 0);
+    return `<section class="card train-hero">
+      <h3>🔒 Treinamentos — bônus de quem bate a meta</h3>
+      <p>Olá, <strong>${esc(data.name)}</strong>. Treinamento de Vendas e Oratória são o prêmio de quem bate
+      <strong>${fmtMoney(data.goal)}</strong> vendidos no ciclo. Bateu a meta, o CRM abre esta aba pra você automaticamente.</p>
+      <p>Você já vendeu <strong>${fmtMoney(data.currentTotal)}</strong> neste ciclo (só venda aprovada conta).
+      Faltam <strong>${fmtMoney(data.missing)}</strong>. Bora vender, águia! 🦅</p>
+      <div class="train-bar"><span style="width:${pctDone}%"></span></div>
+      <p class="hint">${pctDone}% da meta do bônus</p></section>`;
+  }
+  const done = trainDoneMap(data);
+  const celebrate = data.unlock && !data.unlock.celebratedAt && !data.unlock.gestor
+    ? `<section class="card train-celebrate"><h3>🎉 Parabéns, ${esc(data.name)}!</h3>
+       <p>Você bateu a meta e <strong>liberou a aba Treinamentos</strong>: Treinamento de Vendas e Oratória são seus.
+       Faça bom proveito — quem treina, vende mais! 🏆</p>
+       <button class="btn btn-gold btn-sm" data-action="train-celebrate">Bora treinar! 🚀</button></section>` : "";
+  const desafioIdx = Math.floor(Date.now() / 86400000) % TRAIN_DESAFIOS.length;
+  const desafioId = "desafio-" + todaySP();
+  const vendas = TRAIN_VENDAS.map((v, i) => {
+    const id = "vendas-" + String(i + 1).padStart(2, "0");
+    const prev = i === 0 || done["vendas-" + String(i).padStart(2, "0")];
+    const quiz = `<p><strong>${esc(v[2])}</strong></p>` + v[3].map((opt, j) =>
+      `<label class="train-opt"><input type="radio" name="quiz-${id}" value="${j}"> ${esc(opt)}</label>`).join("")
+      + `<button class="btn btn-gold btn-sm" data-action="train-quiz" data-item="${id}" data-correct="${v[4]}">Responder e concluir etapa</button>`;
+    return trainItemHtml(id, (i + 1) + ". " + v[0], v[1], done[id], !prev, done[id] ? "" : quiz);
+  }).join("");
+  const oratoria = TRAIN_ORATORIA.map((o, i) => {
+    const id = "oratoria-" + String(i + 1).padStart(2, "0");
+    const prev = i === 0 || done["oratoria-" + String(i).padStart(2, "0")];
+    const practice = `<textarea id="practice-${id}" rows="3" placeholder="Escreva ou dite sua fala aqui (mínimo 40 caracteres)…" style="width:100%"></textarea>
+      <button class="btn btn-ghost btn-sm" data-action="train-mic" data-item="${id}">🎙️ Ditar por áudio</button>
+      <button class="btn btn-gold btn-sm" data-action="train-practice" data-item="${id}">Concluir prática</button>`;
+    return trainItemHtml(id, (i + 1) + ". [" + o[0] + "] " + o[1], o[2], done[id], !prev, done[id] ? "" : practice);
+  }).join("");
+  const videos = TRAIN_VIDEOS.map((title, i) => {
+    const id = "video-" + String(i + 1).padStart(2, "0");
+    const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(title + " oratória português");
+    const extra = `<a class="btn btn-ghost btn-sm" href="${url}" target="_blank" rel="noopener">▶️ Assistir no YouTube</a>
+      ${done[id] ? "" : `<button class="btn btn-gold btn-sm" data-action="train-done" data-item="${id}">Assisti e fiz a prática</button>`}`;
+    return trainItemHtml(id, (i + 1) + ". " + title, "Videoaula de postura, gestos e movimentação. Assista, preste atenção no corpo e faça a prática logo depois.", done[id], false, extra);
+  }).join("");
+  const count = (prefix, total) => Object.keys(done).filter((k) => k.startsWith(prefix)).length + "/" + total;
+  const certBtn = (track, label, total, prefix) => {
+    const n = Object.keys(done).filter((k) => k.startsWith(prefix)).length;
+    return n >= total
+      ? `<button class="btn btn-gold btn-sm" data-action="train-cert" data-track="${esc(label)}" data-prefix="${prefix}">🏆 Certificado ${esc(label)}</button>`
+      : `<span class="badge badge-gray">Certificado ${esc(label)}: ${n}/${total} etapas</span>`;
+  };
+  const gestor = data.sellers ? `<section class="card" style="margin-top:16px">
+    <h3>👑 Controle do gestor</h3>
+    <p class="hint">Meta que libera os Treinamentos: <strong>${fmtMoney(data.goal)}</strong> no ciclo (só venda aprovada).
+    <input id="train-goal" type="number" min="1" value="${esc(data.goal)}" style="width:140px">
+    <button class="btn btn-gold btn-sm" data-action="train-goal-save">Salvar meta</button></p>
+    <div class="train-table">${data.sellers.map((s) => `<div class="train-row">
+      <span><strong>${esc(s.name)}</strong><small>${s.unlocked ? "Liberado" + (s.cycle ? " · ciclo " + esc(s.cycle) : "") + (s.manual ? " (manual)" : "") : "Travado · vendeu " + fmtMoney(s.currentTotal) + " no ciclo"}</small></span>
+      <span>Vendas ${s.vendas}/10 · Oratória ${s.oratoria}/18 · Vídeos ${s.videos}/11${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
+      <button class="btn btn-ghost btn-sm" data-action="train-unlock" data-seller="${esc(s.sellerId)}" data-unlocked="${s.unlocked && s.manual ? "0" : "1"}">${s.unlocked && s.manual ? "Retirar liberação manual" : "Liberar manualmente"}</button>
+    </div>`).join("") || "<p class='hint'>Nenhum vendedor cadastrado.</p>"}</div></section>` : "";
+  return celebrate + `<section class="card train-hero">
+    <h3>🎓 Treinamentos — bônus de quem bate a meta</h3>
+    <p>Olá, <strong>${esc(data.name)}</strong>! Seu progresso: Vendas <strong>${count("vendas-", 10)}</strong> ·
+    Oratória <strong>${count("oratoria-", 18)}</strong> · Vídeos <strong>${count("video-", 11)}</strong></p>
+    <p>${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")} ${certBtn("oratoria", "Oratória", 18, "oratoria-")}</p>
+    <h4>🔥 Desafio do dia</h4><p>${esc(TRAIN_DESAFIOS[desafioIdx])}</p>
+    ${done[desafioId] ? `<p class="hint">✅ Desafio de hoje feito. Amanhã tem tema novo!</p>`
+      : `<textarea id="practice-${desafioId}" rows="3" placeholder="Sua fala do desafio…" style="width:100%"></textarea>
+         <button class="btn btn-gold btn-sm" data-action="train-practice" data-item="${desafioId}">Concluir desafio do dia</button>`}
+  </section>
+  <section class="card" style="margin-top:16px"><h3>🦅 Treinamento de Vendas</h3>${vendas}</section>
+  <section class="card" style="margin-top:16px"><h3>🎤 Oratória — básico, intermediário e avançado</h3>${oratoria}</section>
+  <section class="card" style="margin-top:16px"><h3>📺 Videoaulas de postura, gestos e movimentação</h3>${videos}</section>
+  ${gestor}`;
 }
 
 function viewGraficos() {
@@ -7721,6 +7878,65 @@ function bindScreen() {
             chip.setAttribute("aria-pressed", String(on));
           });
           toast(on ? "Som de comemoração ligado: aplausos e fogos ao fechar venda." : "Som de comemoração desligado.");
+          break;
+        }
+        case "train-celebrate": {
+          await api("/api/training/celebrate", { method: "POST", body: {} });
+          S.trainData = null; renderApp(); break;
+        }
+        case "train-done": case "train-quiz": case "train-practice": {
+          const item = el.dataset.item; let score = null;
+          if (action === "train-quiz") {
+            const picked = document.querySelector(`input[name="quiz-${item}"]:checked`);
+            if (!picked) { toast("Escolha uma resposta primeiro.", true); break; }
+            if (Number(picked.value) !== Number(el.dataset.correct)) {
+              toast("Não foi dessa vez — releia a aula e tente de novo, águia!", true); break;
+            }
+            score = 10;
+          }
+          if (action === "train-practice") {
+            const ta = document.getElementById("practice-" + item);
+            const text = ta ? ta.value.trim() : "";
+            if (text.length < 40) { toast("Fale/escreva um pouco mais (mínimo 40 caracteres).", true); break; }
+            score = Math.min(10, 7 + Math.floor(text.length / 200));
+          }
+          await api("/api/training/progress", { method: "POST", body: { itemId: item, score } });
+          S.trainData = null; toast("Etapa concluída! 🎉"); renderApp(); break;
+        }
+        case "train-mic": {
+          const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+          const ta = document.getElementById("practice-" + el.dataset.item);
+          if (!Rec || !ta) { toast("Este aparelho não dita aqui — escreva sua fala.", true); break; }
+          const rec = new Rec(); rec.lang = "pt-BR"; rec.interimResults = false;
+          rec.onresult = (e) => { ta.value += (ta.value ? " " : "") + e.results[0][0].transcript; };
+          rec.onerror = () => toast("Não consegui ouvir — tente de novo ou escreva.", true);
+          rec.start(); toast("Ouvindo… pode falar 🎙️"); break;
+        }
+        case "train-goal-save": {
+          const input = document.getElementById("train-goal");
+          await api("/api/training/goal", { method: "PUT", body: { goal: Number(input && input.value) } });
+          S.trainData = null; toast("Meta dos Treinamentos salva."); renderApp(); break;
+        }
+        case "train-unlock": {
+          await api("/api/training/unlock", { method: "POST",
+            body: { sellerId: el.dataset.seller, unlocked: el.dataset.unlocked === "1" } });
+          S.trainData = null; renderApp(); break;
+        }
+        case "train-cert": {
+          const data = S.trainData; const done = trainDoneMap(data);
+          const rows = Object.values(done).filter((x) => x.itemId.startsWith(el.dataset.prefix));
+          const scored = rows.filter((x) => x.score != null);
+          const avg = scored.length ? (scored.reduce((a, x) => a + x.score, 0) / scored.length).toFixed(1).replace(".", ",") : "—";
+          const code = "SS-TREINO-" + Math.abs([...(data.name + el.dataset.track)].reduce((a, c) => a * 31 + c.charCodeAt(0) | 0, 7)).toString(36).toUpperCase();
+          const w = window.open("", "_blank");
+          if (w) { w.document.write(`<html><head><title>Certificado</title></head>
+            <body style="font-family:Georgia,serif;background:#07122e;color:#f5e6b8;text-align:center;padding:60px">
+            <h2>SS Capital Prime Empreendimentos</h2><h1>Certificado</h1>
+            <p>Certificamos que</p><h2 style="color:#fff">${esc(data.name)}</h2>
+            <p>concluiu o treinamento de <strong>${esc(el.dataset.track)}</strong>, etapa por etapa,
+            com nota média ${avg}.</p><p>${new Date().toLocaleDateString("pt-BR")} · Código ${code}</p>
+            <p>Grandes sonhos, conquistas reais.</p><script>window.print()<\/script></body></html>`);
+            w.document.close(); }
           break;
         }
         case "prem-periodo": {

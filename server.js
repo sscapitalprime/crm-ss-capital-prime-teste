@@ -2643,7 +2643,12 @@ function publicationStartDate(seller) {
   const created = dateInSP(seller.createdAt);
   if (isDateStr(created) && !isDateStr(seller.publicationsStartDate)) dates.push(created);
   for (const e of publicationEntriesOf(seller.id)) dates.push(e.date);
-  for (const e of publicationPausesOf(seller.id)) dates.push(e.date);
+  /* Pausa NÃO estende o início para trás (correção 2026-12-29):
+   * pausar retroativamente um feriado anterior ao cadastro do
+   * vendedor puxava o início da contagem p/ a data da pausa e
+   * cobrava os dias úteis entre a pausa e o cadastro — o saldo
+   * subia em vez de recalcular p/ baixo. Lançamento atrasado
+   * estende (é número real daquele dia); pausa, não. */
   dates.sort();
   return dates[0] || todaySP();
 }
@@ -5398,27 +5403,69 @@ route('POST', '/api/publications', (req, res, body) => {
     },
   };
 });
+/* Pausa da meta (só gestor): um vendedor ou, com allSellers, toda a
+ * equipe ativa de uma vez (feriado — pedido do Flavio em
+ * 2026-12-29, depois de pausar o Natal vendedor por vendedor sem
+ * ver o recálculo). A resposta traz o saldo recalculado na hora
+ * p/ a tela mostrar o efeito; pausa anterior ao início da
+ * contagem daquele vendedor não gera nem tira saldo, e a
+ * mensagem diz isso em vez de fingir recálculo. */
 route('POST', '/api/publications/pause', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'], 'Só o gestor pausa a meta de publicações (folga, férias ou atestado).');
-  const seller = findOr404(db.sellers, str(body.sellerId), 'Vendedor');
   const date = str(body.date) || todaySP();
   if (!isDateStr(date)) throw bad('Data da pausa inválida.');
   if (date > addDays(todaySP(), 366)) throw bad('Pausa muito distante. Confira a data.');
   if (date < addDays(todaySP(), -366)) throw bad('Pausa muito antiga. Confira a data.');
+  const reason = capStr(body.reason, 200, 'Motivo da pausa') || 'Folga/férias/atestado';
   if (!Array.isArray(db.publicationPauses)) db.publicationPauses = [];
-  if (db.publicationPauses.some((x) => x.sellerId === seller.id && x.date === date)) {
-    throw new HttpError(409, 'Este dia já está pausado para este vendedor.');
+  const targets = body.allSellers === true
+    ? db.sellers.filter((s) => s.active !== false)
+    : [findOr404(db.sellers, str(body.sellerId), 'Vendedor')];
+  if (!targets.length) throw bad('Nenhum vendedor ativo para pausar.');
+  const today = todaySP();
+  const pauses = []; const results = []; let skipped = 0;
+  for (const seller of targets) {
+    if (db.publicationPauses.some((x) => x.sellerId === seller.id && x.date === date)) {
+      skipped += 1; continue;
+    }
+    const beforeStart = date < publicationStartDate(seller);
+    const pause = {
+      id: uid(), sellerId: seller.id, sellerName: seller.name, date, reason,
+      createdByUserId: user.id, createdByName: user.name, createdAt: nowIso(),
+    };
+    db.publicationPauses.push(pause);
+    pauses.push(pause);
+    const summary = publicationSummaryRow(seller, today);
+    results.push({
+      sellerId: seller.id, name: seller.name, beforeStart,
+      balance: summary.balance, todayGoal: summary.todayGoal,
+      nextGoal: summary.nextGoal,
+    });
   }
-  const pause = {
-    id: uid(), sellerId: seller.id, sellerName: seller.name, date,
-    reason: capStr(body.reason, 200, 'Motivo da pausa') || 'Folga/férias/atestado',
-    createdByUserId: user.id, createdByName: user.name, createdAt: nowIso(),
-  };
-  db.publicationPauses.push(pause);
+  if (!pauses.length) {
+    throw new HttpError(409, body.allSellers === true
+      ? 'Este dia já está pausado para todos os vendedores ativos.'
+      : 'Este dia já está pausado para este vendedor.');
+  }
   saveDb();
-  audit('publication.paused', user, { pauseId: pause.id, sellerId: seller.id, date });
-  return { status: 201, body: pause };
+  for (const pause of pauses) {
+    audit('publication.paused', user, { pauseId: pause.id, sellerId: pause.sellerId, date });
+  }
+  if (body.allSellers !== true) {
+    const r = results[0];
+    const message = r.beforeStart
+      ? `${r.name}: esse dia é anterior ao início da contagem dele, então não gerava saldo. Saldo devedor continua ${r.balance} · meta de hoje ${r.todayGoal}.`
+      : `Dia pausado para ${r.name}. Saldo devedor agora: ${r.balance} · meta de hoje: ${r.todayGoal}.`;
+    return { status: 201, body: { ...pauses[0], ...r, message } };
+  }
+  const message = `Dia pausado para ${pauses.length} vendedor(es)`
+    + (skipped ? ` (${skipped} já estava(m) pausado(s))` : '')
+    + '. Saldo de cada um recalculado na hora.';
+  return {
+    status: 201,
+    body: { pauses, pausedCount: pauses.length, skippedCount: skipped, results, message },
+  };
 });
 route('DELETE', '/api/publications/pause/:id', (req, res, body, params) => {
   const user = requireUser(req);
@@ -5429,7 +5476,16 @@ route('DELETE', '/api/publications/pause/:id', (req, res, body, params) => {
   audit('publication.pause_removed', user, {
     pauseId: pause.id, sellerId: pause.sellerId, date: pause.date,
   });
-  return { ok: true };
+  const seller = db.sellers.find((s) => s.id === pause.sellerId);
+  const summary = seller ? publicationSummaryRow(seller, todaySP()) : null;
+  return {
+    ok: true,
+    balance: summary ? summary.balance : null,
+    todayGoal: summary ? summary.todayGoal : null,
+    message: summary
+      ? `Pausa desfeita. Saldo devedor de ${seller.name} agora: ${summary.balance} · meta de hoje: ${summary.todayGoal}.`
+      : 'Pausa desfeita. Saldo recalculado.',
+  };
 });
 
 

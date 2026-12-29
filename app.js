@@ -3551,15 +3551,18 @@ function viewPublicacoes() {
         </div>`;
       }).join("")}</div>` : ""}
     </section>` : "";
+  const pauseSellerSel = S.pubPauseSeller === "__all__" ? "__all__"
+    : activeSellers.some((s) => s.id === S.pubPauseSeller)
+      ? S.pubPauseSeller : (activeSellers[0] && activeSellers[0].id);
   const pauseHtml = isGestor() && activeSellers.length ? `<section class="card" style="margin-top:16px">
-      <h3>Pausar meta (folga, férias ou atestado)</h3>
-      <p class="hint">Dia pausado não gera meta nova; o saldo que já existia continua e lançamento nesse dia abate o saldo. Sem pausa e sem justificativa, o dia acumula.</p>
+      <h3>Pausar meta (folga, férias, atestado ou feriado)</h3>
+      <p class="hint">Dia pausado não gera meta nova e o saldo recalcula na hora — a mensagem ao salvar mostra o saldo novo. Pode pausar dia que já passou (feriado esquecido) e, p/ feriado da loja inteira, escolha "Todos os vendedores ativos". Saldo de outros dias continua.</p>
       <form id="pub-pause-form" novalidate><div class="form-grid">
-        ${field("Vendedor", `<select id="pub-pause-seller" name="pub-pause-seller">${sellerOptions(
-          activeSellers.some((s) => s.id === S.pubPauseSeller) ? S.pubPauseSeller : activeSellers[0].id, "", true)}</select>`, { id: "pub-pause-seller" })}
+        ${field("Vendedor", `<select id="pub-pause-seller" name="pub-pause-seller"><option value="__all__" ${pauseSellerSel === "__all__" ? "selected" : ""}>Todos os vendedores ativos (feriado da equipe)</option>${sellerOptions(
+          pauseSellerSel === "__all__" ? "" : pauseSellerSel, "", true)}</select>`, { id: "pub-pause-seller" })}
         ${field("Data da pausa", `<input id="pub-pause-date" name="pub-pause-date" type="date" value="${esc(S.pubPauseDate || today)}">`, { id: "pub-pause-date" })}
-        ${field("Motivo", `<input id="pub-pause-reason" name="pub-pause-reason" placeholder="Ex.: folga, férias, atestado" value="${esc(pubPauseDrafts.get(pubDraftKey(
-          activeSellers.some((s) => s.id === S.pubPauseSeller) ? S.pubPauseSeller : activeSellers[0].id,
+        ${field("Motivo", `<input id="pub-pause-reason" name="pub-pause-reason" placeholder="Ex.: feriado, folga, férias, atestado" value="${esc(pubPauseDrafts.get(pubDraftKey(
+          pauseSellerSel,
           S.pubPauseDate || today)) || "")}">`, { id: "pub-pause-reason", full: true })}
       </div>
       <div class="pub-form-foot"><span></span><button type="submit" class="btn btn-royal">Pausar este dia</button></div>
@@ -8356,8 +8359,8 @@ function bindScreen() {
           confirmModal("Desfazer pausa",
             `Voltar a contar a meta diária de publicações de ${pause ? (pause.sellerName || sellerName(pause.sellerId)) : "este vendedor"} em ${pause ? fmtDate(pause.date) : "este dia"}? O saldo é recalculado na hora.`,
             "Desfazer pausa", async () => {
-              await del("/api/publications/pause/" + id);
-              toast("Pausa desfeita. Saldo recalculado.");
+              const r = await del("/api/publications/pause/" + id);
+              toast((r && r.message) || "Pausa desfeita. Saldo recalculado.");
             }, { destructive: true });
           break;
         }
@@ -8830,14 +8833,15 @@ function bindScreen() {
     S.pubPauseSeller = sellerId; S.pubPauseDate = date;
     capturePubPauseDraft(sellerId, date);
     try {
-      await post("/api/publications/pause", {
-        sellerId, date,
+      const r = await post("/api/publications/pause", {
+        ...(sellerId === "__all__" ? { allSellers: true } : { sellerId }),
+        date,
         reason: ($("#pub-pause-reason", pubPauseForm) || {}).value || ""
       });
       pubPauseDrafts.delete(pubDraftKey(sellerId, date));
-      S.pubDetailSeller = sellerId;
+      if (sellerId !== "__all__") S.pubDetailSeller = sellerId;
       await refresh(true);
-      toast("Dia pausado. A meta daquele dia não acumula.");
+      toast(r.message || "Dia pausado. A meta daquele dia não acumula.");
     } catch (e) {
       if (e && e.status === 401) { endLocalSession(); return; }
       if (errBox) errBox.innerHTML = formErrorHtml(e);

@@ -3765,6 +3765,23 @@ function trainItemHtml(id, title, body, done, locked, extra) {
     <p class="hint">${esc(body)}</p>${locked ? `<p class="hint">Conclua a etapa anterior pra liberar esta.</p>` : (extra || "")}
   </div>`;
 }
+/* Catálogo numerado de treinamentos (2026-12-28): novos treinamentos
+ * entram nesta lista e aparecem numerados na abertura da aba. */
+const TRAIN_CATALOG = [
+  { id: "vendas", icon: "🦅", title: "Treinamento de Vendas", desc: "Método SS etapa por etapa: bem primeiro, crédito antes da casa, antecipação de compra e fechamento na baia.", total: () => TRAIN_VENDAS.length + " etapas com quiz", progress: (done) => Object.keys(done).filter((k) => k.startsWith("vendas-")).length + "/" + TRAIN_VENDAS.length },
+  { id: "oratoria", icon: "🎤", title: "Oratória", desc: "Básico, intermediário e avançado, com prática falada e videoaulas de postura, gestos e movimentação.", total: () => TRAIN_ORATORIA.length + " etapas + " + TRAIN_VIDEOS.length + " videoaulas", progress: (done) => Object.keys(done).filter((k) => k.startsWith("oratoria-")).length + "/" + TRAIN_ORATORIA.length + " · vídeos " + Object.keys(done).filter((k) => k.startsWith("video-")).length + "/" + TRAIN_VIDEOS.length },
+];
+function trainCatalogHtml(done, locked) {
+  return `<div class="train-catalog">` + TRAIN_CATALOG.map((t, i) => `
+    <button class="train-card" data-action="train-open" data-track="${t.id}" ${locked ? "disabled" : ""}>
+      <span class="train-num">${i + 1}</span>
+      <span class="train-card-body"><strong>${t.icon} ${esc(t.title)}</strong>
+      <small>${esc(t.desc)}</small>
+      <small>${esc(t.total())}${done ? " · progresso " + esc(t.progress(done)) : ""}</small></span>
+      <span class="train-card-go">${locked ? "🔒" : "Abrir ›"}</span>
+    </button>`).join("") + `</div>
+    <p class="hint">Novos treinamentos entram nesta lista numerada conforme a gestão adicionar.</p>`;
+}
 function viewTreinamentos() {
   ensureTraining();
   const data = S.trainData;
@@ -3779,7 +3796,7 @@ function viewTreinamentos() {
       <p>Você já vendeu <strong>${fmtMoney(data.currentTotal)}</strong> neste ciclo (só venda aprovada conta).
       Faltam <strong>${fmtMoney(data.missing)}</strong>. Bora vender, águia! 🦅</p>
       <div class="train-bar"><span style="width:${pctDone}%"></span></div>
-      <p class="hint">${pctDone}% da meta do bônus</p></section>`;
+      <p class="hint">${pctDone}% da meta do bônus</p>${trainCatalogHtml(null, true)}</section>`;
   }
   const done = trainDoneMap(data);
   const celebrate = data.unlock && !data.unlock.celebratedAt && !data.unlock.gestor
@@ -3829,20 +3846,25 @@ function viewTreinamentos() {
       <span>Vendas ${s.vendas}/10 · Oratória ${s.oratoria}/18 · Vídeos ${s.videos}/11${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
       <button class="btn btn-ghost btn-sm" data-action="train-unlock" data-seller="${esc(s.sellerId)}" data-unlocked="${s.unlocked && s.manual ? "0" : "1"}">${s.unlocked && s.manual ? "Retirar liberação manual" : "Liberar manualmente"}</button>
     </div>`).join("") || "<p class='hint'>Nenhum vendedor cadastrado.</p>"}</div></section>` : "";
-  return celebrate + `<section class="card train-hero">
+  const hero = `<section class="card train-hero">
     <h3>🎓 Treinamentos — bônus de quem bate a meta</h3>
-    <p>Olá, <strong>${esc(data.name)}</strong>! Seu progresso: Vendas <strong>${count("vendas-", 10)}</strong> ·
-    Oratória <strong>${count("oratoria-", 18)}</strong> · Vídeos <strong>${count("video-", 11)}</strong></p>
+    <p>Olá, <strong>${esc(data.name)}</strong>! Escolha um treinamento da lista:</p>
+    ${trainCatalogHtml(done, false)}
     <p>${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")} ${certBtn("oratoria", "Oratória", 18, "oratoria-")}</p>
     <h4>🔥 Desafio do dia</h4><p>${esc(TRAIN_DESAFIOS[desafioIdx])}</p>
     ${done[desafioId] ? `<p class="hint">✅ Desafio de hoje feito. Amanhã tem tema novo!</p>`
       : `<textarea id="practice-${desafioId}" rows="3" placeholder="Sua fala do desafio…" style="width:100%"></textarea>
          <button class="btn btn-gold btn-sm" data-action="train-practice" data-item="${desafioId}">Concluir desafio do dia</button>`}
-  </section>
-  <section class="card" style="margin-top:16px"><h3>🦅 Treinamento de Vendas</h3>${vendas}</section>
-  <section class="card" style="margin-top:16px"><h3>🎤 Oratória — básico, intermediário e avançado</h3>${oratoria}</section>
-  <section class="card" style="margin-top:16px"><h3>📺 Videoaulas de postura, gestos e movimentação</h3>${videos}</section>
-  ${gestor}`;
+  </section>`;
+  const back = `<p><button class="btn btn-ghost btn-sm" data-action="train-open" data-track="">‹ Todos os treinamentos</button></p>`;
+  if (S.trainOpen === "vendas")
+    return celebrate + back + `<section class="card"><h3>1. 🦅 Treinamento de Vendas</h3>
+      <p class="hint">Progresso ${count("vendas-", 10)} · ${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")}</p>${vendas}</section>`;
+  if (S.trainOpen === "oratoria")
+    return celebrate + back + `<section class="card"><h3>2. 🎤 Oratória — básico, intermediário e avançado</h3>
+      <p class="hint">Progresso ${count("oratoria-", 18)} · ${certBtn("oratoria", "Oratória", 18, "oratoria-")}</p>${oratoria}</section>
+      <section class="card" style="margin-top:16px"><h3>📺 Videoaulas de postura, gestos e movimentação</h3>${videos}</section>`;
+  return celebrate + hero + gestor;
 }
 
 function viewGraficos() {
@@ -7880,6 +7902,7 @@ function bindScreen() {
           toast(on ? "Som de comemoração ligado: aplausos e fogos ao fechar venda." : "Som de comemoração desligado.");
           break;
         }
+        case "train-open": { S.trainOpen = el.dataset.track || null; renderApp(); break; }
         case "train-celebrate": {
           await api("/api/training/celebrate", { method: "POST", body: {} });
           S.trainData = null; renderApp(); break;

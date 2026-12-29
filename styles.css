@@ -4239,3 +4239,10 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .train-locked{opacity:.55}.train-opt{display:block;margin:6px 0}
 .train-row{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid rgba(127,127,127,.25);flex-wrap:wrap}
 .train-row small{display:block;opacity:.75}
+.train-catalog{display:grid;gap:12px;margin:14px 0}
+.train-card{display:flex;gap:14px;align-items:center;text-align:left;width:100%;padding:16px;border-radius:14px;border:1px solid rgba(212,175,55,.55);background:linear-gradient(160deg,rgba(212,175,55,.12),transparent);color:inherit;cursor:pointer;font:inherit}
+.train-card:hover:not(:disabled){border-color:#d4af37}
+.train-card:disabled{opacity:.65;cursor:default}
+.train-num{flex:0 0 auto;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;background:linear-gradient(160deg,#f2cf5c,#a87f1d);color:#07122e}
+.train-card-body{flex:1;display:grid;gap:3px}.train-card-body small{opacity:.8}
+.train-card-go{font-weight:700;color:#c9a227;white-space:nowrap}

@@ -3356,8 +3356,9 @@ function rouletteStageHtml(opts) {
       <div class="roulette-countdown" data-roulette-countdown hidden aria-hidden="true"></div>
       <div class="roulette-box" data-roulette-box hidden aria-hidden="true">
         <div class="roulette-box-glow"></div>
-        <div class="roulette-box-lid"></div>
+        <div class="roulette-box-prize"><span>🏆</span></div>
         <div class="roulette-box-body"><span>?</span></div>
+        <div class="roulette-box-lid"><span class="roulette-box-bow"><i></i></span></div>
       </div>
     </div>
     ${tv ? "" : `<button type="button" class="btn btn-gold roulette-stage-spin"

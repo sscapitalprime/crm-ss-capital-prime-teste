@@ -2901,7 +2901,7 @@ function publicationsPayload(user, month) {
  * conteúdo. Nome vem do login (sellerId do usuário), sem escolha. */
 const TRAINING_ITEM_IDS = new Set([
   ...Array.from({ length: 10 }, (_, i) => `vendas-${String(i + 1).padStart(2, '0')}`),
-  ...Array.from({ length: 18 }, (_, i) => `oratoria-${String(i + 1).padStart(2, '0')}`),
+  ...Array.from({ length: 19 }, (_, i) => `oratoria-${String(i + 1).padStart(2, '0')}`),
   ...Array.from({ length: 11 }, (_, i) => `video-${String(i + 1).padStart(2, '0')}`),
 ]);
 const trainingGoal = () => (Number(db.settings.trainingGoal) > 0

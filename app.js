@@ -4707,7 +4707,11 @@ const TRAIN_ORATORIA = [
   ["Avançado", "Improviso sob pressão", "Tema sorteado, 30 segundos pra pensar, 2 minutos falando sem travar."],
   ["Avançado", "Emoção com verdade", "Fé e gratidão na fala, do seu jeito, sem decorar. Conte de onde você veio."],
   ["Avançado", "Dominar a câmera", "Vídeo de bom dia no carro: olhar na lente, versículo, ideia central, chamada pra ação em 60 segundos."],
-  ["Avançado", "Prova final: palestra de 5 minutos", "Palestra completa: abertura forte, história, 3 pontos, fechamento que fica na cabeça."],
+  /* Etapa nova (2026-12-30, pedido do Flavio): entra antes da prova
+     final na ordem de estudo, mas com id estável oratoria-19 para não
+     deslocar os ids oratoria-01..18 nem invalidar progresso existente. */
+  ["Avançado", "Negociar e se posicionar", "Defenda o preço e a condição sem recuar e sem nervosismo: ouça a objeção inteira sem interromper, responda com calma e firmeza voltando pro bem e pra antecipação de compra, faça a proposta e sustente o silêncio depois dela — quem fala primeiro, cede. Sem prometer contemplação nem data. Prova falada: o cliente diz 'tá caro, vou pensar'; responda em voz alta ouvindo, posicionando e fechando com dois horários pra reunião na baia.", "oratoria-19"],
+  ["Avançado", "Prova final: palestra de 5 minutos", "Palestra completa: abertura forte, história, 3 pontos, fechamento que fica na cabeça.", "oratoria-18"],
 ];
 const TRAIN_VIDEOS = [
   "Erros de linguagem corporal", "Postura de confiança ao falar em público",
@@ -4738,7 +4742,7 @@ function trainItemHtml(id, title, body, done, locked, extra) {
  * entram nesta lista e aparecem numerados na abertura da aba. */
 const TRAIN_CATALOG = [
   { id: "vendas", icon: "🦅", title: "Treinamento de Vendas", desc: "Método SS etapa por etapa: bem primeiro, crédito antes da casa, antecipação de compra e fechamento na baia.", total: () => TRAIN_VENDAS.length + " etapas com quiz + simulação de clientes", progress: (done) => Object.keys(done).filter((k) => k.startsWith("vendas-")).length + "/" + TRAIN_VENDAS.length },
-  { id: "oratoria", icon: "🎤", title: "Oratória", desc: "Básico, intermediário e avançado, com prática falada e videoaulas de postura, gestos e movimentação.", total: () => TRAIN_ORATORIA.length + " etapas + " + TRAIN_VIDEOS.length + " videoaulas", progress: (done) => Object.keys(done).filter((k) => k.startsWith("oratoria-")).length + "/" + TRAIN_ORATORIA.length + " · vídeos " + Object.keys(done).filter((k) => k.startsWith("video-")).length + "/" + TRAIN_VIDEOS.length },
+  { id: "oratoria", icon: "🎤", title: "Oratória", desc: "Básico, intermediário e avançado, com prática falada, negociação e posicionamento, e videoaulas de postura, gestos e movimentação.", total: () => TRAIN_ORATORIA.length + " etapas + " + TRAIN_VIDEOS.length + " videoaulas", progress: (done) => Object.keys(done).filter((k) => k.startsWith("oratoria-")).length + "/" + TRAIN_ORATORIA.length + " · vídeos " + Object.keys(done).filter((k) => k.startsWith("video-")).length + "/" + TRAIN_VIDEOS.length },
 ];
 function trainCatalogHtml(done, locked) {
   return `<div class="train-catalog">` + TRAIN_CATALOG.map((t, i) => `
@@ -4836,9 +4840,10 @@ function viewTreinamentos() {
       + `<button class="btn btn-gold btn-sm" data-action="train-quiz" data-item="${id}" data-correct="${certaPos}">Responder e concluir etapa</button>`;
     return trainItemHtml(id, (i + 1) + ". " + v[0], v[1], done[id], !prev, done[id] ? "" : quiz);
   }).join("");
+  const oratoriaId = (o, i) => o[3] || "oratoria-" + String(i + 1).padStart(2, "0");
   const oratoria = TRAIN_ORATORIA.map((o, i) => {
-    const id = "oratoria-" + String(i + 1).padStart(2, "0");
-    const prev = i === 0 || done["oratoria-" + String(i).padStart(2, "0")];
+    const id = oratoriaId(o, i);
+    const prev = i === 0 || done[oratoriaId(TRAIN_ORATORIA[i - 1], i - 1)];
     const practice = `<textarea id="practice-${id}" rows="3" placeholder="Escreva ou dite sua fala aqui (mínimo 40 caracteres)…" style="width:100%"></textarea>
       <button class="btn btn-ghost btn-sm" data-action="train-mic" data-item="${id}">🎙️ Ditar por áudio</button>
       <button class="btn btn-gold btn-sm" data-action="train-practice" data-item="${id}">Concluir prática</button>`;
@@ -4865,14 +4870,14 @@ function viewTreinamentos() {
     <button class="btn btn-gold btn-sm" data-action="train-goal-save">Salvar meta</button></p>
     <div class="train-table">${data.sellers.map((s) => `<div class="train-row">
       <span><strong>${esc(s.name)}</strong><small>${s.unlocked ? "Liberado" + (s.cycle ? " · ciclo " + esc(s.cycle) : "") + (s.manual ? " (manual)" : "") : "Travado · vendeu " + fmtMoney(s.currentTotal) + " no ciclo"}</small></span>
-      <span>Vendas ${s.vendas}/10 · Simulações ${s.sims || 0}${s.simAvg != null ? " (média " + String(s.simAvg).replace(".", ",") + ")" : ""} · Oratória ${s.oratoria}/18 · Vídeos ${s.videos}/11${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
+      <span>Vendas ${s.vendas}/10 · Simulações ${s.sims || 0}${s.simAvg != null ? " (média " + String(s.simAvg).replace(".", ",") + ")" : ""} · Oratória ${s.oratoria}/${TRAIN_ORATORIA.length} · Vídeos ${s.videos}/11${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
       <button class="btn btn-ghost btn-sm" data-action="train-unlock" data-seller="${esc(s.sellerId)}" data-unlocked="${s.unlocked && s.manual ? "0" : "1"}">${s.unlocked && s.manual ? "Retirar liberação manual" : "Liberar manualmente"}</button>
     </div>`).join("") || "<p class='hint'>Nenhum vendedor cadastrado.</p>"}</div></section>` : "";
   const hero = `<section class="card train-hero">
     <h3>🎓 Treinamentos — bônus de quem bate a meta</h3>
     <p>Olá, <strong>${esc(data.name)}</strong>! Escolha um treinamento da lista:</p>
     ${trainCatalogHtml(done, false)}
-    <p>${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")} ${certBtn("oratoria", "Oratória", 18, "oratoria-")}</p>
+    <p>${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")} ${certBtn("oratoria", "Oratória", TRAIN_ORATORIA.length, "oratoria-")}</p>
     <h4>🔥 Desafio do dia</h4><p>${esc(TRAIN_DESAFIOS[desafioIdx])}</p>
     ${done[desafioId] ? `<p class="hint">✅ Desafio de hoje feito. Amanhã tem tema novo!</p>`
       : `<textarea id="practice-${desafioId}" rows="3" placeholder="Sua fala do desafio…" style="width:100%"></textarea>
@@ -4889,7 +4894,7 @@ function viewTreinamentos() {
   }
   if (S.trainOpen === "oratoria")
     return celebrate + back + `<section class="card"><h3>2. 🎤 Oratória — básico, intermediário e avançado</h3>
-      <p class="hint">Progresso ${count("oratoria-", 18)} · ${certBtn("oratoria", "Oratória", 18, "oratoria-")}</p>${oratoria}</section>
+      <p class="hint">Progresso ${count("oratoria-", TRAIN_ORATORIA.length)} · ${certBtn("oratoria", "Oratória", TRAIN_ORATORIA.length, "oratoria-")}</p>${oratoria}</section>
       <section class="card" style="margin-top:16px"><h3>📺 Videoaulas de postura, gestos e movimentação</h3>${videos}</section>`;
   return celebrate + hero + gestor;
 }

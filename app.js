@@ -5353,7 +5353,7 @@ function surveyFormModal(survey, presetLeadId) {
     `<option value="${esc(l.id)}" ${l.id === (s.leadId || presetLeadId) ? "selected" : ""}>${esc(l.name)}</option>`).join("");
   const root = openModal(survey ? "Editar levantamento" : "Levantamento de necessidade",
     "Pergunte com calma e registre tudo: é isso que vira proposta certeira.",
-    `<form id="survey-form" novalidate><div class="form-grid">
+    `<form id="survey-form" novalidate><div class="form-grid survey-form-grid">
       ${field("Lead vinculado", selectIn("sf-lead", leadOpts), { id: "sf-lead" })}
       ${field("Vendedor", selectIn("sf-seller", sellerOptions(s.sellerId || S.user.sellerId || "", "Selecione o vendedor", true)), { id: "sf-seller" })}
       <div class="form-section">1 · O que o cliente quer</div>

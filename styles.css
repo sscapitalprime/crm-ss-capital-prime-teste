@@ -418,6 +418,10 @@ a{color:var(--royal)}
 
 /* ---------- Formulários ---------- */
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px}
+/* Levantamento de necessidade: uma pergunta embaixo da outra, na ordem
+   (pedido do Flavio, 2026-12-29 — lado a lado confundia). Coluna única
+   com largura confortável de leitura/preenchimento, centrada no modal. */
+.form-grid.survey-form-grid{grid-template-columns:minmax(0,1fr);max-width:640px;margin-inline:auto}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .field.full{grid-column:1/-1}
 .field label{font-weight:700;font-size:14px}

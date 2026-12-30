@@ -4494,6 +4494,36 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 /* Aparelho fraco / movimento reduzido: decoração calma, giro igual.
    NUNCA encurtar os 20 segundos por causa destas preferências. */
 .roulette-lite .roulette-particles,.roulette-lite .roulette-beams{display:none}
+/* Modo leve da TV (Flavio, 2026-12-30, 2ª rodada: "ainda está
+   engasgando muito, está travando muito" na TCL da loja): na TV a
+   cerimônia é enxuta de verdade — sem feixes/partículas no DOM,
+   disco rasterizado girando como imagem, LEDs estáticos sem
+   sombra, sem sombras/filtros/text-shadow competindo com o giro.
+   Caixa, laço, prêmio pulando, sons e 20 s seguem iguais;
+   notebook mantém o palco completo. */
+.roulette-disc-img{display:block;width:100%;height:100%}
+.roulette-tv{background:linear-gradient(165deg,#12295e 0%,#0a1c44 55%,#040b21 100%);box-shadow:none}
+.roulette-tv .roulette-beams,.roulette-tv .roulette-particles{display:none}
+.roulette-tv .roulette-rim{background:#c9a227;box-shadow:none}
+.roulette-tv .roulette-disc{box-shadow:none;overflow:visible}
+.roulette-tv .roulette-led{animation:none;opacity:.9;box-shadow:none}
+.roulette-tv.is-countdown .roulette-led,.roulette-tv.is-spinning .roulette-led{opacity:.5}
+.roulette-tv .roulette-pointer{filter:none}
+.roulette-tv.is-spinning .roulette-pointer{animation:none}
+.roulette-tv .roulette-hub,.roulette-tv .roulette-plaque{box-shadow:none}
+.roulette-tv .roulette-title-wrap h3,.roulette-tv .roulette-status{text-shadow:none}
+.roulette-tv .roulette-countdown{text-shadow:0 4px 18px rgba(0,0,0,.7)}
+.roulette-tv .roulette-slice.is-dim{filter:none}
+.roulette-tv .roulette-slice.is-winner{filter:none;animation:none}
+.roulette-tv .roulette-box-glow{animation:none}
+.roulette-tv .roulette-box-body,.roulette-tv .roulette-box-lid,
+.roulette-tv .roulette-box-prize,.roulette-tv .roulette-reveal{box-shadow:none}
+/* Atrás da TV e no cabeçalho dela, nada anima disputando CPU com
+   a cerimônia: CRM oculto congela, logo sem varredura de luz e
+   AO VIVO sem pulso enquanto a roleta está na tela. */
+body.tv-open #app *,body.tv-open #app *::before,body.tv-open #app *::after{animation-play-state:paused!important}
+.tv-mode.tv-slide-roleta .logo-shine-copy{animation:none}
+.tv-mode.tv-slide-roleta .tv-live-dot{animation:none}
 @media (prefers-reduced-motion:reduce){
   .roulette-beams span,.roulette-particle,.roulette-countdown,
   .roulette-box,.roulette-box-bow,.roulette-stage.is-spinning .roulette-pointer{animation:none}

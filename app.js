@@ -839,7 +839,13 @@ const CELEBRATION_FX = {
   bigMs: 12000,
   colors: ["#d4af37", "#f2cf5c", "#ffe9a8", "#ffffff", "#2f6bff", "#1faa55", "#ff5a76", "#b07fe8"]
 };
-function celebrationFxPlan(big, width) {
+function celebrationFxPlan(big, width, lite) {
+  /* Modo leve da TV (Flavio, 2026-12-30, 2ª rodada: "ainda está
+     engasgando muito"): na smart TV modesta a festa da revelação
+     é curta e enxuta — poucos confetes/fagulhas, DPR 1 — p/ a
+     caixa abrir lisa. Notebook/celular seguem com a festa cheia. */
+  if (lite) return { durationMs: 4200, maxConfetti: 64, maxSparks: 110,
+    rocketEveryMs: 1100, dprCap: 1, lite: true };
   const mobile = Number(width) > 0 && Number(width) < 640;
   return {
     durationMs: big ? CELEBRATION_FX.bigMs : CELEBRATION_FX.saleMs,
@@ -851,10 +857,10 @@ function celebrationFxPlan(big, width) {
 }
 /* [celebration-fx:end] */
 let stopActiveCelebrationFx = null;
-function celebrate(big) {
+function celebrate(big, opts) {
   if (stopActiveCelebrationFx) stopActiveCelebrationFx();
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {};
-  const plan = celebrationFxPlan(big, window.innerWidth);
+  const plan = celebrationFxPlan(big, window.innerWidth, !!(opts && opts.lite));
   const canvas = document.createElement("canvas");
   canvas.className = "celebration-fx";
   canvas.setAttribute("aria-hidden", "true");
@@ -887,7 +893,7 @@ function celebrate(big) {
   }
   function explode(r) {
     const style = Math.random();
-    const count = Math.round(rand(46, big ? 86 : 68));
+    const count = Math.round(plan.lite ? rand(22, 36) : rand(46, big ? 86 : 68));
     const baseSpeed = rand(150, big ? 300 : 250);
     for (let i = 0; i < count && sparks.length < plan.maxSparks; i++) {
       const angle = (i / count) * Math.PI * 2 + rand(-0.05, 0.05);
@@ -917,7 +923,7 @@ function celebrate(big) {
     });
   }
   /* Chuva inicial já presente na abertura do cartão. */
-  const initial = Math.round(plan.maxConfetti * 0.55);
+  const initial = Math.round(plan.maxConfetti * (plan.lite ? 0.35 : 0.55));
   for (let i = 0; i < initial; i++) spawnConfetti(true);
   launchRocket(); setTimeout(() => { if (!stopped) launchRocket(); }, 260);
 
@@ -929,12 +935,12 @@ function celebrate(big) {
     const dt = dtMs / 1000;
     const raining = elapsed < plan.durationMs - 2200;
     if (raining) {
-      confettiAcc += dt * (big ? 46 : 34);
+      confettiAcc += dt * (plan.lite ? 13 : big ? 46 : 34);
       while (confettiAcc >= 1) { confettiAcc -= 1; spawnConfetti(false); }
     }
     if (elapsed >= nextRocket && elapsed < plan.durationMs - 1800) {
       launchRocket();
-      if (big && Math.random() < 0.42) launchRocket(); /* salva dupla na festa grande */
+      if (big && !plan.lite && Math.random() < 0.42) launchRocket(); /* salva dupla na festa grande */
       nextRocket = elapsed + plan.rocketEveryMs * rand(0.72, 1.3);
     }
     ctx.clearRect(0, 0, W, H);
@@ -3036,6 +3042,7 @@ let rouletteSpin = null;      /* giro atual sincronizado */
 let rouletteOffset = 0;       /* serverNow - Date.now() */
 let rouletteRaf = 0;
 let roulettePollTimer = null;
+let rouletteFrameStats = null; /* custo por quadro do giro (diagnóstico) */
 let rouletteHoldUntil = 0;    /* TV segura a tela da roleta até aqui (giro) */
 let rouletteManagerActiveUntil = 0; /* gestor usando a roleta até aqui (servidor) */
 let rouletteFx = { spinId: "", beeped: {}, vinheta: false, fanfare: false,
@@ -3087,6 +3094,12 @@ function applyRouletteState(data, manager) {
       fanfare: false, confetti: false, lastClickAt: 0, lastSlice: -1,
       lastDrumAt: 0 };
     rouletteHoldUntil = spin.revealAt + 12000;
+    /* Confete/fogos de venda ou da revelação anterior não disputam
+       a tela com a contagem e o giro (vídeo do Flavio, 2026-12-30:
+       festa caindo por cima do disco girando na TV). */
+    if (stopActiveCelebrationFx) stopActiveCelebrationFx();
+    rouletteFrameStats = { frames: 0, longFrames: 0, maxGapMs: 0, lastAt: 0 };
+    window.rouletteFrameStats = rouletteFrameStats;
     if (tvMode && rouletteNow() < rouletteHoldUntil) tvShowRoulette();
   } else if (spin && rouletteSpin && spin.id === rouletteSpin.id) {
     /* Mesma rodada: só completa o prêmio quando a revelação chega. */
@@ -3369,7 +3382,7 @@ function rouletteSlicePath(cx, cy, r, a0, a1) {
   return `M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} `
     + `A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
 }
-function rouletteWheelSvg(sliceCount, uidPrefix) {
+function rouletteWheelSvg(sliceCount, uidPrefix, standalone) {
   const n = Math.max(4, Math.min(16, Number(sliceCount) || 8));
   const seg = (Math.PI * 2) / n;
   const cx = 200, cy = 200, r = 186;
@@ -3405,7 +3418,9 @@ function rouletteWheelSvg(sliceCount, uidPrefix) {
     const firstLineY = lines.length > 1 ? -4 - lineHeight : -6;
     const textLines = lines.map((line, li) =>
       `<text y="${(firstLineY + li * lineHeight).toFixed(1)}" text-anchor="middle" `
-      + `class="roulette-suspense" font-size="${fontSize.toFixed(1)}">${esc(line)}</text>`).join("");
+      + `class="roulette-suspense" font-size="${fontSize.toFixed(1)}" `
+      + `fill="#fff" font-weight="800" font-family="Arial,sans-serif" `
+      + `style="paint-order:stroke;stroke:rgba(4,11,33,.72);stroke-width:3.4px">${esc(line)}</text>`).join("");
     slices += `<path class="roulette-slice" data-slice="${i}" `
       + `d="${rouletteSlicePath(cx, cy, r, i * seg, (i + 1) * seg)}" `
       + `fill="url(#${uidPrefix}-g${i})" stroke="rgba(255,233,168,.85)" stroke-width="2"/>`
@@ -3415,7 +3430,8 @@ function rouletteWheelSvg(sliceCount, uidPrefix) {
       + `<rect x="-13" y="-4" width="26" height="20" rx="3" fill="rgba(7,18,46,.72)" stroke="#ffe9a8" stroke-width="1.6"/>`
       + `<rect x="-15" y="-11" width="30" height="8" rx="3" fill="rgba(7,18,46,.85)" stroke="#ffe9a8" stroke-width="1.6"/>`
       + `<rect x="-2.4" y="-11" width="4.8" height="27" fill="#f2cf5c"/>`
-      + `<text y="4" text-anchor="middle" class="roulette-q">?</text></g></g>`;
+      + `<text y="4" text-anchor="middle" class="roulette-q" fill="#ffe9a8" `
+      + `font-size="15" font-weight="900" font-family="Arial,sans-serif">?</text></g></g>`;
   }
   let pins = "";
   for (let i = 0; i < n; i++) {
@@ -3424,10 +3440,28 @@ function rouletteWheelSvg(sliceCount, uidPrefix) {
       + `cy="${(cy - (r - 4) * Math.cos(a)).toFixed(1)}" r="4.4" `
       + `fill="#ffe9a8" stroke="#8a6d1c" stroke-width="1.4"/>`;
   }
-  return `<svg class="roulette-svg" viewBox="0 0 400 400" aria-hidden="true">`
+  return `<svg class="roulette-svg" viewBox="0 0 400 400" aria-hidden="true"`
+    + (standalone ? ` xmlns="http://www.w3.org/2000/svg" width="900" height="900"` : "") + `>`
     + `<defs>${defs}</defs>${slices}${pins}`
     + `<circle cx="200" cy="200" r="186" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="10"/>`
     + `</svg>`;
+}
+/* Disco rasterizado p/ a TV (2ª rodada de fluidez, 2026-12-30):
+   girar o SVG complexo (degradês + textos) fazia a smart TV
+   repintar o disco inteiro a cada quadro. Na TV o disco vira uma
+   imagem única (mesmo desenho, fatias/caixinhas/nomes legíveis) e
+   só a imagem gira como textura; quando para, volta o SVG p/
+   acender a fatia vencedora. Notebook segue com o SVG direto. */
+const rouletteWheelImgCache = {};
+function rouletteWheelImg(sliceCount) {
+  const n = Math.max(4, Math.min(16, Number(sliceCount) || 8));
+  if (!rouletteWheelImgCache[n]) {
+    const svg = rouletteWheelSvg(n, "roulette", true);
+    rouletteWheelImgCache[n] = `<img class="roulette-disc-img" alt="" `
+      + `draggable="false" src="data:image/svg+xml;charset=utf-8,`
+      + `${encodeURIComponent(svg)}">`;
+  }
+  return rouletteWheelImgCache[n];
 }
 let rouletteUidSeq = 0;
 function rouletteStageHtml(opts) {
@@ -3454,8 +3488,8 @@ function rouletteStageHtml(opts) {
     || (navigator.deviceMemory && navigator.deviceMemory <= 2);
   return `<section class="roulette-stage${tv ? " roulette-tv" : ""}${weak ? " roulette-lite" : ""}" `
     + `data-roulette-root aria-label="Roleta de premiação — caixa misteriosa">
-    <div class="roulette-beams" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-    <div class="roulette-particles" aria-hidden="true">${particles}</div>
+    ${tv ? "" : `<div class="roulette-beams" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <div class="roulette-particles" aria-hidden="true">${particles}</div>`}
     <header class="roulette-head">
       ${tv ? "" : brandLogoHtml("roulette-logo", { static: true })}
       <div class="roulette-title-wrap">
@@ -3472,7 +3506,7 @@ function rouletteStageHtml(opts) {
       <div class="roulette-pointer" aria-hidden="true"><span></span></div>
       <div class="roulette-rim" aria-hidden="true"></div>
       <div class="roulette-leds" aria-hidden="true">${leds}</div>
-      <div class="roulette-disc" data-roulette-disc>${rouletteWheelSvg(n, uidPrefix)}</div>
+      <div class="roulette-disc" data-roulette-disc data-disc-count="${n}">${tv ? rouletteWheelImg(n) : rouletteWheelSvg(n, uidPrefix)}</div>
       <div class="roulette-hub" aria-hidden="true"><strong>SS</strong><small>Capital Prime</small></div>
       <div class="roulette-countdown" data-roulette-countdown hidden aria-hidden="true"></div>
       <div class="roulette-box" data-roulette-box hidden aria-hidden="true">
@@ -3600,6 +3634,10 @@ function rouletteDomRefs() {
     prize: $("[data-roulette-prize]", root),
     revealName: $("[data-roulette-reveal-name]", root),
     slices: $$(".roulette-slice", root),
+    tv: root.classList.contains("roulette-tv"),
+    raster: !!$(".roulette-disc-img", root),
+    discCount: Number(($("[data-roulette-disc]", root) || {}).dataset
+      && $("[data-roulette-disc]", root).dataset.discCount) || 0,
     state: "", angle: null,
   }));
   rouletteDomCache = { roots, editor: $("[data-roulette-editor]"),
@@ -3628,6 +3666,12 @@ function syncRouletteDom() {
           slice.classList.remove("is-winner", "is-dim"));
         rouletteSetHidden(refs.box, true);
         rouletteSetHidden(refs.reveal, true);
+      }
+      if (refs.disc && refs.tv && !refs.raster) {
+        refs.disc.innerHTML = rouletteWheelImg(rouletteSliceCount());
+        refs.slices = [];
+        refs.raster = true;
+        refs.discCount = rouletteSliceCount();
       }
       if (refs.disc && refs.angle !== 0) {
         refs.angle = 0;
@@ -3658,10 +3702,16 @@ function syncRouletteDom() {
     if (refs.disc) {
       /* Se a quantidade de fatias da tela difere do giro (config
          mudou), redesenha o disco uma vez p/ parar no lugar certo. */
-      if (refs.slices.length !== spin.sliceCount) {
-        refs.disc.innerHTML = rouletteWheelSvg(spin.sliceCount,
-          "roulette" + (++rouletteUidSeq));
+      /* Na TV, contagem e giro giram a imagem rasterizada; ao
+         parar, o SVG volta uma vez p/ acender a fatia vencedora. */
+      const wantRaster = refs.tv && remaining > 0;
+      if (refs.discCount !== spin.sliceCount || refs.raster !== wantRaster) {
+        refs.disc.innerHTML = wantRaster
+          ? rouletteWheelImg(spin.sliceCount)
+          : rouletteWheelSvg(spin.sliceCount, "roulette" + (++rouletteUidSeq));
         refs.slices = $$(".roulette-slice", refs.root);
+        refs.raster = wantRaster;
+        refs.discCount = spin.sliceCount;
         refs.state = "";
       }
       const shown = angle + settle;
@@ -3795,7 +3845,19 @@ function rouletteSoundFrame(elapsed, remaining, angle) {
       fx.fanfare = true;
       rouletteCrowdStop();
       rouletteFanfare();
-      if (!fx.confetti) { fx.confetti = true; celebrate(true); }
+      if (!fx.confetti) {
+        fx.confetti = true;
+        if (tvMode) {
+          /* TV: confete só depois que a caixa abre, curto e leve,
+             sem travar o prêmio pulando de dentro. */
+          const spinId = spin.id;
+          setTimeout(() => {
+            if (rouletteSpin && rouletteSpin.id === spinId
+                && rouletteNow() >= rouletteSpin.revealAt)
+              celebrate(true, { lite: true });
+          }, 750);
+        } else celebrate(true);
+      }
       /* Prêmio ainda não chegou (TV): busca já p/ caixa não abrir vazia. */
       if (!spin.prize) fetchRoulettePublic();
       if (isGestor()) {
@@ -3809,6 +3871,17 @@ function startRouletteAnimator() {
   if (rouletteRaf) return;
   const frame = () => {
     rouletteRaf = 0;
+    if (rouletteFrameStats) {
+      const t = performance.now();
+      if (rouletteFrameStats.lastAt) {
+        const gap = t - rouletteFrameStats.lastAt;
+        rouletteFrameStats.frames++;
+        if (gap > 34) rouletteFrameStats.longFrames++;
+        if (gap > rouletteFrameStats.maxGapMs)
+          rouletteFrameStats.maxGapMs = Math.round(gap);
+      }
+      rouletteFrameStats.lastAt = t;
+    }
     if (!rouletteSpin) return;
     const now = rouletteNow();
     const elapsed = now - rouletteSpin.startedAt;

@@ -90,7 +90,7 @@ const TABS = [
 const TAB_SUB = {
   painel: "O resultado do mês em um só lugar: meta, Corrida da Meta, indicadores de produção, funil e retornos.",
   gamificacao: "Ranking de vendedores e equipes pelo valor aprovado, mais agendamentos, visitas e conversão.",
-  premiacao: "Destaques do mês, do trimestre e do ano — só os gestores veem. Só venda aprovada conta; o prêmio quem define é a gestão.",
+  premiacao: "Roleta de premiação ao vivo na TV e destaques do mês, do trimestre e do ano — só os gestores veem. Só venda aprovada conta; o prêmio quem define é a gestão.",
   graficos: "Indicadores de produção, leads por semana, produção por mês e resultado por vendedor, equipe e segmento.",
   leads: "Todos os clientes e interessados, da captação ao fechamento — com o histórico de atividades de cada um.",
   retornos: "Central de lembretes de retorno: quem precisa de contato e quando.",
@@ -769,7 +769,23 @@ function unlockCelebrationSound() {
    chegar com aplausos; sem gesto, o navegador bloqueia autoplay e a
    festa aparece só visual (cartão + fogos), como deve ser. */
 document.addEventListener("pointerdown", unlockCelebrationSound, { passive: true });
-document.addEventListener("input", (e) => { if (e.target && e.target.id === "sim-text") { const c = document.getElementById("sim-count"); if (c) c.textContent = e.target.value.length; } });
+document.addEventListener("input", (e) => {
+  if (e.target && e.target.id === "sim-text") {
+    const c = document.getElementById("sim-count");
+    if (c) c.textContent = e.target.value.length;
+  }
+  if (e.target && e.target.id === "roulette-spinner") {
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "" };
+    rouletteDraft.spinnerName = e.target.value;
+    $$("[data-roulette-spinner]").forEach((el) => {
+      el.textContent = e.target.value.trim() || "Quem vai girar?";
+    });
+  }
+  if (e.target && e.target.dataset && e.target.dataset.roulettePrize != null) {
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "" };
+    rouletteDraft.prizes[Number(e.target.dataset.roulettePrize)] = e.target.value;
+  }
+});
 document.addEventListener("keydown", unlockCelebrationSound);
 function playCelebrationSound(kind, remote, raceSound) {
   if (!celebrationSoundOn()) return;
@@ -1362,6 +1378,15 @@ function connectLive() {
       if (liveSeq == null && Number.isInteger(data.seq)) liveSeq = data.seq;
     } catch (e) { /* hello inválido: segue conectado */ }
   });
+  source.addEventListener("roulette", (ev) => {
+    let data = null;
+    try { data = JSON.parse(ev.data); } catch (e) { return; }
+    if (!data || !S.user) return;
+    applyRouletteState(data, false);
+    if (S.tab === "premiacao" && isGestor() && !rouletteSpinning()) {
+      rouletteManager = null; ensureRouletteManager();
+    }
+  });
   source.addEventListener("celebration", (ev) => {
     let data = null;
     try { data = JSON.parse(ev.data); } catch (e) { return; }
@@ -1440,6 +1465,10 @@ function endLocalSession() {
   S.pubPeriod = "dia"; S.pubDetailSeller = ""; S.pubFormSeller = "";
   S.premPeriodo = "mes"; S.premRef = todaySP().slice(0, 7);
   S.premData = null; S.premKey = ""; S.premError = "";
+  rouletteManager = null; roulettePublic = null; rouletteDraft = null;
+  rouletteSpin = null; rouletteHoldUntil = 0;
+  stopRouletteTvPoll(); rouletteHumStop(); rouletteCrowdStop();
+  if (rouletteRaf) { cancelAnimationFrame(rouletteRaf); rouletteRaf = 0; }
   S.pubFormDate = todaySP(); S.pubPauseSeller = ""; S.pubPauseDate = todaySP();
   commissionDrafts.clear(); reviewDrafts.clear();
   pubDrafts.clear(); pubPauseDrafts.clear(); repasseDrafts.clear();
@@ -2230,6 +2259,7 @@ function renderApp() {
     if (monthEl) monthEl.textContent = monthLabel(S.month);
     screenEl.innerHTML = renderScreen();
     bindScreen();
+    syncRouletteDom();
     if (tvMode) renderTvSlide();
     if (S.tab !== "bordero") scheduleBorderoPrefetch();
     const activeTabFast = $(".tab.active");
@@ -2261,7 +2291,7 @@ function renderApp() {
       <div class="session-actions">
         <button class="btn btn-ghost btn-sm" data-action="change-my-photo">${userPhoto(u) ? "Trocar foto" : "Adicionar foto"}</button>
         ${userPhoto(u) ? `<button class="btn btn-ghost btn-sm" data-action="remove-my-photo">Remover foto</button>` : ""}
-        <button class="btn btn-ghost btn-sm" data-action="enter-tv" title="Tela cheia para a TV da sala: dashboard, Top 3, Corrida da Meta e Ranking de Publicações alternando sozinhos">📺 Modo TV</button>
+        <button class="btn btn-ghost btn-sm" data-action="enter-tv" title="Tela cheia para a TV da sala: dashboard, Top 3, Corrida da Meta, Ranking de Publicações e Roleta ao vivo alternando sozinhos">📺 Modo TV</button>
         <button class="btn btn-ghost btn-sm" data-action="change-password">Minha senha</button>
         <button class="btn btn-gold btn-sm" data-action="logout">Sair</button>
         <input id="my-photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Escolher sua foto">
@@ -2288,6 +2318,7 @@ function renderApp() {
     </div>
   </div>`;
   bindScreen();
+  syncRouletteDom();
   if (tvMode) renderTvSlide(); /* dados novos (festa ao vivo) refletem na TV */
   preloadCelebrationSounds(); /* logado: deixa aplausos/fogos prontos p/ comemorar */
   if (S.tab !== "bordero") scheduleBorderoPrefetch();
@@ -2940,11 +2971,680 @@ function tvPublicationsHtml() {
   </section>`;
 }
 
+
+/* ============================================================
+   ROLETA DE PREMIAÇÃO — caixa misteriosa (pedido do Flavio,
+   2026-12-29). Mora na aba Premiação (só gestor) e como tela da
+   TV depois do Ranking de Publicações. O gestor gira no notebook
+   e a TV mostra o MESMO giro ao vivo: o servidor sorteia antes,
+   manda início/duração/índice da fatia (SSE + consulta) e cada
+   tela anima sincronizada pelo relógio do servidor. Nenhuma fatia
+   mostra premiação — só caixinha com "?" e nome de suspense; o
+   prêmio secreto só sai quando a caixa abre, no fim do giro.
+   Giro de 20 segundos cravados em qualquer aparelho: o ajuste
+   "reduzir movimento" acalma a decoração, NUNCA encurta o giro
+   (bug que o Flavio pegou na prévia fora do CRM).
+   ============================================================ */
+/* [roulette-math:start] */
+const ROULETTE_DURATION_MS = 20000;
+const ROULETTE_TURNS = 22;
+const ROULETTE_SUSPENSE = ["Caixa Misteriosa", "Prêmio Misterioso",
+  "O Que Será?", "Surpresa da SS", "Caixa Surpresa", "Prêmio Secreto",
+  "Mistério", "Revelação"];
+function rouletteFinalAngle(sliceCount, prizeIndex, landingOffset) {
+  const n = Math.max(4, Math.min(16, Number(sliceCount) || 8));
+  const seg = 360 / n;
+  const idx = Math.max(0, Math.min(n - 1, Number(prizeIndex) || 0));
+  const off = Math.max(-0.32, Math.min(0.32, Number(landingOffset) || 0));
+  /* Fatias desenhadas a partir do topo, no sentido horário; o
+     ponteiro fica no topo. A rotação final alinha o centro da
+     fatia sorteada (com folga do encaixe) exatamente no ponteiro. */
+  return ROULETTE_TURNS * 360 - ((idx + 0.5 + off) * seg);
+}
+function rouletteAngleAt(elapsedMs, sliceCount, prizeIndex, landingOffset) {
+  const finalAngle = rouletteFinalAngle(sliceCount, prizeIndex, landingOffset);
+  const p = Math.max(0, Math.min(1, (Number(elapsedMs) || 0) / ROULETTE_DURATION_MS));
+  /* Sai extremamente rápido e desacelera gradual: nos últimos
+     segundos rasteja prêmio por prêmio até encaixar. */
+  const eased = 1 - Math.pow(1 - p, 2.6);
+  return finalAngle * eased;
+}
+/* [roulette-math:end] */
+const ROULETTE_COLORS = [
+  ["#f6dd8a", "#c9a227"], ["#5b8cff", "#1d4396"], ["#3ddc97", "#0e7a4d"],
+  ["#ff7a93", "#b3123f"], ["#c39bff", "#6d28b8"], ["#5ee7ff", "#0e7490"],
+  ["#ffb35c", "#b45309"], ["#ff8ae2", "#a21caf"],
+];
+let rouletteManager = null;   /* estado do gestor (com prêmios secretos) */
+let roulettePublic = null;    /* estado público da TV (sem segredos) */
+let rouletteDraft = null;     /* edição do gestor, sobrevive a re-render */
+let rouletteSpin = null;      /* giro atual sincronizado */
+let rouletteOffset = 0;       /* serverNow - Date.now() */
+let rouletteRaf = 0;
+let roulettePollTimer = null;
+let rouletteHoldUntil = 0;    /* TV segura a tela da roleta até aqui */
+let rouletteFx = { spinId: "", beeped: {}, vinheta: false, fanfare: false,
+  confetti: false, lastClickAt: 0, lastSlice: -1, lastDrumAt: 0 };
+const rouletteNow = () => Date.now() + rouletteOffset;
+function rouletteSliceCount() {
+  if (rouletteSpin) return rouletteSpin.sliceCount;
+  if (rouletteDraft) return rouletteDraft.prizes.length;
+  if (rouletteManager) return rouletteManager.sliceCount;
+  if (roulettePublic) return roulettePublic.sliceCount;
+  return 8;
+}
+function rouletteSpinnerName() {
+  if (rouletteSpin && rouletteSpin.spinnerName) return rouletteSpin.spinnerName;
+  if (rouletteDraft && rouletteDraft.spinnerName) return rouletteDraft.spinnerName;
+  if (rouletteManager && rouletteManager.spinnerName) return rouletteManager.spinnerName;
+  if (roulettePublic && roulettePublic.spinnerName) return roulettePublic.spinnerName;
+  return "";
+}
+function rouletteActive() {
+  return !!(rouletteSpin && rouletteNow() < rouletteSpin.revealAt + 12000);
+}
+function rouletteSpinning() {
+  return !!(rouletteSpin && rouletteNow() < rouletteSpin.revealAt);
+}
+function applyRouletteState(data, manager) {
+  if (!data) return;
+  if (Number.isFinite(data.serverNow)) rouletteOffset = data.serverNow - Date.now();
+  if (manager) {
+    rouletteManager = data;
+    if (!rouletteDraft) {
+      rouletteDraft = { prizes: (data.prizes || []).slice(),
+        spinnerName: data.spinnerName || "" };
+    }
+  } else roulettePublic = data;
+  const spin = data.spin || null;
+  if (spin && (!rouletteSpin || rouletteSpin.id !== spin.id)) {
+    rouletteSpin = spin;
+    rouletteFx = { spinId: spin.id, beeped: {}, vinheta: false,
+      fanfare: false, confetti: false, lastClickAt: 0, lastSlice: -1,
+      lastDrumAt: 0 };
+    rouletteHoldUntil = spin.revealAt + 12000;
+    if (tvMode && rouletteNow() < rouletteHoldUntil) tvShowRoulette();
+  } else if (spin && rouletteSpin && spin.id === rouletteSpin.id) {
+    /* Mesma rodada: só completa o prêmio quando a revelação chega. */
+    if (spin.prize) rouletteSpin.prize = spin.prize;
+  }
+  startRouletteAnimator();
+  syncRouletteDom();
+}
+let rouletteManagerLoading = false;
+function ensureRouletteManager() {
+  if (!isGestor() || rouletteManager || rouletteManagerLoading) return;
+  rouletteManagerLoading = true;
+  const generation = sessionGeneration;
+  api("/api/roulette").then((data) => {
+    if (generation !== sessionGeneration || !S.user) return;
+    applyRouletteState(data, true);
+    if (S.tab === "premiacao") renderApp();
+  }).catch(() => { /* aba segue com os destaques; roleta tenta de novo ao reabrir */ })
+    .finally(() => { rouletteManagerLoading = false; });
+}
+function fetchRoulettePublic() {
+  if (!S.user) return Promise.resolve();
+  const generation = sessionGeneration;
+  return api("/api/roulette/tv").then((data) => {
+    if (generation !== sessionGeneration || !S.user) return;
+    const before = roulettePublic
+      ? roulettePublic.sliceCount + "|" + roulettePublic.spinnerName : "";
+    applyRouletteState(data, false);
+    const after = data.sliceCount + "|" + data.spinnerName;
+    if (tvMode && TV_SLIDES[tvSlide].id === "roleta" && before !== after
+      && !rouletteSpinning()) renderTvSlide();
+  }).catch(() => { /* sem rede por um instante: próximo ciclo tenta */ });
+}
+/* ---------- Som da festa (sintetizado, sem arquivo) ---------- */
+let rouletteAudioCtx = null;
+let rouletteHum = null;
+let rouletteCrowd = null;
+function rouletteAudio() {
+  if (!celebrationSoundOn()) return null;
+  try {
+    if (!rouletteAudioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      rouletteAudioCtx = new AC();
+    }
+    if (rouletteAudioCtx.state === "suspended") rouletteAudioCtx.resume();
+    return rouletteAudioCtx;
+  } catch (e) { return null; }
+}
+function rouletteTone(freq, at, dur, type, vol) {
+  const ctx = rouletteAudio();
+  if (!ctx) return;
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type || "sine";
+    osc.frequency.setValueAtTime(freq, at);
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(vol || 0.16, at + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(at); osc.stop(at + dur + 0.05);
+  } catch (e) { /* sem áudio: festa segue visual */ }
+}
+function rouletteNoise(at, dur, vol, filterFreq) {
+  const ctx = rouletteAudio();
+  if (!ctx) return;
+  try {
+    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = filterFreq || 1800;
+    filter.Q.value = 0.7;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(vol || 0.12, at);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+    src.start(at);
+  } catch (e) { /* idem */ }
+}
+function rouletteVinheta() {
+  const ctx = rouletteAudio();
+  if (!ctx) return;
+  const t = ctx.currentTime + 0.02;
+  [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+    rouletteTone(f, t + i * 0.13, 0.34, "triangle", 0.15));
+  rouletteNoise(t + 0.5, 0.35, 0.05, 5200);
+}
+function rouletteFanfare() {
+  const ctx = rouletteAudio();
+  if (!ctx) return;
+  const t = ctx.currentTime + 0.02;
+  [523.25, 523.25, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+    rouletteTone(f, t + i * 0.16, i === 5 ? 0.9 : 0.22, "sawtooth", 0.07));
+  [261.63, 329.63, 392, 523.25].forEach((f) =>
+    rouletteTone(f, t + 0.82, 0.95, "triangle", 0.11));
+  for (let i = 0; i < 26; i++) {
+    rouletteNoise(t + Math.random() * 1.5, 0.09, 0.09, 1400 + Math.random() * 1600);
+  }
+  rouletteNoise(t, 0.5, 0.16, 4200); /* prato */
+}
+function rouletteHumStart() {
+  const ctx = rouletteAudio();
+  if (!ctx || rouletteHum) return;
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.value = 90;
+    gain.gain.value = 0.0001;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass"; filter.frequency.value = 420;
+    osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+    osc.start();
+    rouletteHum = { osc, gain };
+  } catch (e) { rouletteHum = null; }
+}
+function rouletteHumUpdate(speedDegPerSec) {
+  if (!rouletteHum || !rouletteAudioCtx) return;
+  const t = rouletteAudioCtx.currentTime;
+  const level = Math.min(0.05, Math.max(0.004, speedDegPerSec / 22000));
+  rouletteHum.gain.gain.setTargetAtTime(level, t, 0.08);
+  rouletteHum.osc.frequency.setTargetAtTime(
+    55 + Math.min(160, speedDegPerSec / 6), t, 0.08);
+}
+function rouletteHumStop() {
+  if (!rouletteHum) return;
+  try {
+    const t = rouletteAudioCtx.currentTime;
+    rouletteHum.gain.gain.setTargetAtTime(0.0001, t, 0.05);
+    rouletteHum.osc.stop(t + 0.3);
+  } catch (e) { /* já parou */ }
+  rouletteHum = null;
+}
+function rouletteCrowdStart() {
+  const ctx = rouletteAudio();
+  if (!ctx || rouletteCrowd) return;
+  try {
+    const len = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      last = last * 0.94 + (Math.random() * 2 - 1) * 0.06;
+      data[i] = last * 3.2;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer; src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass"; filter.frequency.value = 900; filter.Q.value = 0.45;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+    src.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+    src.start();
+    rouletteCrowd = { src, gain };
+  } catch (e) { rouletteCrowd = null; }
+}
+function rouletteCrowdUpdate(level) {
+  if (!rouletteCrowd || !rouletteAudioCtx) return;
+  rouletteCrowd.gain.gain.setTargetAtTime(
+    Math.max(0.0001, Math.min(0.14, level)), rouletteAudioCtx.currentTime, 0.25);
+}
+function rouletteCrowdStop() {
+  if (!rouletteCrowd) return;
+  try {
+    const t = rouletteAudioCtx.currentTime;
+    rouletteCrowd.gain.gain.setTargetAtTime(0.0001, t, 0.12);
+    rouletteCrowd.src.stop(t + 0.6);
+  } catch (e) { /* já parou */ }
+  rouletteCrowd = null;
+}
+function rouletteTestSound() {
+  rouletteVinheta();
+  const ctx = rouletteAudio();
+  if (ctx) setTimeout(rouletteFanfare, 750);
+}
+/* ---------- Desenho da roleta ---------- */
+function rouletteSlicePath(cx, cy, r, a0, a1) {
+  const p = (a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+  const [x0, y0] = p(a0);
+  const [x1, y1] = p(a1);
+  const large = (a1 - a0) > Math.PI ? 1 : 0;
+  return `M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} `
+    + `A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
+}
+function rouletteWheelSvg(sliceCount, uidPrefix) {
+  const n = Math.max(4, Math.min(16, Number(sliceCount) || 8));
+  const seg = (Math.PI * 2) / n;
+  const cx = 200, cy = 200, r = 186;
+  let defs = "";
+  let slices = "";
+  for (let i = 0; i < n; i++) {
+    const [light, dark] = ROULETTE_COLORS[i % ROULETTE_COLORS.length];
+    defs += `<radialGradient id="${uidPrefix}-g${i}" cx="50%" cy="50%" r="65%">`
+      + `<stop offset="0%" stop-color="${light}"/>`
+      + `<stop offset="62%" stop-color="${dark}"/>`
+      + `<stop offset="100%" stop-color="#07122e" stop-opacity=".55"/></radialGradient>`;
+    const mid = (i + 0.5) * seg;
+    const labelR = r * 0.68;
+    const lx = cx + labelR * Math.sin(mid);
+    const ly = cy - labelR * Math.cos(mid);
+    const deg = (mid * 180) / Math.PI;
+    const suspense = ROULETTE_SUSPENSE[i % ROULETTE_SUSPENSE.length];
+    const fontSize = n > 12 ? 12.5 : n > 9 ? 14 : 15.5;
+    slices += `<path class="roulette-slice" data-slice="${i}" `
+      + `d="${rouletteSlicePath(cx, cy, r, i * seg, (i + 1) * seg)}" `
+      + `fill="url(#${uidPrefix}-g${i})" stroke="rgba(255,233,168,.85)" stroke-width="2"/>`
+      + `<g transform="translate(${lx.toFixed(1)} ${ly.toFixed(1)}) rotate(${deg.toFixed(1)})">`
+      + `<g class="roulette-gift" transform="translate(0 -26)">`
+      + `<rect x="-13" y="-4" width="26" height="20" rx="3" fill="rgba(7,18,46,.72)" stroke="#ffe9a8" stroke-width="1.6"/>`
+      + `<rect x="-15" y="-11" width="30" height="8" rx="3" fill="rgba(7,18,46,.85)" stroke="#ffe9a8" stroke-width="1.6"/>`
+      + `<rect x="-2.4" y="-11" width="4.8" height="27" fill="#f2cf5c"/>`
+      + `<text y="4" text-anchor="middle" class="roulette-q">?</text></g>`
+      + `<text y="22" text-anchor="middle" class="roulette-suspense" `
+      + `font-size="${fontSize}">${esc(suspense)}</text></g>`;
+  }
+  let pins = "";
+  for (let i = 0; i < n; i++) {
+    const a = i * seg;
+    pins += `<circle cx="${(cx + (r - 4) * Math.sin(a)).toFixed(1)}" `
+      + `cy="${(cy - (r - 4) * Math.cos(a)).toFixed(1)}" r="4.4" `
+      + `fill="#ffe9a8" stroke="#8a6d1c" stroke-width="1.4"/>`;
+  }
+  return `<svg class="roulette-svg" viewBox="0 0 400 400" aria-hidden="true">`
+    + `<defs>${defs}</defs>${slices}${pins}`
+    + `<circle cx="200" cy="200" r="186" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="10"/>`
+    + `</svg>`;
+}
+let rouletteUidSeq = 0;
+function rouletteStageHtml(opts) {
+  const tv = !!(opts && opts.tv);
+  const n = rouletteSliceCount();
+  const name = rouletteSpinnerName();
+  const uidPrefix = "roulette" + (++rouletteUidSeq);
+  const leds = Array.from({ length: 32 }, (_, i) => {
+    const a = (i / 32) * Math.PI * 2;
+    const x = 50 + 49.2 * Math.sin(a);
+    const y = 50 - 49.2 * Math.cos(a);
+    return `<span class="roulette-led led-${i % 4}" `
+      + `style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%;animation-delay:${(i * 0.09).toFixed(2)}s"></span>`;
+  }).join("");
+  const particles = Array.from({ length: 14 }, (_, i) =>
+    `<span class="roulette-particle" style="left:${(6 + (i * 67) % 88)}%;`
+    + `animation-delay:${(i * 0.7).toFixed(1)}s;animation-duration:${(7 + (i % 5))}s"></span>`).join("");
+  const weak = (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2)
+    || (navigator.deviceMemory && navigator.deviceMemory <= 2);
+  return `<section class="roulette-stage${tv ? " roulette-tv" : ""}${weak ? " roulette-lite" : ""}" `
+    + `data-roulette-root aria-label="Roleta de premiação — caixa misteriosa">
+    <div class="roulette-beams" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <div class="roulette-particles" aria-hidden="true">${particles}</div>
+    <header class="roulette-head">
+      ${tv ? "" : brandLogoHtml("roulette-logo", { static: true })}
+      <div class="roulette-title-wrap">
+        <p class="roulette-kicker">🎁 Caixa misteriosa · premiação ao vivo</p>
+        <h3>Roleta de Premiação</h3>
+      </div>
+      <div class="roulette-plaque">
+        <span>🏆 Melhor vendedor do ciclo</span>
+        <strong data-roulette-spinner>${esc(name || "Quem vai girar?")}</strong>
+        <small>Meta do ciclo · R$ 350 mil</small>
+      </div>
+    </header>
+    <div class="roulette-wheel-zone">
+      <div class="roulette-pointer" aria-hidden="true"><span></span></div>
+      <div class="roulette-rim" aria-hidden="true"></div>
+      <div class="roulette-leds" aria-hidden="true">${leds}</div>
+      <div class="roulette-disc" data-roulette-disc>${rouletteWheelSvg(n, uidPrefix)}</div>
+      <div class="roulette-hub" aria-hidden="true"><strong>SS</strong><small>Capital Prime</small></div>
+      <div class="roulette-countdown" data-roulette-countdown hidden aria-hidden="true"></div>
+      <div class="roulette-box" data-roulette-box hidden aria-hidden="true">
+        <div class="roulette-box-glow"></div>
+        <div class="roulette-box-lid"></div>
+        <div class="roulette-box-body"><span>?</span></div>
+      </div>
+    </div>
+    ${tv ? "" : `<button type="button" class="btn btn-gold roulette-stage-spin"
+      data-action="roulette-spin" data-roulette-spin-btn>🎡 GIRAR ROLETA</button>`}
+    <p class="roulette-status" data-roulette-status role="status">
+      ${rouletteSpinning() ? "A roleta está girando…" : "Prêmios escondidos nas caixas misteriosas. Quem bate a meta gira!"}
+    </p>
+    <div class="roulette-reveal" data-roulette-reveal hidden role="alertdialog" aria-label="Prêmio revelado">
+      <p class="roulette-reveal-kicker">🎉 Parabéns! Você conseguiu:</p>
+      <strong data-roulette-prize></strong>
+      <small data-roulette-reveal-name></small>
+      ${tv ? "" : `<button type="button" class="btn btn-gold" data-action="roulette-spin">Girar novamente</button>`}
+    </div>
+  </section>`;
+}
+function rouletteEditorHtml() {
+  if (!rouletteManager) {
+    return `<section class="card" style="margin-top:16px">
+      <p class="hint" role="status">Carregando os prêmios secretos da roleta…</p></section>`;
+  }
+  const draft = rouletteDraft || { prizes: [], spinnerName: "" };
+  const busy = rouletteSpinning();
+  const sellers = (D() && D().sellers || []).filter((s) => s.active !== false);
+  return `<section class="card roulette-editor" data-roulette-editor
+      style="margin-top:16px" ${busy ? "hidden" : ""}>
+    <h3>🎁 Prêmios secretos da caixa misteriosa <span class="badge badge-gold">Só gestores</span></h3>
+    <p class="hint">A equipe não vê estes nomes: na roleta só aparecem caixinhas com “?”.
+      O prêmio só sai quando a caixa abre, no fim do giro de 20 segundos — aqui e ao vivo na TV da sala.</p>
+    <label class="field"><span>Quem vai girar (melhor vendedor do ciclo)</span>
+      <input type="text" id="roulette-spinner" list="roulette-sellers" maxlength="80"
+        value="${esc(draft.spinnerName)}" placeholder="Nome de quem bateu R$ 350 mil" ${busy ? "disabled" : ""}>
+      <datalist id="roulette-sellers">${sellers.map((s) =>
+        `<option value="${esc(s.name)}"></option>`).join("")}</datalist>
+    </label>
+    <div class="roulette-prize-list">
+      ${draft.prizes.map((prize, i) => `<div class="roulette-prize-row">
+        <span class="roulette-prize-num">${i + 1}</span>
+        <input type="text" data-roulette-prize="${i}" maxlength="80"
+          value="${esc(prize)}" aria-label="Prêmio secreto ${i + 1}" ${busy ? "disabled" : ""}>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="roulette-remove-prize"
+          data-index="${i}" ${busy || draft.prizes.length <= 4 ? "disabled" : ""}
+          aria-label="Remover prêmio ${i + 1}">✕</button>
+      </div>`).join("")}
+    </div>
+    <div class="roulette-editor-actions">
+      <button type="button" class="btn btn-ghost btn-sm" data-action="roulette-add-prize"
+        ${busy || draft.prizes.length >= 16 ? "disabled" : ""}>+ Fatia (${draft.prizes.length}/16)</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-action="roulette-save" ${busy ? "disabled" : ""}>Salvar prêmios</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-action="roulette-test-sound">🔊 Testar som da festa</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-action="roulette-toggle-sound"
+        aria-pressed="${celebrationSoundOn()}">${celebrationSoundOn() ? "Som ligado" : "Som desligado"}</button>
+      <button type="button" class="btn btn-gold roulette-spin-btn" data-action="roulette-spin"
+        data-roulette-spin-btn ${busy ? "disabled" : ""}>🎡 GIRAR ROLETA</button>
+    </div>
+    <p class="hint">Ao girar aqui no notebook, a TV da sala pula sozinha para a tela
+      “Roleta ao vivo” e mostra o mesmo giro, com contagem 3-2-1 e o mesmo prêmio.</p>
+    ${rouletteHistoryHtml()}
+  </section>`;
+}
+function rouletteHistoryHtml() {
+  const rows = (rouletteManager && rouletteManager.history) || [];
+  if (!rows.length) return "";
+  return `<h4 style="margin:18px 0 8px">Últimos giros</h4>
+    <div class="prem-rows">${rows.map((h) => `<div class="prem-row">
+      <span class="prem-pos">🎁</span>
+      <span class="prem-who"><strong>${esc(h.spinnerName || "Sem nome")}</strong>
+        <small>${esc(new Date(h.startedAt).toLocaleString("pt-BR"))} · giro do gestor ${esc(h.byName || "")}</small></span>
+      <strong class="prem-total">${h.prize ? esc(h.prize) : "Caixa fechada…"}</strong>
+    </div>`).join("")}</div>`;
+}
+/* ---------- Animação sincronizada ---------- */
+function roulettePhaseText(remainingMs) {
+  if (remainingMs > 15000) return "Girando! A galera torcendo…";
+  if (remainingMs > 9000) return "Segura a torcida: em qual caixa vai cair?";
+  if (remainingMs > 5500) return "Vai diminuindo… prêmio por prêmio…";
+  if (remainingMs > 0) return "Reta final! Vai cair um ou vai cair outro…";
+  return "Parou! A caixa misteriosa vai abrir…";
+}
+function syncRouletteDom() {
+  const roots = $$("[data-roulette-root]");
+  if (!roots.length) return;
+  const spin = rouletteSpin;
+  const now = rouletteNow();
+  const editor = $("[data-roulette-editor]");
+  if (editor) editor.hidden = rouletteSpinning();
+  if (!spin) {
+    roots.forEach((root) => {
+      root.classList.remove("is-countdown", "is-spinning", "is-final", "is-revealed");
+      const disc = $("[data-roulette-disc]", root);
+      if (disc) disc.style.transform = "rotate(0deg)";
+    });
+    return;
+  }
+  const elapsed = now - spin.startedAt;
+  const angle = rouletteAngleAt(elapsed, spin.sliceCount,
+    spin.prizeIndex, spin.landingOffset);
+  const settle = elapsed > ROULETTE_DURATION_MS
+    ? Math.sin(Math.min(1, (elapsed - ROULETTE_DURATION_MS) / 900) * Math.PI)
+      * 1.6 * Math.max(0, 1 - (elapsed - ROULETTE_DURATION_MS) / 900)
+    : 0;
+  const remaining = ROULETTE_DURATION_MS - elapsed;
+  const revealed = now >= spin.revealAt;
+  roots.forEach((root) => {
+    const disc = $("[data-roulette-disc]", root);
+    if (disc) {
+      /* Se a quantidade de fatias da tela difere do giro (config
+         mudou), redesenha o disco uma vez p/ parar no lugar certo. */
+      const drawn = disc.querySelectorAll(".roulette-slice").length;
+      if (drawn !== spin.sliceCount) {
+        disc.innerHTML = rouletteWheelSvg(spin.sliceCount,
+          "roulette" + (++rouletteUidSeq));
+      }
+      disc.style.transform = `rotate(${(angle + settle).toFixed(3)}deg)`;
+    }
+    const spinnerEl = $("[data-roulette-spinner]", root);
+    if (spinnerEl && spin.spinnerName) spinnerEl.textContent = spin.spinnerName;
+    root.classList.toggle("is-countdown", elapsed < 0);
+    root.classList.toggle("is-spinning", elapsed >= 0 && remaining > 0);
+    root.classList.toggle("is-final", remaining <= 5500 && remaining > 0);
+    root.classList.toggle("is-stopped", remaining <= 0 && !revealed);
+    root.classList.toggle("is-revealed", revealed);
+    const countdown = $("[data-roulette-countdown]", root);
+    if (countdown) {
+      if (elapsed < 0) {
+        countdown.hidden = false;
+        countdown.textContent = String(Math.min(3, Math.ceil(-elapsed / 1000)));
+      } else countdown.hidden = true;
+    }
+    const status = $("[data-roulette-status]", root);
+    if (status) {
+      status.textContent = elapsed < 0
+        ? "Preparem-se… a roleta vai girar ao vivo!"
+        : revealed ? "Caixa aberta! 🎉" : roulettePhaseText(remaining);
+    }
+    const box = $("[data-roulette-box]", root);
+    if (box) {
+      box.hidden = !(remaining <= 0);
+      box.classList.toggle("is-open", revealed);
+    }
+    const slices = $$(".roulette-slice", root);
+    slices.forEach((slice, i) => {
+      slice.classList.toggle("is-winner", remaining <= 0 && i === spin.prizeIndex);
+      slice.classList.toggle("is-dim", remaining <= 0 && i !== spin.prizeIndex);
+    });
+    const reveal = $("[data-roulette-reveal]", root);
+    if (reveal) {
+      reveal.hidden = !revealed;
+      if (revealed) {
+        const prizeEl = $("[data-roulette-prize]", root);
+        if (prizeEl) prizeEl.textContent = spin.prize || "Abrindo a caixa…";
+        const nameEl = $("[data-roulette-reveal-name]", root);
+        if (nameEl) nameEl.textContent = spin.spinnerName
+          ? `Parabéns, ${spin.spinnerName}! Melhor vendedor do ciclo 🏆` : "";
+      }
+    }
+  });
+  $$("[data-roulette-spin-btn]").forEach((btn) => {
+    if (elapsed < 0) { btn.disabled = true; btn.textContent = "🎡 Preparando…"; }
+    else if (remaining > 0) {
+      btn.disabled = true;
+      btn.textContent = `🎡 Girando… 0:${String(Math.ceil(remaining / 1000)).padStart(2, "0")}`;
+    } else if (!revealed) { btn.disabled = true; btn.textContent = "🎁 Abrindo a caixa…"; }
+    else { btn.disabled = false; btn.textContent = "🎡 GIRAR ROLETA"; }
+  });
+}
+function rouletteSoundFrame(elapsed, remaining, angle) {
+  const spin = rouletteSpin;
+  if (!spin || !celebrationSoundOn()) return;
+  const fx = rouletteFx;
+  if (elapsed < 0) {
+    if (!fx.vinheta) { fx.vinheta = true; rouletteVinheta(); }
+    const n = Math.min(3, Math.ceil(-elapsed / 1000));
+    if (!fx.beeped[n]) {
+      fx.beeped[n] = true;
+      const ctx = rouletteAudio();
+      if (ctx) rouletteTone(660, ctx.currentTime + 0.01, 0.16, "square", 0.08);
+    }
+    return;
+  }
+  if (!fx.beeped.go) {
+    fx.beeped.go = true;
+    if (elapsed < 1200) {
+      const ctx = rouletteAudio();
+      if (ctx) rouletteTone(990, ctx.currentTime + 0.01, 0.3, "square", 0.09);
+    }
+    rouletteHumStart();
+  }
+  if (remaining > 0) {
+    const p = Math.min(1, elapsed / ROULETTE_DURATION_MS);
+    const finalAngle = rouletteFinalAngle(spin.sliceCount,
+      spin.prizeIndex, spin.landingOffset);
+    const speed = finalAngle * 2.6 * Math.pow(1 - p, 1.6)
+      / (ROULETTE_DURATION_MS / 1000);
+    rouletteHumUpdate(speed);
+    const seg = 360 / spin.sliceCount;
+    const slice = Math.floor(angle / seg);
+    const nowMs = performance.now();
+    if (slice !== fx.lastSlice && nowMs - fx.lastClickAt > 45) {
+      fx.lastSlice = slice;
+      fx.lastClickAt = nowMs;
+      const ctx = rouletteAudio();
+      if (ctx) rouletteNoise(ctx.currentTime, 0.035,
+        Math.min(0.14, 0.04 + speed / 9000), 2600);
+    }
+    if (remaining <= 5500) {
+      rouletteCrowdStart();
+      rouletteCrowdUpdate(0.03 + (1 - remaining / 5500) * 0.09);
+      const drumEvery = 90 + (remaining / 5500) * 130;
+      if (nowMs - fx.lastDrumAt > drumEvery) {
+        fx.lastDrumAt = nowMs;
+        const ctx = rouletteAudio();
+        if (ctx) rouletteNoise(ctx.currentTime, 0.07, 0.13, 220);
+      }
+    }
+  } else {
+    rouletteHumStop();
+    if (!fx.fanfare && rouletteNow() >= spin.revealAt) {
+      fx.fanfare = true;
+      rouletteCrowdStop();
+      rouletteFanfare();
+      if (!fx.confetti) { fx.confetti = true; celebrate(true); }
+      /* Prêmio ainda não chegou (TV): busca já p/ caixa não abrir vazia. */
+      if (!spin.prize) fetchRoulettePublic();
+      if (isGestor()) {
+        rouletteManager = null;
+        ensureRouletteManager();
+      }
+    }
+  }
+}
+function startRouletteAnimator() {
+  if (rouletteRaf) return;
+  const frame = () => {
+    rouletteRaf = 0;
+    if (!rouletteSpin) return;
+    const now = rouletteNow();
+    const elapsed = now - rouletteSpin.startedAt;
+    const remaining = ROULETTE_DURATION_MS - elapsed;
+    const angle = rouletteAngleAt(elapsed, rouletteSpin.sliceCount,
+      rouletteSpin.prizeIndex, rouletteSpin.landingOffset);
+    syncRouletteDom();
+    rouletteSoundFrame(elapsed, remaining, angle);
+    if (now < rouletteSpin.revealAt + 1500) {
+      rouletteRaf = requestAnimationFrame(frame);
+    } else {
+      syncRouletteDom();
+      if (tvMode) tvArmRotation();
+    }
+  };
+  rouletteRaf = requestAnimationFrame(frame);
+}
+function tvShowRoulette() {
+  if (!tvMode) return;
+  const idx = TV_SLIDES.findIndex((s) => s.id === "roleta");
+  if (idx >= 0 && tvSlide !== idx) {
+    tvSlide = idx;
+    tvLastSlideHtml = null;
+    renderTvSlide();
+  }
+  if (rouletteSpin) rouletteHoldUntil = rouletteSpin.revealAt + 12000;
+  tvArmRotation();
+}
+function startRouletteTvPoll() {
+  stopRouletteTvPoll();
+  fetchRoulettePublic();
+  roulettePollTimer = setInterval(fetchRoulettePublic, 1500);
+}
+function stopRouletteTvPoll() {
+  if (roulettePollTimer) { clearInterval(roulettePollTimer); roulettePollTimer = null; }
+}
+async function rouletteSaveConfig() {
+  const draft = rouletteDraft || { prizes: [], spinnerName: "" };
+  const prizes = draft.prizes.map((x) => String(x || "").trim());
+  if (prizes.length < 4 || prizes.length > 16 || prizes.some((x) => !x)) {
+    toast("A roleta precisa de 4 a 16 prêmios secretos, todos preenchidos.", true);
+    return false;
+  }
+  const data = await put("/api/roulette/config",
+    { prizes, spinnerName: String(draft.spinnerName || "").trim() });
+  rouletteDraft = { prizes: data.prizes.slice(), spinnerName: data.spinnerName || "" };
+  applyRouletteState(data, true);
+  return true;
+}
+async function rouletteSpinNow() {
+  if (!isGestor() || rouletteSpinning()) return;
+  rouletteAudio(); /* clique destrava o som da festa */
+  unlockCelebrationSound();
+  if (!(await rouletteSaveConfig())) return;
+  const data = await post("/api/roulette/spin",
+    { spinnerName: String((rouletteDraft && rouletteDraft.spinnerName) || "").trim() });
+  applyRouletteState(data, true);
+  renderApp();
+  startRouletteAnimator();
+  toast("Roleta girando ao vivo — a TV da sala já pulou para a tela da roleta! 🎡");
+}
+
+
 /* ============================================================
    MODO TV — sala de reunião
    Tela cheia sem menu/barra, letras gigantes, alternando a cada
    15 s: Dashboard do Ciclo → Top 3 do Ciclo → Corrida da Meta
-   → Ranking de Publicações do ciclo.
+   → Ranking de Publicações do ciclo → Roleta ao vivo. Quando o
+   gestor gira a roleta na aba Premiação, a TV pula sozinha para
+   a tela da roleta e segura nela até a caixa abrir.
    Overlay fora do #app: a comemoração ao vivo (z-index maior)
    estoura por cima, com som se o aparelho já desbloqueou áudio.
    Dados atualizam sozinhos (festa ao vivo + recarga a cada 60 s
@@ -2956,7 +3656,8 @@ const TV_SLIDES = [
   { id: "dashboard", label: "Dashboard do Ciclo" },
   { id: "top3", label: "Top 3 do Ciclo" },
   { id: "corrida", label: "Corrida da Meta" },
-  { id: "publicacoes", label: "Ranking de Publicações" }
+  { id: "publicacoes", label: "Ranking de Publicações" },
+  { id: "roleta", label: "Roleta ao vivo" }
 ];
 const TV_ROTATE_MS = 15000;
 const TV_REFRESH_MS = 60000;
@@ -2982,6 +3683,7 @@ function tvSlideHtml() {
   if (id === "top3") return top3PosterHtml({ tv: true });
   if (id === "corrida") return corridaMetaHtml({ tv: true });
   if (id === "publicacoes") return tvPublicationsHtml();
+  if (id === "roleta") return rouletteStageHtml({ tv: true });
   return cineDashboardHtml({ tv: true });
 }
 function tvClockText() {
@@ -2998,6 +3700,10 @@ let tvLastSlideHtml = null;
 function renderTvSlide() {
   const rootEl = document.querySelector(".tv-mode");
   if (!rootEl) return;
+  /* Classe da tela atual: no Ranking de Publicações a logo do topo
+     sai (o nome já está no título da tela — pedido do Flavio
+     2026-12-29, foto do notebook com cabeçalho sobreposto). */
+  rootEl.className = `tv-mode tv-slide-${TV_SLIDES[tvSlide].id}`;
   const stage = rootEl.querySelector(".tv-stage");
   if (stage) {
     const html = tvSlideHtml();
@@ -3014,8 +3720,13 @@ function renderTvSlide() {
   if (date) date.textContent = tvDateText();
   const month = rootEl.querySelector(".tv-month");
   if (month) month.textContent = monthLabel(S.month);
+  syncRouletteDom();
 }
 function tvAdvance(step) {
+  /* Giro ao vivo: a TV não sai da tela da roleta até a caixa abrir. */
+  if (TV_SLIDES[tvSlide].id === "roleta" && rouletteNow() < rouletteHoldUntil) {
+    tvArmRotation(); return;
+  }
   tvSlide = step < 0
     ? (tvSlide - 1 + TV_SLIDES.length) % TV_SLIDES.length
     : tvNextSlideIndex(tvSlide, TV_SLIDES.length);
@@ -3025,11 +3736,15 @@ function tvAdvance(step) {
 function tvArmRotation() {
   if (tvRotateTimer) clearTimeout(tvRotateTimer);
   if (!tvMode) return;
+  const holdMs = TV_SLIDES[tvSlide].id === "roleta"
+    ? Math.max(0, rouletteHoldUntil - rouletteNow()) : 0;
   tvRotateTimer = setTimeout(() => {
     /* Festa na tela: segura o slide até a comemoração fechar. */
     if (document.querySelector(".celebration-overlay")) { tvArmRotation(); return; }
+    if (TV_SLIDES[tvSlide].id === "roleta"
+      && rouletteNow() < rouletteHoldUntil) { tvArmRotation(); return; }
     tvAdvance(1);
-  }, TV_ROTATE_MS);
+  }, holdMs > 0 ? Math.min(holdMs + 400, 45000) : TV_ROTATE_MS);
 }
 async function tvRefreshData() {
   if (!tvMode || !S.user) return;
@@ -3111,6 +3826,7 @@ async function enterTvMode() {
   const userId = S.user.id;
   try {
   unlockCelebrationSound(); /* clique de entrada destrava aplausos/fogos */
+  rouletteAudio(); /* e o som da festa da roleta */
   const previousMonth = S.month;
   S.month = todaySP().slice(0, 7); /* TV é resultado ao vivo do mês atual */
   try {
@@ -3164,12 +3880,18 @@ async function enterTvMode() {
   overlay.querySelector("[data-tv-prev]").addEventListener("click", () => tvAdvance(-1));
   overlay.querySelector("[data-tv-next]").addEventListener("click", () => tvAdvance(1));
   $$("[data-tv-slide]", overlay).forEach((dot) =>
-    dot.addEventListener("click", () => { tvSlide = Number(dot.dataset.tvSlide) || 0; renderTvSlide(); tvArmRotation(); }));
+    dot.addEventListener("click", () => {
+      if (TV_SLIDES[tvSlide].id === "roleta"
+        && rouletteNow() < rouletteHoldUntil) return;
+      tvSlide = Number(dot.dataset.tvSlide) || 0;
+      renderTvSlide(); tvArmRotation();
+    }));
   document.addEventListener("keydown", onTvKeydown, true);
   document.addEventListener("fullscreenchange", onTvFullscreenChange);
   document.addEventListener("visibilitychange", onTvVisibility);
   renderTvSlide();
   tvArmRotation();
+  startRouletteTvPoll(); /* giro do gestor aparece ao vivo aqui */
   tvRefreshTimer = setInterval(tvRefreshData, TV_REFRESH_MS);
   /* Relógio alinhado ao minuto: acorda logo após a virada, sem
      ficar até 20 s atrasado em relação à hora real. */
@@ -3215,6 +3937,7 @@ function exitTvMode() {
   if (tvRotateTimer) { clearTimeout(tvRotateTimer); tvRotateTimer = null; }
   if (tvRefreshTimer) { clearInterval(tvRefreshTimer); tvRefreshTimer = null; }
   if (tvClockTimer) { clearTimeout(tvClockTimer); tvClockTimer = null; }
+  stopRouletteTvPoll();
   document.removeEventListener("keydown", onTvKeydown, true);
   document.removeEventListener("fullscreenchange", onTvFullscreenChange);
   document.removeEventListener("visibilitychange", onTvVisibility);
@@ -3671,6 +4394,7 @@ function premPeriodLabel(data) {
 }
 function viewPremiacao() {
   ensurePremiacao();
+  ensureRouletteManager();
   const data = S.premData && S.premKey === premKey() ? S.premData : null;
   const periodBtn = (id, label) => `<button type="button" class="btn ${S.premPeriodo === id ? "btn-gold" : "btn-ghost"} btn-sm"
     data-action="prem-periodo" data-periodo="${id}" aria-pressed="${S.premPeriodo === id}">${label}</button>`;
@@ -3686,8 +4410,9 @@ function viewPremiacao() {
       </span>
     </div>
   </section>`;
+  const roulette = rouletteStageHtml({}) + rouletteEditorHtml();
   if (!data) {
-    return head + `<section class="card" style="margin-top:16px">${S.premError
+    return head + roulette + `<section class="card" style="margin-top:16px">${S.premError
       ? `<div class="error-box" role="alert">${esc(S.premError)}</div>
          <button class="btn btn-gold btn-sm" style="margin-top:10px" data-action="prem-retry">Tentar de novo</button>`
       : `<p class="hint" role="status">Apurando os destaques do período…</p>`}</section>`;
@@ -3729,7 +4454,7 @@ function viewPremiacao() {
         "Cadastre a equipe na aba Equipe. Quando as vendas forem aprovadas, os destaques do mês, do trimestre e do ano aparecem aqui.",
         "premiacao", ctaTab("equipe", "Ir para Equipe"))}
   </section>`;
-  return head + highlights + ranking;
+  return head + roulette + highlights + ranking;
 }
 
 /* ---------- Treinamentos: bônus de quem bate a meta (2026-12-28) ----------
@@ -4271,7 +4996,7 @@ function viewLeads() {
     <span class="spacer"></span>
     ${canWrite() ? `<button class="btn btn-gold" data-action="new-lead">Novo lead</button>` : ""}
   </div>
-  ${leads.length ? `<div class="grid grid-2">${pagedSlice("leads", [S.leadSearch, S.leadStage, S.leadSegment, S.leadSeller, S.leadSource].join("|"), leads).map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>${showMoreHtml("leads", leads.length)}`
+  ${leads.length ? `<div class="grid grid-2 leads-grid">${pagedSlice("leads", [S.leadSearch, S.leadStage, S.leadSegment, S.leadSeller, S.leadSource].join("|"), leads).map((l) => leadCardHtml(l, prePendingLeadIds.has(l.id))).join("")}</div>${showMoreHtml("leads", leads.length)}`
     : (d.leads || []).length
       ? emptyState("Nenhum lead com esses filtros", "Ajuste a busca ou limpe os filtros para ver os demais leads.", "busca",
           `<button class="btn btn-gold btn-sm" data-action="clear-lead-filters">Limpar filtros</button>`)
@@ -4283,7 +5008,7 @@ function leadCardHtml(l, prePending) {
   const activityCount = dataIndex().activityCount.get(l.id) || 0;
   const missingDocs = missingRequiredDocs(l.id);
   const msg = `Olá, ${String(l.name || "").split(" ")[0]}! Aqui é da SS Capital Prime. Podemos conversar sobre o seu consórcio?`;
-  return `<article class="record">
+  return `<article class="record lead-record">
     <div class="record-head">${avatarHtml({ name: l.name }, "md")}
       <div class="who"><strong>${esc(l.name)}</strong>
         <small>${esc(maskPhone(l.phone) || "sem telefone")}${l.email ? " · " + esc(l.email) : ""}</small></div>
@@ -8171,6 +8896,38 @@ function bindScreen() {
           premFailedKey = ""; premFailedAt = 0; S.premError = "";
           renderApp();
           break;
+        case "roulette-spin": await rouletteSpinNow(); break;
+        case "roulette-save":
+          if (await rouletteSaveConfig()) {
+            toast("Prêmios secretos salvos. A TV já está com a roleta atualizada. 🎁");
+            renderApp();
+          }
+          break;
+        case "roulette-add-prize": {
+          if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "" };
+          if (rouletteDraft.prizes.length < 16) {
+            rouletteDraft.prizes.push("Prêmio secreto " + (rouletteDraft.prizes.length + 1));
+          }
+          renderApp();
+          break;
+        }
+        case "roulette-remove-prize": {
+          const idx = Number(el.dataset.index);
+          if (rouletteDraft && rouletteDraft.prizes.length > 4) {
+            rouletteDraft.prizes.splice(idx, 1);
+          }
+          renderApp();
+          break;
+        }
+        case "roulette-test-sound": rouletteTestSound(); break;
+        case "roulette-toggle-sound": {
+          const on = !celebrationSoundOn();
+          prefSet(CELEBRATION_SOUND_KEY, on ? "on" : "off");
+          if (on) { rouletteAudio(); rouletteTestSound(); }
+          else { rouletteHumStop(); rouletteCrowdStop(); stopCelebrationSound(); }
+          renderApp();
+          break;
+        }
         case "month-prev":
         case "month-next": {
           const delta = action === "month-prev" ? -1 : 1;

@@ -4255,3 +4255,230 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .sim-msg small{display:block;opacity:.85}
 .sim-client{background:rgba(127,127,127,.16);justify-self:start}
 .sim-seller{background:linear-gradient(160deg,rgba(212,175,55,.22),rgba(212,175,55,.08));justify-self:end}
+
+/* ============================================================
+   ROLETA DE PREMIAÇÃO — caixa misteriosa (2026-12-29)
+   Palco game show azul-marinho/dourado: fatias joia, aro
+   metálico, 32 LEDs, feixes de luz e partículas. O disco gira
+   numa camada própria (transform, GPU) — nada redesenha a
+   roleta inteira a cada quadro, p/ não travar celular/TV.
+   ============================================================ */
+.roulette-stage{position:relative;overflow:hidden;border-radius:22px;
+  margin-top:16px;padding:22px 22px 26px;color:#eef1f8;text-align:center;
+  background:
+    radial-gradient(ellipse 90% 62% at 50% 0%,rgba(47,107,255,.34),transparent 62%),
+    radial-gradient(ellipse 70% 55% at 50% 108%,rgba(212,175,55,.22),transparent 65%),
+    linear-gradient(165deg,#12295e 0%,#0a1c44 48%,#040b21 100%);
+  border:1px solid rgba(217,188,95,.55);
+  box-shadow:0 24px 60px rgba(4,11,33,.45),inset 0 1px 0 rgba(255,233,168,.35)}
+.roulette-beams{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.roulette-beams span{position:absolute;top:-22%;width:16%;height:85%;
+  background:linear-gradient(180deg,rgba(255,233,168,.34),transparent 78%);
+  clip-path:polygon(42% 0,58% 0,100% 100%,0 100%);opacity:.5;
+  transform-origin:50% 0;animation:roulette-beam 7s ease-in-out infinite alternate}
+.roulette-beams span:nth-child(1){left:2%;transform:rotate(16deg)}
+.roulette-beams span:nth-child(2){left:30%;animation-delay:-2s;
+  background:linear-gradient(180deg,rgba(94,231,255,.3),transparent 78%)}
+.roulette-beams span:nth-child(3){right:30%;animation-delay:-4s;
+  background:linear-gradient(180deg,rgba(255,138,226,.26),transparent 78%)}
+.roulette-beams span:nth-child(4){right:2%;transform:rotate(-16deg);animation-delay:-1s}
+@keyframes roulette-beam{from{opacity:.28}to{opacity:.72}}
+.roulette-stage.is-spinning .roulette-beams span{animation-duration:2.6s}
+.roulette-stage.is-final .roulette-beams span{opacity:.22}
+.roulette-stage.is-revealed .roulette-beams span{opacity:.95;animation-duration:1.1s}
+.roulette-particles{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.roulette-particle{position:absolute;bottom:-12px;width:5px;height:5px;border-radius:50%;
+  background:#ffe9a8;opacity:0;animation:roulette-float 9s linear infinite}
+@keyframes roulette-float{0%{transform:translateY(0);opacity:0}
+  12%{opacity:.85}88%{opacity:.5}100%{transform:translateY(-72vh);opacity:0}}
+.roulette-head{position:relative;z-index:2;display:grid;gap:10px;justify-items:center}
+.roulette-logo{height:64px;width:auto;max-width:min(340px,80vw)}
+.roulette-kicker{margin:0;color:#f2cf5c;font-weight:800;letter-spacing:.14em;
+  text-transform:uppercase;font-size:12.5px}
+.roulette-title-wrap h3{margin:2px 0 0;font-size:clamp(30px,4.6vw,52px);line-height:1.05;
+  letter-spacing:.01em;text-shadow:0 3px 18px rgba(0,0,0,.55)}
+.roulette-plaque{display:grid;gap:1px;justify-items:center;padding:10px 26px;
+  border-radius:16px;background:rgba(4,11,33,.62);
+  border:1px solid rgba(217,188,95,.65);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.roulette-plaque span{color:#f2cf5c;font-weight:800;font-size:13px;
+  letter-spacing:.12em;text-transform:uppercase}
+.roulette-plaque strong{font-size:clamp(22px,3.4vw,38px);line-height:1.12;color:#fff}
+.roulette-plaque small{color:#cfd8ee;font-weight:700}
+.roulette-wheel-zone{position:relative;z-index:2;width:min(560px,calc(100vw - 72px));
+  aspect-ratio:1;margin:26px auto 6px}
+.roulette-rim{position:absolute;inset:-3.4%;border-radius:50%;
+  background:conic-gradient(from 210deg,#8a6d1c,#f6dd8a 12%,#a87f1d 26%,#ffe9a8 40%,
+    #8a6d1c 55%,#f2cf5c 70%,#6e520e 84%,#f6dd8a 100%);
+  box-shadow:0 30px 70px rgba(0,0,0,.6),inset 0 3px 10px rgba(255,255,255,.65),
+    inset 0 -14px 28px rgba(0,0,0,.5)}
+.roulette-disc{position:absolute;inset:0;border-radius:50%;overflow:hidden;
+  will-change:transform;transform:translateZ(0);
+  box-shadow:inset 0 0 0 3px rgba(255,233,168,.75),inset 0 18px 42px rgba(255,255,255,.14),
+    inset 0 -30px 54px rgba(0,0,0,.42)}
+.roulette-svg{display:block;width:100%;height:100%}
+.roulette-slice{transition:opacity .45s ease,filter .45s ease}
+.roulette-slice.is-dim{opacity:.32;filter:saturate(.45)}
+.roulette-slice.is-winner{filter:brightness(1.5) saturate(1.25);
+  animation:roulette-winner-pulse .7s ease-in-out infinite alternate}
+@keyframes roulette-winner-pulse{from{filter:brightness(1.25)}to{filter:brightness(1.75)}}
+.roulette-suspense{fill:#fff;font-weight:800;letter-spacing:.02em;
+  paint-order:stroke;stroke:rgba(4,11,33,.72);stroke-width:3.4px}
+.roulette-q{fill:#ffe9a8;font-size:15px;font-weight:900}
+.roulette-leds{position:absolute;inset:-3.4%;pointer-events:none}
+.roulette-led{position:absolute;width:13px;height:13px;margin:-6.5px;border-radius:50%;
+  background:#5a4308;box-shadow:inset 0 1px 2px rgba(255,255,255,.7);
+  animation:roulette-led-chase 1.08s steps(1,end) infinite}
+.roulette-led.led-0{--led:#ffe9a8}.roulette-led.led-1{--led:#5ee7ff}
+.roulette-led.led-2{--led:#ff8ae2}.roulette-led.led-3{--led:#3ddc97}
+@keyframes roulette-led-chase{0%,24%{background:var(--led);
+  box-shadow:0 0 14px 4px var(--led)}25%,100%{background:#4a3808;box-shadow:none}}
+.roulette-stage.is-spinning .roulette-led{animation-duration:.54s}
+.roulette-stage.is-revealed .roulette-led{animation-duration:.27s}
+.roulette-pointer{position:absolute;left:50%;top:-4.6%;z-index:5;
+  transform:translateX(-50%);filter:drop-shadow(0 8px 14px rgba(0,0,0,.55))}
+.roulette-pointer span{display:block;width:54px;height:68px;
+  background:linear-gradient(180deg,#fff3c4,#e9c85e 52%,#a87f1d);
+  clip-path:polygon(50% 100%,8% 30%,8% 8%,24% 0,76% 0,92% 8%,92% 30%);
+  border-radius:10px}
+.roulette-stage.is-spinning .roulette-pointer{animation:roulette-pointer-tick .18s ease-in-out infinite alternate}
+@keyframes roulette-pointer-tick{from{transform:translateX(-50%) rotate(-3deg)}
+  to{transform:translateX(-50%) rotate(3deg)}}
+.roulette-hub{position:absolute;left:50%;top:50%;z-index:4;width:27%;aspect-ratio:1;
+  transform:translate(-50%,-50%);border-radius:50%;display:grid;place-content:center;
+  text-align:center;color:#5a4308;
+  background:radial-gradient(circle at 35% 28%,#fff6d5,#e9c85e 48%,#b8912a 80%,#8a6d1c);
+  border:4px solid rgba(255,233,168,.9);
+  box-shadow:0 16px 38px rgba(0,0,0,.5),inset 0 2px 8px rgba(255,255,255,.8)}
+.roulette-hub strong{font-size:clamp(26px,6vw,46px);line-height:.95;letter-spacing:.04em}
+.roulette-hub small{font-weight:800;font-size:clamp(9px,1.6vw,13px);
+  text-transform:uppercase;letter-spacing:.08em}
+.roulette-countdown{position:absolute;inset:0;z-index:7;display:grid;place-items:center;
+  font-size:clamp(110px,24vw,230px);font-weight:900;color:#fff;
+  text-shadow:0 0 34px rgba(242,207,92,.95),0 10px 34px rgba(0,0,0,.7);
+  animation:roulette-count-pop .92s ease-out infinite}
+@keyframes roulette-count-pop{0%{transform:scale(1.35);opacity:0}
+  22%{transform:scale(1);opacity:1}82%{opacity:1}100%{transform:scale(.94);opacity:.25}}
+.roulette-box{position:absolute;left:50%;top:54%;z-index:8;width:44%;
+  aspect-ratio:1.08;transform:translate(-50%,-50%);
+  animation:roulette-box-shake .16s ease-in-out infinite alternate}
+@keyframes roulette-box-shake{from{transform:translate(-51%,-50%) rotate(-1.6deg)}
+  to{transform:translate(-49%,-50%) rotate(1.6deg)}}
+.roulette-box-glow{position:absolute;inset:-38%;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,233,168,.85),transparent 66%);
+  opacity:.35;animation:roulette-beam 1s ease-in-out infinite alternate}
+.roulette-box-body{position:absolute;left:8%;right:8%;bottom:0;height:66%;
+  border-radius:12px;display:grid;place-items:center;
+  background:linear-gradient(160deg,#1d4396,#0a1c44 72%);
+  border:3px solid #d9bc5f;box-shadow:0 26px 54px rgba(0,0,0,.6)}
+.roulette-box-body span{font-size:clamp(44px,10vw,92px);font-weight:900;color:#ffe9a8;
+  text-shadow:0 0 24px rgba(242,207,92,.8)}
+.roulette-box-body:before{content:"";position:absolute;top:0;bottom:0;left:50%;
+  width:13%;transform:translateX(-50%);background:linear-gradient(#f6dd8a,#c9a227)}
+.roulette-box-lid{position:absolute;left:2%;right:2%;bottom:64%;height:17%;
+  border-radius:12px;background:linear-gradient(160deg,#2f6bff,#12295e);
+  border:3px solid #d9bc5f;box-shadow:0 16px 34px rgba(0,0,0,.55);
+  transition:transform .8s cubic-bezier(.2,1.4,.4,1),opacity .8s ease}
+.roulette-box-lid:before{content:"";position:absolute;top:0;bottom:0;left:50%;
+  width:11%;transform:translateX(-50%);background:linear-gradient(#f6dd8a,#c9a227)}
+.roulette-box.is-open{animation:none}
+.roulette-box.is-open .roulette-box-lid{transform:translate(58%,-190%) rotate(38deg);opacity:0}
+.roulette-box.is-open .roulette-box-glow{opacity:1}
+.roulette-status{position:relative;z-index:2;margin:14px auto 0;max-width:720px;
+  font-size:clamp(16px,2.4vw,23px);font-weight:800;color:#ffe9a8;
+  text-shadow:0 2px 12px rgba(0,0,0,.6)}
+.roulette-reveal{position:relative;z-index:9;margin:18px auto 2px;max-width:760px;
+  padding:24px 28px;border-radius:20px;color:#07122e;
+  background:linear-gradient(165deg,#fff6d5,#f2cf5c 58%,#d4af37);
+  border:2px solid #ffe9a8;box-shadow:0 26px 64px rgba(0,0,0,.55);
+  animation:roulette-reveal-in .65s cubic-bezier(.2,1.35,.4,1)}
+@keyframes roulette-reveal-in{from{transform:translateY(34px) scale(.92);opacity:0}
+  to{transform:none;opacity:1}}
+.roulette-reveal-kicker{margin:0;font-weight:900;letter-spacing:.1em;
+  text-transform:uppercase;font-size:clamp(14px,2vw,19px)}
+.roulette-reveal strong{display:block;margin:6px 0;font-size:clamp(34px,6vw,64px);
+  line-height:1.04}
+.roulette-reveal small{display:block;font-weight:800;font-size:clamp(15px,2.2vw,21px)}
+.roulette-reveal .btn{margin-top:16px}
+.roulette-editor .field{display:grid;gap:6px;margin:14px 0}
+.roulette-prize-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.roulette-prize-row{display:flex;gap:8px;align-items:center}
+.roulette-prize-row input{flex:1;min-width:0}
+.roulette-prize-num{flex:0 0 auto;width:30px;height:30px;border-radius:50%;
+  display:grid;place-items:center;font-weight:900;color:#07122e;
+  background:linear-gradient(160deg,#f2cf5c,#a87f1d)}
+.roulette-editor-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.roulette-spin-btn{margin-left:auto;font-size:17px;padding:13px 24px}
+/* TV da sala: palco inteiro numa tela, roleta gigante sem corte */
+.tv-mode .roulette-stage{height:100%;margin:0;border:0;border-radius:0;
+  display:flex;flex-direction:column;justify-content:center;
+  padding:74px 34px 66px}
+.tv-mode .roulette-head{gap:6px}
+.tv-mode .roulette-title-wrap h3{font-size:clamp(34px,4.2vw,58px)}
+.tv-mode .roulette-plaque{padding:8px 30px}
+.tv-mode .roulette-plaque strong{font-size:clamp(26px,3.2vw,44px)}
+.tv-mode .roulette-wheel-zone{width:min(58dvh,calc(100vw - 90px));margin-top:18px}
+.tv-mode .roulette-status{margin-top:10px}
+.tv-mode .roulette-reveal{position:absolute;left:50%;bottom:78px;z-index:10;
+  transform:translateX(-50%);width:min(860px,92vw);margin:0}
+@media (max-height:760px){
+  .tv-mode .roulette-stage{padding-top:62px;padding-bottom:56px}
+  .tv-mode .roulette-kicker{display:none}
+  .tv-mode .roulette-title-wrap h3{font-size:clamp(28px,3.6vw,42px)}
+  .tv-mode .roulette-wheel-zone{width:min(52dvh,calc(100vw - 80px));margin-top:12px}
+  .tv-mode .roulette-plaque strong{font-size:clamp(22px,2.8vw,34px)}
+}
+@media (max-width:640px){
+  .roulette-stage{padding:18px 12px 22px}
+  .roulette-wheel-zone{width:min(520px,calc(100vw - 56px));margin-top:20px}
+  .roulette-led{width:10px;height:10px;margin:-5px}
+  .roulette-pointer span{width:42px;height:54px}
+  .roulette-spin-btn{margin-left:0;width:100%}
+}
+/* Aparelho fraco / movimento reduzido: decoração calma, giro igual.
+   NUNCA encurtar os 20 segundos por causa destas preferências. */
+.roulette-lite .roulette-particles,.roulette-lite .roulette-beams{display:none}
+@media (prefers-reduced-motion:reduce){
+  .roulette-beams span,.roulette-particle,.roulette-countdown,
+  .roulette-box,.roulette-stage.is-spinning .roulette-pointer{animation:none}
+  .roulette-led{animation-duration:2.4s}
+}
+
+.roulette-stage-spin{position:relative;z-index:3;margin-top:16px;
+  font-size:18px;padding:14px 30px;min-width:min(320px,86vw)}
+.roulette-stage.is-revealed .roulette-stage-spin{display:none}
+
+/* ===== TV: cabeçalho sem sobreposição + Leads compactos (2026-12-29) =====
+   Foto do Flavio no notebook: Ranking de Publicações com a logo do
+   topo sobre o título e AO VIVO/mês/data sobre o card de total.
+   Definição dele: nessa tela não precisa da logo (já tem
+   "SS CAPITAL PRIME · mês" no topo). Logo e mês do cabeçalho saem
+   só nessa tela e o conteúdo reserva o topo/rodapé em todas. */
+.tv-mode.tv-slide-publicacoes .tv-brand{display:none}
+.tv-mode.tv-slide-publicacoes .tv-month{display:none}
+.tv-mode .tv-pub{padding-top:clamp(70px,9.5dvh,98px);padding-bottom:clamp(56px,7.5dvh,74px)}
+.roulette-stage-tv{padding-top:clamp(86px,11.5dvh,120px);padding-bottom:clamp(62px,8.5dvh,88px)}
+.roulette-stage-tv{--wheel:min(52dvh,640px,92vw)}
+@media (max-height:850px){
+  .tv-mode .tv-pub{padding-top:60px;padding-bottom:50px}
+  .roulette-stage-tv{padding-top:74px;padding-bottom:56px}
+}
+@media (max-height:640px){
+  .tv-mode .tv-pub{padding-top:52px;padding-bottom:44px}
+  .roulette-stage-tv{padding-top:64px;padding-bottom:48px}
+}
+/* Leads: cartões encurtados p/ caber mais clientes na tela
+   (pedido do Flavio com foto do notebook, 2026-12-29). Só a aba
+   Leads; os outros cartões .record seguem como estavam. */
+.leads-grid{gap:12px}
+.lead-record{padding:11px 14px;contain-intrinsic-size:auto 136px}
+.lead-record .record-head{gap:9px;align-items:center}
+.lead-record .avatar.md{width:38px;height:38px;font-size:15px}
+.lead-record .record-head .who{flex-basis:150px}
+.lead-record .record-head .who strong{font-size:15.5px;line-height:1.2}
+.lead-record .record-head .who small{font-size:12.5px;margin-top:0}
+.lead-record .money-big{font-size:19px;line-height:1.15}
+.lead-record .record-meta{gap:5px;margin-top:7px}
+.lead-record .badge{padding:2px 9px;font-size:11.5px}
+.lead-record .record-actions{gap:6px;margin-top:9px;padding-top:9px}
+.lead-record .btn-sm{padding:5px 10px;font-size:12.5px;border-radius:9px}
+.lead-record .stage-select{padding:5px 28px 5px 10px;font-size:13px}

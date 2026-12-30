@@ -374,6 +374,10 @@ function emptyDb() {
     /* Treinamentos (bônus de meta, 2026-12-28): progresso por vendedor
        e liberações por ciclo. Só quem bate a meta do ciclo acessa. */
     trainingProgress: [], trainingUnlocks: [], trainingSimulations: [],
+    /* Roleta de premiação / caixa misteriosa (2026-12-29): prêmios
+       secretos editáveis pelo gestor, giro sorteado no servidor e
+       transmitido ao vivo p/ a TV. Exemplos iniciais editáveis. */
+    roulette: defaultRoulette(),
   };
 }
 
@@ -683,6 +687,7 @@ function loadDb() {
     }
   }
   if (!Number.isInteger(db.celebrationSeq) || db.celebrationSeq < 0) db.celebrationSeq = 0;
+  db.roulette = normalizeRoulette(db.roulette);
   cleanupOrphanUploads();
   db.administradoras = normalizeAdministradoras(db.administradoras);
   db.commissionSettings = normalizeCommissionSettings(db.commissionSettings);
@@ -3184,6 +3189,98 @@ function premiacaoRanking({ sellers, sales, publications, leads, start, end }) {
   };
 }
 
+
+/* ---------- Roleta de premiação / caixa misteriosa (2026-12-29) ----------
+ * Pedido do Flavio: roleta na aba Premiação (só gestor) e como tela
+ * da TV depois do Ranking de Publicações. O gestor gira no notebook
+ * e o giro aparece ao vivo na TV: o servidor sorteia o prêmio ANTES,
+ * grava início/duração e transmite (SSE + consulta da TV); cada tela
+ * anima os mesmos 20 segundos sincronizada pelo relógio do servidor.
+ * Caixa misteriosa: a TV NUNCA recebe a lista de prêmios secretos nem
+ * o prêmio sorteado antes da revelação — só o índice da fatia (sem a
+ * lista, o índice não revela nada) p/ a roleta parar no lugar certo.
+ * O prêmio só trafega p/ a TV depois do instante da revelação. */
+const ROULETTE_GOAL = 350000;
+const ROULETTE_DURATION_MS = 20000;
+const ROULETTE_COUNTDOWN_MS = 4000;
+const ROULETTE_REVEAL_DELAY_MS = 1800;
+const ROULETTE_DEFAULT_PRIZES = [
+  'Vale de R$ 100 no Pix', 'Almoço por conta da casa',
+  'Vale de R$ 50 imediato no Pix', 'Folga premiada',
+  'Jantar para dois', 'Vale-presente',
+  'R$ 300 no Pix', 'Prêmio surpresa da SS',
+];
+function defaultRoulette() {
+  return {
+    prizes: ROULETTE_DEFAULT_PRIZES.slice(), spinnerName: '',
+    goal: ROULETTE_GOAL, seq: 0, spin: null, history: [],
+  };
+}
+function normalizeRoulette(raw) {
+  const base = defaultRoulette();
+  if (!raw || typeof raw !== 'object') return base;
+  const prizes = Array.isArray(raw.prizes)
+    ? raw.prizes.map((x) => str(x).slice(0, 80)).filter(Boolean).slice(0, 16)
+    : [];
+  return {
+    prizes: prizes.length >= 4 ? prizes : base.prizes,
+    spinnerName: str(raw.spinnerName).slice(0, 80),
+    goal: ROULETTE_GOAL,
+    seq: Number.isInteger(raw.seq) && raw.seq > 0 ? raw.seq : 0,
+    spin: raw.spin && typeof raw.spin === 'object' ? raw.spin : null,
+    history: Array.isArray(raw.history) ? raw.history.slice(-50) : [],
+  };
+}
+function rouletteState() {
+  db.roulette = normalizeRoulette(db.roulette);
+  return db.roulette;
+}
+function rouletteBusyUntil(spin) {
+  if (!spin) return 0;
+  return Number(spin.revealAt || 0) + 1000;
+}
+function roulettePublicSpin(spin, now = Date.now()) {
+  if (!spin) return null;
+  const revealed = now >= Number(spin.revealAt || 0);
+  return {
+    id: spin.id, seq: spin.seq, spinnerName: spin.spinnerName || '',
+    sliceCount: spin.sliceCount, prizeIndex: spin.prizeIndex,
+    landingOffset: spin.landingOffset || 0,
+    startedAt: spin.startedAt, durationMs: spin.durationMs,
+    revealAt: spin.revealAt,
+    prize: revealed ? spin.prize : null,
+  };
+}
+function roulettePublicState(now = Date.now()) {
+  const r = rouletteState();
+  return {
+    serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
+    sliceCount: r.prizes.length,
+    spin: roulettePublicSpin(r.spin, now),
+  };
+}
+function rouletteManagerState(now = Date.now()) {
+  const r = rouletteState();
+  return {
+    serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
+    prizes: r.prizes.slice(), sliceCount: r.prizes.length,
+    spin: roulettePublicSpin(r.spin, now),
+    history: r.history.slice(-20).reverse().map((h) => ({
+      id: h.id, seq: h.seq, spinnerName: h.spinnerName || '',
+      prize: now >= Number(h.revealAt || 0) ? h.prize : null,
+      startedAt: h.startedAt, revealAt: h.revealAt,
+      byName: h.byName || '',
+    })),
+  };
+}
+function broadcastRoulette(originTab) {
+  const frame = `event: roulette\ndata: ${JSON.stringify(roulettePublicState())}\n\n`;
+  for (const client of [...liveClients]) {
+    if (originTab && client.tab === originTab) continue;
+    try { client.res.write(frame); } catch { liveClients.delete(client); }
+  }
+}
+
 /* ---------- Comemoração ao vivo (SSE) ----------
  * Venda real aprovada (e venda de teste do gestor) gera um evento que
  * todos os usuários com o CRM aberto recebem na hora via Server-Sent
@@ -4127,6 +4224,74 @@ route('GET', '/api/premiacao', (req, res, body, params, query) => {
     start: period.start, end: period.end,
   });
   return { ...period, ...result };
+});
+
+
+/* Roleta de premiação: configuração e giro SÓ do gestor. A TV usa a
+ * rota pública da roleta (qualquer login, igual às outras telas da
+ * TV), que não entrega prêmios secretos nem o prêmio antes da hora. */
+route('GET', '/api/roulette', (req) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'],
+    'A roleta de premiação é só do gestor. Administrativo e vendedor não têm acesso.');
+  return rouletteManagerState();
+});
+route('GET', '/api/roulette/tv', (req) => {
+  requireUser(req);
+  return roulettePublicState();
+});
+route('PUT', '/api/roulette/config', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'],
+    'A roleta de premiação é só do gestor. Administrativo e vendedor não têm acesso.');
+  const r = rouletteState();
+  if (Date.now() < rouletteBusyUntil(r.spin)) {
+    throw new HttpError(409, 'A roleta está girando. Espere a caixa abrir para mudar os prêmios.');
+  }
+  const prizes = Array.isArray(body.prizes)
+    ? body.prizes.map((x) => str(x).slice(0, 80)) : [];
+  if (prizes.length < 4 || prizes.length > 16 || prizes.some((x) => !x)) {
+    throw bad('A roleta precisa de 4 a 16 prêmios secretos, todos preenchidos.');
+  }
+  r.prizes = prizes;
+  r.spinnerName = str(body.spinnerName).slice(0, 80);
+  saveDb();
+  audit('roulette.config', user, { sliceCount: prizes.length, spinnerName: r.spinnerName });
+  broadcastRoulette(originTabOf(req));
+  return rouletteManagerState();
+});
+route('POST', '/api/roulette/spin', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'],
+    'A roleta de premiação é só do gestor. Administrativo e vendedor não têm acesso.');
+  const r = rouletteState();
+  const now = Date.now();
+  if (now < rouletteBusyUntil(r.spin)) {
+    throw new HttpError(409, 'A roleta já está girando. Espere a caixa abrir.');
+  }
+  const spinnerName = str(body.spinnerName).slice(0, 80) || r.spinnerName;
+  r.spinnerName = spinnerName;
+  r.seq += 1;
+  const prizeIndex = crypto.randomInt(r.prizes.length);
+  const startedAt = now + ROULETTE_COUNTDOWN_MS;
+  const spin = {
+    id: uid(), seq: r.seq, spinnerName,
+    sliceCount: r.prizes.length, prizeIndex,
+    prize: r.prizes[prizeIndex],
+    landingOffset: Math.round((crypto.randomInt(-28, 29) / 100) * 100) / 100,
+    startedAt, durationMs: ROULETTE_DURATION_MS,
+    revealAt: startedAt + ROULETTE_DURATION_MS + ROULETTE_REVEAL_DELAY_MS,
+    byUserId: user.id, byName: user.name, createdAt: nowIso(),
+  };
+  r.spin = spin;
+  r.history.push({ ...spin });
+  if (r.history.length > 50) r.history = r.history.slice(-50);
+  saveDb();
+  audit('roulette.spin', user, {
+    seq: spin.seq, spinnerName, prizeIndex, sliceCount: spin.sliceCount,
+  });
+  broadcastRoulette(originTabOf(req));
+  return rouletteManagerState(now);
 });
 
 
@@ -10145,6 +10310,7 @@ if (require.main !== module) {
   module.exports = {
     birthdayOccurrence, nextBirthday, secondSunday, commemorativeDates,
     upcomingReminders, premiacaoPeriod, premiacaoRanking, trainingGoal,
+    normalizeRoulette, roulettePublicSpin, ROULETTE_DURATION_MS,
   };
 } else {
 loadDb();

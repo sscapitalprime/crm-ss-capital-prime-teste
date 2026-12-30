@@ -3538,8 +3538,12 @@ function rouletteEditorHtml() {
 function rouletteHistoryHtml() {
   const rows = (rouletteManager && rouletteManager.history) || [];
   if (!rows.length) return "";
-  return `<h4 style="margin:18px 0 8px">Últimos giros</h4>
-    <div class="prem-rows">${rows.map((h) => `<div class="prem-row">
+  return `<div class="roulette-history-head">
+      <h4>Últimos giros</h4>
+      <button type="button" class="btn btn-danger btn-sm"
+        data-action="roulette-clear-history">Apagar histórico</button>
+    </div>
+    <div class="prem-rows">${rows.map((h) => `<div class="prem-row prem-row-history">
       <span class="prem-pos">🎁</span>
       <span class="prem-who"><strong>${esc(h.spinnerName || "Sem nome")}</strong>
         <small>${esc(h.reason || ROULETTE_DEFAULT_REASON)} · ${esc(new Date(h.startedAt).toLocaleString("pt-BR"))} · giro do gestor ${esc(h.byName || "")}</small></span>
@@ -3789,6 +3793,23 @@ async function rouletteSpinNow() {
   renderApp();
   startRouletteAnimator();
   toast("Roleta girando ao vivo — a TV da sala já pulou para a tela da roleta! 🎡");
+}
+/* Apagar o histórico de giros (Flavio, 2026-12-29): só a lista
+ * "Últimos giros" some — prêmios, motivo, quem gira e um giro em
+ * andamento ficam como estão; novos giros registram normalmente. */
+function rouletteClearHistory() {
+  if (!isGestor()) return;
+  const rows = (rouletteManager && rouletteManager.history) || [];
+  if (!rows.length) return;
+  confirmModal("Apagar histórico de giros",
+    `Apagar todos os ${rows.length} giro(s) registrados no histórico da roleta? `
+    + "Isso apaga só a lista de últimos giros — os prêmios secretos, o motivo e quem vai girar continuam como estão. Essa ação não tem volta.",
+    "Apagar histórico", async () => {
+      const data = await del("/api/roulette/history");
+      applyRouletteState(data, true);
+      renderApp();
+      toast("Histórico de giros apagado. Os próximos giros registram do zero. 🎁");
+    }, { destructive: true });
 }
 
 
@@ -9084,6 +9105,7 @@ function bindScreen() {
           renderApp();
           break;
         case "roulette-spin": await rouletteSpinNow(); break;
+        case "roulette-clear-history": rouletteClearHistory(); break;
         case "roulette-save":
           if (await rouletteSaveConfig()) {
             toast("Prêmios secretos salvos. A TV já está com a roleta atualizada. 🎁");

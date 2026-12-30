@@ -4360,6 +4360,22 @@ route('POST', '/api/roulette/spin', (req, res, body) => {
   broadcastRoulette(originTabOf(req));
   return rouletteManagerState(now);
 });
+/* Apagar o histórico de giros (Flavio, 2026-12-29): limpa só a
+ * lista "Últimos giros" (ex.: giros de teste). Prêmios secretos,
+ * fatias, motivo, quem gira e um giro em andamento ficam intactos —
+ * o giro atual mora em r.spin, fora do histórico. Auditado. */
+route('DELETE', '/api/roulette/history', (req) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'],
+    'A roleta de premiação é só do gestor. Administrativo e vendedor não têm acesso.');
+  const r = rouletteState();
+  const cleared = r.history.length;
+  r.history = [];
+  saveDb();
+  touchRoulettePresence(user.id + '|' + originTabOf(req));
+  audit('roulette.history.clear', user, { cleared });
+  return rouletteManagerState();
+});
 
 
 /* Treinamentos (bônus de meta): status sob demanda ao abrir a aba. */

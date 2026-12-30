@@ -3910,6 +3910,9 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .prem-highlight span{display:block;font-size:12.5px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:var(--muted)}
 .prem-highlight strong{display:block;font-size:19px;margin:5px 0 3px;overflow-wrap:anywhere}
 .prem-highlight small{color:var(--muted);line-height:1.45}
+.roulette-history-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px;margin:18px 0 8px}
+.roulette-history-head h4{margin:0;min-width:0}
+.roulette-history-head .btn{white-space:nowrap}
 .prem-rows{display:grid;gap:0;margin-top:6px}
 .prem-row{display:flex;align-items:center;gap:12px;padding:11px 4px;border-top:1px solid var(--line)}
 .prem-row-first{background:linear-gradient(90deg,rgba(242,207,92,.18),transparent 65%);border-radius:12px;padding-inline:10px}
@@ -3918,6 +3921,9 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .prem-who strong{overflow-wrap:anywhere}
 .prem-who small{display:block;color:var(--muted);margin-top:2px;line-height:1.45}
 .prem-total{flex:0 0 auto;font-size:17px;white-space:nowrap}
+/* Prêmio do histórico pode ser texto longo: quebra dentro da linha,
+   nunca estoura nem cobre o nome no celular. */
+.prem-row-history .prem-total{flex:0 1 auto;min-width:0;max-width:45%;white-space:normal;text-align:right;overflow-wrap:anywhere}
 @media (max-width:760px){
   .prem-nav{margin-left:0}
   .prem-total{font-size:15px}

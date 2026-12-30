@@ -3201,6 +3201,11 @@ function premiacaoRanking({ sellers, sales, publications, leads, start, end }) {
  * lista, o índice não revela nada) p/ a roleta parar no lugar certo.
  * O prêmio só trafega p/ a TV depois do instante da revelação. */
 const ROULETTE_GOAL = 350000;
+/* Motivo da premiação editável pelo gestor (Flavio, 2026-12-29):
+ * melhor do ciclo (padrão, meta de R$ 350 mil), melhor da semana,
+ * vendedor destaque etc. Quem escolhe motivo e quem gira é a
+ * gestão — nenhuma qualificação automática. */
+const ROULETTE_DEFAULT_REASON = 'Melhor vendedor do ciclo';
 const ROULETTE_DURATION_MS = 20000;
 const ROULETTE_COUNTDOWN_MS = 4000;
 const ROULETTE_REVEAL_DELAY_MS = 1800;
@@ -3213,6 +3218,7 @@ const ROULETTE_DEFAULT_PRIZES = [
 function defaultRoulette() {
   return {
     prizes: ROULETTE_DEFAULT_PRIZES.slice(), spinnerName: '',
+    reason: ROULETTE_DEFAULT_REASON,
     goal: ROULETTE_GOAL, seq: 0, spin: null, history: [],
   };
 }
@@ -3225,6 +3231,7 @@ function normalizeRoulette(raw) {
   return {
     prizes: prizes.length >= 4 ? prizes : base.prizes,
     spinnerName: str(raw.spinnerName).slice(0, 80),
+    reason: str(raw.reason).slice(0, 100) || ROULETTE_DEFAULT_REASON,
     goal: ROULETTE_GOAL,
     seq: Number.isInteger(raw.seq) && raw.seq > 0 ? raw.seq : 0,
     spin: raw.spin && typeof raw.spin === 'object' ? raw.spin : null,
@@ -3244,6 +3251,7 @@ function roulettePublicSpin(spin, now = Date.now()) {
   const revealed = now >= Number(spin.revealAt || 0);
   return {
     id: spin.id, seq: spin.seq, spinnerName: spin.spinnerName || '',
+    reason: spin.reason || ROULETTE_DEFAULT_REASON,
     sliceCount: spin.sliceCount, prizeIndex: spin.prizeIndex,
     landingOffset: spin.landingOffset || 0,
     startedAt: spin.startedAt, durationMs: spin.durationMs,
@@ -3255,7 +3263,7 @@ function roulettePublicState(now = Date.now()) {
   const r = rouletteState();
   return {
     serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
-    sliceCount: r.prizes.length,
+    reason: r.reason, sliceCount: r.prizes.length,
     spin: roulettePublicSpin(r.spin, now),
   };
 }
@@ -3263,10 +3271,12 @@ function rouletteManagerState(now = Date.now()) {
   const r = rouletteState();
   return {
     serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
+    reason: r.reason,
     prizes: r.prizes.slice(), sliceCount: r.prizes.length,
     spin: roulettePublicSpin(r.spin, now),
     history: r.history.slice(-20).reverse().map((h) => ({
       id: h.id, seq: h.seq, spinnerName: h.spinnerName || '',
+      reason: h.reason || ROULETTE_DEFAULT_REASON,
       prize: now >= Number(h.revealAt || 0) ? h.prize : null,
       startedAt: h.startedAt, revealAt: h.revealAt,
       byName: h.byName || '',
@@ -4255,8 +4265,11 @@ route('PUT', '/api/roulette/config', (req, res, body) => {
   }
   r.prizes = prizes;
   r.spinnerName = str(body.spinnerName).slice(0, 80);
+  r.reason = str(body.reason).slice(0, 100) || ROULETTE_DEFAULT_REASON;
   saveDb();
-  audit('roulette.config', user, { sliceCount: prizes.length, spinnerName: r.spinnerName });
+  audit('roulette.config', user, {
+    sliceCount: prizes.length, spinnerName: r.spinnerName, reason: r.reason,
+  });
   broadcastRoulette(originTabOf(req));
   return rouletteManagerState();
 });
@@ -4270,12 +4283,15 @@ route('POST', '/api/roulette/spin', (req, res, body) => {
     throw new HttpError(409, 'A roleta já está girando. Espere a caixa abrir.');
   }
   const spinnerName = str(body.spinnerName).slice(0, 80) || r.spinnerName;
+  const reason = str(body.reason).slice(0, 100) || r.reason
+    || ROULETTE_DEFAULT_REASON;
   r.spinnerName = spinnerName;
+  r.reason = reason;
   r.seq += 1;
   const prizeIndex = crypto.randomInt(r.prizes.length);
   const startedAt = now + ROULETTE_COUNTDOWN_MS;
   const spin = {
-    id: uid(), seq: r.seq, spinnerName,
+    id: uid(), seq: r.seq, spinnerName, reason,
     sliceCount: r.prizes.length, prizeIndex,
     prize: r.prizes[prizeIndex],
     landingOffset: Math.round((crypto.randomInt(-28, 29) / 100) * 100) / 100,
@@ -4288,7 +4304,7 @@ route('POST', '/api/roulette/spin', (req, res, body) => {
   if (r.history.length > 50) r.history = r.history.slice(-50);
   saveDb();
   audit('roulette.spin', user, {
-    seq: spin.seq, spinnerName, prizeIndex, sliceCount: spin.sliceCount,
+    seq: spin.seq, spinnerName, reason, prizeIndex, sliceCount: spin.sliceCount,
   });
   broadcastRoulette(originTabOf(req));
   return rouletteManagerState(now);

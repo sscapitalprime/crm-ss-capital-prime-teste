@@ -4360,6 +4360,11 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
   font-size:clamp(110px,24vw,230px);font-weight:900;color:#fff;
   text-shadow:0 0 34px rgba(242,207,92,.95),0 10px 34px rgba(0,0,0,.7);
   animation:roulette-count-pop .92s ease-out infinite}
+/* display:grid acima vencia o atributo hidden e o "1" da contagem
+   ficava pulsando sobre a roleta já girando (Flavio, 2026-12-29).
+   Escondido é escondido, na contagem, na caixa e na revelação. */
+.roulette-countdown[hidden],.roulette-box[hidden],.roulette-reveal[hidden],
+.roulette-editor[hidden]{display:none!important}
 @keyframes roulette-count-pop{0%{transform:scale(1.35);opacity:0}
   22%{transform:scale(1);opacity:1}82%{opacity:1}100%{transform:scale(.94);opacity:.25}}
 /* Caixa da revelação (Flavio, 2026-12-29): tem laço, balança de
@@ -4374,13 +4379,17 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
   background:radial-gradient(circle,rgba(255,233,168,.85),transparent 66%);
   opacity:.35;animation:roulette-beam 1s ease-in-out infinite alternate;
   transition:opacity .6s ease,transform .9s ease}
-.roulette-box-prize{position:absolute;left:50%;bottom:52%;z-index:1;width:36%;
-  aspect-ratio:1;border-radius:50%;display:grid;place-items:center;
-  background:radial-gradient(circle at 35% 28%,#fff6d5,#e9c85e 52%,#a87f1d);
+/* Sem troféu (Flavio, 2026-12-29): quem pula de dentro da caixinha
+   é a própria premiação, neste cartão dourado com o prêmio. */
+.roulette-box-prize{position:absolute;left:50%;bottom:52%;z-index:1;width:152%;
+  border-radius:16px;display:grid;place-items:center;padding:10px 16px;
+  text-align:center;color:#07122e;
+  background:linear-gradient(165deg,#fff6d5,#f2cf5c 58%,#d4af37);
   border:3px solid #ffe9a8;box-shadow:0 0 34px 8px rgba(242,207,92,.75);
   transform:translate(-50%,72%) scale(.45);opacity:0;
   transition:transform .95s cubic-bezier(.2,1.45,.4,1) .18s,opacity .4s ease .18s}
-.roulette-box-prize span{font-size:clamp(30px,7vw,62px);line-height:1}
+.roulette-box-prize span{font-size:clamp(17px,3.4vw,32px);font-weight:900;
+  line-height:1.12;overflow-wrap:anywhere}
 .roulette-box-body{position:absolute;left:8%;right:8%;bottom:0;height:66%;z-index:2;
   border-radius:12px;display:grid;place-items:center;
   background:linear-gradient(160deg,#1d4396,#0a1c44 72%);
@@ -4481,6 +4490,46 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .roulette-stage-spin{position:relative;z-index:3;margin-top:16px;
   font-size:18px;padding:14px 30px;min-width:min(320px,86vw)}
 .roulette-stage.is-revealed .roulette-stage-spin{display:none}
+
+/* Notebook compacto, grande só na TV (Flavio, 2026-12-29): na aba
+   Premiação o palco encolhe p/ caber tudo na tela do notebook sem
+   rolamento — roleta, placa, botão e frase de fase — com o editor
+   ao lado, acessível. Na televisão (roulette-tv) segue gigante
+   p/ todo mundo ver; no celular nada muda. */
+.roulette-layout{margin-top:16px;display:grid;gap:16px;align-items:start}
+.roulette-layout>.roulette-stage,.roulette-layout>.roulette-editor{margin-top:0}
+.roulette-editor{margin-top:16px}
+@media (min-width:641px){
+  .roulette-stage:not(.roulette-tv){padding:14px 18px 16px}
+  .roulette-stage:not(.roulette-tv) .roulette-head{display:flex;flex-wrap:wrap;
+    align-items:center;justify-content:center;gap:4px 20px}
+  .roulette-stage:not(.roulette-tv) .roulette-logo{height:40px}
+  .roulette-stage:not(.roulette-tv) .roulette-kicker{font-size:10.5px}
+  .roulette-stage:not(.roulette-tv) .roulette-title-wrap h3{
+    font-size:clamp(22px,2.6vw,30px)}
+  .roulette-stage:not(.roulette-tv) .roulette-plaque{padding:6px 18px;border-radius:13px}
+  .roulette-stage:not(.roulette-tv) .roulette-plaque span{font-size:11px}
+  .roulette-stage:not(.roulette-tv) .roulette-plaque strong{
+    font-size:clamp(17px,2vw,22px)}
+  .roulette-stage:not(.roulette-tv) .roulette-plaque small{font-size:12px}
+  .roulette-stage:not(.roulette-tv) .roulette-wheel-zone{
+    width:min(400px,44dvh,calc(100vw - 72px));margin:16px auto 2px}
+  .roulette-stage:not(.roulette-tv) .roulette-pointer span{width:42px;height:54px}
+  .roulette-stage:not(.roulette-tv) .roulette-led{width:11px;height:11px;margin:-5.5px}
+  .roulette-stage:not(.roulette-tv) .roulette-stage-spin{margin-top:10px;
+    font-size:16px;padding:10px 24px}
+  .roulette-stage:not(.roulette-tv) .roulette-status{margin-top:8px;
+    font-size:clamp(14px,1.8vw,18px)}
+  .roulette-stage:not(.roulette-tv) .roulette-reveal{margin-top:12px;padding:16px 22px}
+  .roulette-stage:not(.roulette-tv) .roulette-reveal strong{
+    font-size:clamp(26px,3.6vw,40px)}
+}
+@media (min-width:1080px){
+  .roulette-layout{grid-template-columns:minmax(0,1.12fr) minmax(330px,.88fr)}
+  .roulette-layout:has(>.roulette-editor[hidden]){grid-template-columns:minmax(0,1fr)}
+  .roulette-layout>.roulette-editor{max-height:calc(100dvh - 36px);overflow:auto}
+  .roulette-layout .roulette-prize-list{grid-template-columns:minmax(0,1fr)}
+}
 
 /* ===== TV: cabeçalho sem sobreposição + Leads compactos (2026-12-29) =====
    Foto do Flavio no notebook: Ranking de Publicações com a logo do

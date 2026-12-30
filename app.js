@@ -775,14 +775,25 @@ document.addEventListener("input", (e) => {
     if (c) c.textContent = e.target.value.length;
   }
   if (e.target && e.target.id === "roulette-spinner") {
-    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "" };
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
     rouletteDraft.spinnerName = e.target.value;
     $$("[data-roulette-spinner]").forEach((el) => {
       el.textContent = e.target.value.trim() || "Quem vai girar?";
     });
   }
+  if (e.target && e.target.id === "roulette-reason") {
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
+    rouletteDraft.reason = e.target.value;
+    $$("[data-roulette-reason]").forEach((el) => {
+      el.textContent = "🏆 " + (e.target.value.trim() || ROULETTE_DEFAULT_REASON);
+    });
+    $$("[data-roulette-goal]").forEach((el) => {
+      el.hidden = e.target.value.trim() !== ""
+        && e.target.value.trim() !== ROULETTE_DEFAULT_REASON;
+    });
+  }
   if (e.target && e.target.dataset && e.target.dataset.roulettePrize != null) {
-    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "" };
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
     rouletteDraft.prizes[Number(e.target.dataset.roulettePrize)] = e.target.value;
   }
 });
@@ -3010,6 +3021,7 @@ function rouletteAngleAt(elapsedMs, sliceCount, prizeIndex, landingOffset) {
   return finalAngle * eased;
 }
 /* [roulette-math:end] */
+const ROULETTE_DEFAULT_REASON = "Melhor vendedor do ciclo";
 const ROULETTE_COLORS = [
   ["#f6dd8a", "#c9a227"], ["#5b8cff", "#1d4396"], ["#3ddc97", "#0e7a4d"],
   ["#ff7a93", "#b3123f"], ["#c39bff", "#6d28b8"], ["#5ee7ff", "#0e7490"],
@@ -3040,6 +3052,13 @@ function rouletteSpinnerName() {
   if (roulettePublic && roulettePublic.spinnerName) return roulettePublic.spinnerName;
   return "";
 }
+function rouletteReason() {
+  if (rouletteSpin && rouletteSpin.reason) return rouletteSpin.reason;
+  if (rouletteDraft && rouletteDraft.reason) return rouletteDraft.reason;
+  if (rouletteManager && rouletteManager.reason) return rouletteManager.reason;
+  if (roulettePublic && roulettePublic.reason) return roulettePublic.reason;
+  return ROULETTE_DEFAULT_REASON;
+}
 function rouletteActive() {
   return !!(rouletteSpin && rouletteNow() < rouletteSpin.revealAt + 12000);
 }
@@ -3053,7 +3072,7 @@ function applyRouletteState(data, manager) {
     rouletteManager = data;
     if (!rouletteDraft) {
       rouletteDraft = { prizes: (data.prizes || []).slice(),
-        spinnerName: data.spinnerName || "" };
+        spinnerName: data.spinnerName || "", reason: data.reason || "" };
     }
   } else roulettePublic = data;
   const spin = data.spin || null;
@@ -3089,9 +3108,11 @@ function fetchRoulettePublic() {
   return api("/api/roulette/tv").then((data) => {
     if (generation !== sessionGeneration || !S.user) return;
     const before = roulettePublic
-      ? roulettePublic.sliceCount + "|" + roulettePublic.spinnerName : "";
+      ? roulettePublic.sliceCount + "|" + roulettePublic.spinnerName
+        + "|" + (roulettePublic.reason || "") : "";
     applyRouletteState(data, false);
-    const after = data.sliceCount + "|" + data.spinnerName;
+    const after = data.sliceCount + "|" + data.spinnerName
+      + "|" + (data.reason || "");
     if (tvMode && TV_SLIDES[tvSlide].id === "roleta" && before !== after
       && !rouletteSpinning()) renderTvSlide();
   }).catch(() => { /* sem rede por um instante: próximo ciclo tenta */ });
@@ -3342,9 +3363,9 @@ function rouletteStageHtml(opts) {
         <h3>Roleta de Premiação</h3>
       </div>
       <div class="roulette-plaque">
-        <span>🏆 Melhor vendedor do ciclo</span>
+        <span data-roulette-reason>🏆 ${esc(rouletteReason())}</span>
         <strong data-roulette-spinner>${esc(name || "Quem vai girar?")}</strong>
-        <small>Meta do ciclo · R$ 350 mil</small>
+        <small data-roulette-goal${rouletteReason() === ROULETTE_DEFAULT_REASON ? "" : " hidden"}>Meta do ciclo · R$ 350 mil</small>
       </div>
     </header>
     <div class="roulette-wheel-zone">
@@ -3356,7 +3377,7 @@ function rouletteStageHtml(opts) {
       <div class="roulette-countdown" data-roulette-countdown hidden aria-hidden="true"></div>
       <div class="roulette-box" data-roulette-box hidden aria-hidden="true">
         <div class="roulette-box-glow"></div>
-        <div class="roulette-box-prize"><span>🏆</span></div>
+        <div class="roulette-box-prize"><span data-roulette-box-prize-text></span></div>
         <div class="roulette-box-body"><span>?</span></div>
         <div class="roulette-box-lid"><span class="roulette-box-bow"><i></i></span></div>
       </div>
@@ -3376,20 +3397,32 @@ function rouletteStageHtml(opts) {
 }
 function rouletteEditorHtml() {
   if (!rouletteManager) {
-    return `<section class="card" style="margin-top:16px">
+    return `<section class="card roulette-editor">
       <p class="hint" role="status">Carregando os prêmios secretos da roleta…</p></section>`;
   }
-  const draft = rouletteDraft || { prizes: [], spinnerName: "" };
+  const draft = rouletteDraft || { prizes: [], spinnerName: "", reason: "" };
   const busy = rouletteSpinning();
   const sellers = (D() && D().sellers || []).filter((s) => s.active !== false);
   return `<section class="card roulette-editor" data-roulette-editor
-      style="margin-top:16px" ${busy ? "hidden" : ""}>
+      ${busy ? "hidden" : ""}>
     <h3>🎁 Prêmios secretos da caixa misteriosa <span class="badge badge-gold">Só gestores</span></h3>
     <p class="hint">A equipe não vê estes nomes: na roleta só aparecem caixinhas com “?”.
       O prêmio só sai quando a caixa abre, no fim do giro de 20 segundos — aqui e ao vivo na TV da sala.</p>
-    <label class="field"><span>Quem vai girar (melhor vendedor do ciclo)</span>
+    <label class="field"><span>Motivo da premiação (aparece na placa e na TV)</span>
+      <input type="text" id="roulette-reason" list="roulette-reasons" maxlength="100"
+        value="${esc(draft.reason || "")}" placeholder="Melhor vendedor do ciclo" ${busy ? "disabled" : ""}>
+      <datalist id="roulette-reasons">
+        <option value="Melhor vendedor do ciclo"></option>
+        <option value="Melhor vendedor da semana"></option>
+        <option value="Vendedor destaque"></option>
+        <option value="Vendedor destaque — 4 cotas na semana"></option>
+        <option value="R$ 1 milhão na semana"></option>
+        <option value="Muita cota vendida na semana"></option>
+      </datalist>
+    </label>
+    <label class="field"><span>Quem vai girar</span>
       <input type="text" id="roulette-spinner" list="roulette-sellers" maxlength="80"
-        value="${esc(draft.spinnerName)}" placeholder="Nome de quem bateu R$ 350 mil" ${busy ? "disabled" : ""}>
+        value="${esc(draft.spinnerName)}" placeholder="Nome de quem vai girar a roleta" ${busy ? "disabled" : ""}>
       <datalist id="roulette-sellers">${sellers.map((s) =>
         `<option value="${esc(s.name)}"></option>`).join("")}</datalist>
     </label>
@@ -3425,7 +3458,7 @@ function rouletteHistoryHtml() {
     <div class="prem-rows">${rows.map((h) => `<div class="prem-row">
       <span class="prem-pos">🎁</span>
       <span class="prem-who"><strong>${esc(h.spinnerName || "Sem nome")}</strong>
-        <small>${esc(new Date(h.startedAt).toLocaleString("pt-BR"))} · giro do gestor ${esc(h.byName || "")}</small></span>
+        <small>${esc(h.reason || ROULETTE_DEFAULT_REASON)} · ${esc(new Date(h.startedAt).toLocaleString("pt-BR"))} · giro do gestor ${esc(h.byName || "")}</small></span>
       <strong class="prem-total">${h.prize ? esc(h.prize) : "Caixa fechada…"}</strong>
     </div>`).join("")}</div>`;
 }
@@ -3449,6 +3482,8 @@ function syncRouletteDom() {
       root.classList.remove("is-countdown", "is-spinning", "is-final", "is-revealed");
       const disc = $("[data-roulette-disc]", root);
       if (disc) disc.style.transform = "rotate(0deg)";
+      const countdown = $("[data-roulette-countdown]", root);
+      if (countdown) { countdown.hidden = true; countdown.textContent = ""; }
     });
     return;
   }
@@ -3475,6 +3510,11 @@ function syncRouletteDom() {
     }
     const spinnerEl = $("[data-roulette-spinner]", root);
     if (spinnerEl && spin.spinnerName) spinnerEl.textContent = spin.spinnerName;
+    const reasonEl = $("[data-roulette-reason]", root);
+    if (reasonEl) reasonEl.textContent = "🏆 " + (spin.reason || ROULETTE_DEFAULT_REASON);
+    const goalEl = $("[data-roulette-goal]", root);
+    if (goalEl) goalEl.hidden = (spin.reason || ROULETTE_DEFAULT_REASON)
+      !== ROULETTE_DEFAULT_REASON;
     root.classList.toggle("is-countdown", elapsed < 0);
     root.classList.toggle("is-spinning", elapsed >= 0 && remaining > 0);
     root.classList.toggle("is-final", remaining <= 5500 && remaining > 0);
@@ -3485,7 +3525,12 @@ function syncRouletteDom() {
       if (elapsed < 0) {
         countdown.hidden = false;
         countdown.textContent = String(Math.min(3, Math.ceil(-elapsed / 1000)));
-      } else countdown.hidden = true;
+      } else {
+        /* Contagem só antes do giro: some de vez e limpa o número
+           (bug do "1" gigante sobre a roleta girando, 2026-12-29). */
+        countdown.hidden = true;
+        countdown.textContent = "";
+      }
     }
     const status = $("[data-roulette-status]", root);
     if (status) {
@@ -3503,6 +3548,10 @@ function syncRouletteDom() {
       slice.classList.toggle("is-winner", remaining <= 0 && i === spin.prizeIndex);
       slice.classList.toggle("is-dim", remaining <= 0 && i !== spin.prizeIndex);
     });
+    /* Sem troféu (Flavio, 2026-12-29): quem pula de dentro da
+       caixinha é a própria premiação, no cartão dourado. */
+    const boxPrizeText = $("[data-roulette-box-prize-text]", root);
+    if (boxPrizeText) boxPrizeText.textContent = revealed ? (spin.prize || "") : "";
     const reveal = $("[data-roulette-reveal]", root);
     if (reveal) {
       reveal.hidden = !revealed;
@@ -3511,7 +3560,7 @@ function syncRouletteDom() {
         if (prizeEl) prizeEl.textContent = spin.prize || "Abrindo a caixa…";
         const nameEl = $("[data-roulette-reveal-name]", root);
         if (nameEl) nameEl.textContent = spin.spinnerName
-          ? `Parabéns, ${spin.spinnerName}! Melhor vendedor do ciclo 🏆` : "";
+          ? `Parabéns, ${spin.spinnerName}! ${spin.reason || ROULETTE_DEFAULT_REASON}` : "";
       }
     }
   });
@@ -3630,15 +3679,17 @@ function stopRouletteTvPoll() {
   if (roulettePollTimer) { clearInterval(roulettePollTimer); roulettePollTimer = null; }
 }
 async function rouletteSaveConfig() {
-  const draft = rouletteDraft || { prizes: [], spinnerName: "" };
+  const draft = rouletteDraft || { prizes: [], spinnerName: "", reason: "" };
   const prizes = draft.prizes.map((x) => String(x || "").trim());
   if (prizes.length < 4 || prizes.length > 16 || prizes.some((x) => !x)) {
     toast("A roleta precisa de 4 a 16 prêmios secretos, todos preenchidos.", true);
     return false;
   }
   const data = await put("/api/roulette/config",
-    { prizes, spinnerName: String(draft.spinnerName || "").trim() });
-  rouletteDraft = { prizes: data.prizes.slice(), spinnerName: data.spinnerName || "" };
+    { prizes, spinnerName: String(draft.spinnerName || "").trim(),
+      reason: String(draft.reason || "").trim() });
+  rouletteDraft = { prizes: data.prizes.slice(), spinnerName: data.spinnerName || "",
+    reason: data.reason || "" };
   applyRouletteState(data, true);
   return true;
 }
@@ -3648,7 +3699,8 @@ async function rouletteSpinNow() {
   unlockCelebrationSound();
   if (!(await rouletteSaveConfig())) return;
   const data = await post("/api/roulette/spin",
-    { spinnerName: String((rouletteDraft && rouletteDraft.spinnerName) || "").trim() });
+    { spinnerName: String((rouletteDraft && rouletteDraft.spinnerName) || "").trim(),
+      reason: String((rouletteDraft && rouletteDraft.reason) || "").trim() });
   applyRouletteState(data, true);
   renderApp();
   startRouletteAnimator();
@@ -4428,7 +4480,7 @@ function viewPremiacao() {
       </span>
     </div>
   </section>`;
-  const roulette = rouletteStageHtml({}) + rouletteEditorHtml();
+  const roulette = `<div class="roulette-layout">${rouletteStageHtml({})}${rouletteEditorHtml()}</div>`;
   if (!data) {
     return head + roulette + `<section class="card" style="margin-top:16px">${S.premError
       ? `<div class="error-box" role="alert">${esc(S.premError)}</div>
@@ -8922,7 +8974,7 @@ function bindScreen() {
           }
           break;
         case "roulette-add-prize": {
-          if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "" };
+          if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
           if (rouletteDraft.prizes.length < 16) {
             rouletteDraft.prizes.push("Prêmio secreto " + (rouletteDraft.prizes.length + 1));
           }

@@ -2902,6 +2902,7 @@ function publicationsPayload(user, month) {
 const TRAINING_ITEM_IDS = new Set([
   ...Array.from({ length: 10 }, (_, i) => `vendas-${String(i + 1).padStart(2, '0')}`),
   ...Array.from({ length: 19 }, (_, i) => `oratoria-${String(i + 1).padStart(2, '0')}`),
+  ...Array.from({ length: 12 }, (_, i) => `financas-${String(i + 1).padStart(2, '0')}`),
   ...Array.from({ length: 11 }, (_, i) => `video-${String(i + 1).padStart(2, '0')}`),
 ]);
 const trainingGoal = () => (Number(db.settings.trainingGoal) > 0
@@ -2963,6 +2964,7 @@ function trainingStatus(user) {
         done: mine.length,
         vendas: mine.filter((x) => x.itemId.startsWith('vendas-')).length,
         oratoria: mine.filter((x) => x.itemId.startsWith('oratoria-')).length,
+        financas: mine.filter((x) => x.itemId.startsWith('financas-')).length,
         videos: mine.filter((x) => x.itemId.startsWith('video-')).length,
         sims: (db.trainingSimulations || []).filter((x) => x.done && x.sellerId === seller.id).length,
         simAvg: (() => { const done = (db.trainingSimulations || []).filter((x) => x.done && x.sellerId === seller.id && x.verdict);

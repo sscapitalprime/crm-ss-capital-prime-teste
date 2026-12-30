@@ -101,7 +101,7 @@ const TAB_SUB = {
   comissoes: "Comissão de cada venda aprovada, pela grade única da administradora e código — vale para todos os segmentos — com parcelas de recebimento previstas, recebidas e pagas.",
   bordero: "Borderô para a empresa pagar o representante e folha de pagamento dos vendedores. Só o gestor vê esta aba.",
   equipe: "Vendedores, equipes, metas, acessos ao CRM e administradoras de consórcio.",
-  treinamentos: "Bônus de quem bate a meta do ciclo: Treinamento de Vendas e Oratória, etapa por etapa, com certificado."
+  treinamentos: "Bônus de quem bate a meta do ciclo: Treinamento de Vendas, Oratória e Organização Financeira, etapa por etapa, com certificado."
 };
 
 let shellSignature = null; /* estrutura (banner/menu/sessão) já montada */
@@ -4713,6 +4713,25 @@ const TRAIN_ORATORIA = [
   ["Avançado", "Negociar e se posicionar", "Defenda o preço e a condição sem recuar e sem nervosismo: ouça a objeção inteira sem interromper, responda com calma e firmeza voltando pro bem e pra antecipação de compra, faça a proposta e sustente o silêncio depois dela — quem fala primeiro, cede. Sem prometer contemplação nem data. Prova falada: o cliente diz 'tá caro, vou pensar'; responda em voz alta ouvindo, posicionando e fechando com dois horários pra reunião na baia.", "oratoria-19"],
   ["Avançado", "Prova final: palestra de 5 minutos", "Palestra completa: abertura forte, história, 3 pontos, fechamento que fica na cabeça.", "oratoria-18"],
 ];
+/* Organização Financeira (2026-12-30, pedido do Flavio): vendedor que
+ * organiza o dinheiro não quebra no mês fraco. 12 etapas em níveis,
+ * quiz difícil com alternativas embaralhadas a cada abertura, sem
+ * promessa de rentabilidade garantida nem recomendação de
+ * investimento como certeza. Ids financas-01..12 estáveis. */
+const TRAIN_FINANCAS = [
+  ["Básico", "Por que vendedor quebra vendendo bem", "Comissão é irregular: mês de pico e mês fraco. Quem gasta no pico como se todo mês fosse pico quebra no primeiro mês fraco — mesmo vendendo bem. Os dois erros clássicos: gastar antes de guardar e misturar o dinheiro pessoal com o do trabalho. Vender bem é metade; segurar o que ganhou é a outra metade.", "Vendedor bateu o melhor mês da vida e trocou de carro financiado em 48x. No mês seguinte vendeu pouco. Qual foi o erro de organização?", ["Não ter vendido mais no mês fraco", "Ter assumido parcela fixa de mês de pico com renda que é variável", "Ter guardado dinheiro em vez de investir tudo", "Ter comemorado a meta com a equipe"], 1],
+  ["Básico", "Separar contas: pessoal x trabalho", "Dinheiro de trabalho (transporte, almoço de rua, roupa de apresentação, celular) e dinheiro pessoal não moram na mesma conta. Separe: uma conta pro trabalho, outra pra vida. Pix e cartão com consciência: cada Pix é uma decisão — antes de pagar, pergunte 'isso é essencial, estilo de vida ou construção?'. Cartão não é renda extra, é dívida com data marcada.", "Caiu a comissão e o vendedor pagou mercado, gasolina de trabalho, parcela do tênis e aluguel tudo da mesma conta, sem saber quanto sobrou. Qual o primeiro ajuste?", ["Pedir adiantamento pra empresa todo mês", "Usar o limite do cartão pra organizar", "Separar conta do trabalho e conta pessoal e classificar cada gasto antes do Pix", "Anotar tudo no fim do mês, de cabeça"], 2],
+  ["Básico", "Orçamento de renda variável", "Quem ganha por comissão não orça pelo melhor mês: orça pelo mês fraco. Liste quanto entra num mês ruim e quanto sai de essencial (moradia, comida, transporte, contas). Divisão prática de referência: essencial primeiro, guardar em segundo, estilo de vida com o que sobra — e não o contrário. Mês bom não aumenta o custo fixo; aumenta o que você guarda.", "Num mês fraco entram R$ 2.000 e o essencial custa R$ 1.700. No mês de pico entram R$ 6.000. Qual a conduta certa com os R$ 4.000 a mais?", ["Subir o padrão de vida pra acompanhar o pico", "Guardar a maior parte: o custo fixo continua cabendo no mês fraco", "Financiar um bem porque 'agora dá'", "Emprestar pra família toda, que depois volta"], 1],
+  ["Básico", "Guardar antes de gastar", "A ordem que funciona: caiu a comissão, primeiro separa a parte de guardar (nem que seja 10%), depois paga as contas e vive com o resto. Quem guarda 'o que sobrar' nunca guarda, porque nunca sobra. Automatize: transferência programada no dia que a comissão cai, pra conta separada que você não usa no dia a dia.", "Comissão de R$ 3.000 caiu hoje. Qual a primeira movimentação de quem se organizou?", ["Pagar o cartão inteiro, inclusive compras futuras", "Separar a parte de guardar antes de qualquer gasto", "Comemorar e guardar o que sobrar no fim do mês", "Adiantar parcelas de financiamento de estilo de vida"], 1],
+  ["Intermediário", "Reserva de emergência", "Reserva é o colchão do mês fraco: meta inicial de 3 a 6 meses do seu custo essencial, guardada onde tem liquidez (sacar rápido, sem perda) e segurança — conta remunerada ou renda fixa de liquidez diária, por exemplo. Comece pequeno e automático: R$ 50 por semana já cria o hábito. Reserva não é investimento pra render muito; é pra você nunca depender de empréstimo caro.", "Vendedor juntou R$ 4.000 de reserva e um amigo oferece 'dobrar em 60 dias' num esquema. O que a reserva manda fazer?", ["Entrar com metade, pra não ficar de fora", "Não mexer: reserva é liquidez e segurança, não aposta", "Entrar com tudo, porque reserva parada perde valor", "Usar a reserva pra financiar um carro melhor"], 1],
+  ["Intermediário", "Sair das dívidas caras", "Rotativo do cartão e cheque especial são as dívidas mais caras que existem: pague primeiro as de maior juro, negocie o restante e pare de financiar estilo de vida. Ordem prática: liste tudo que deve, ataque o juro maior, negocie parcela que cabe no mês fraco e, enquanto houver dívida cara, guardar além do mínimo da reserva espera. Dívida cara comendo a comissão é trabalhar pro banco.", "Vendedor deve R$ 2.000 no rotativo do cartão e R$ 2.000 num empréstimo consignado barato. Sobrou R$ 500. Onde vai?", ["Metade em cada uma, pra ser justo", "No consignado, que é dívida 'séria'", "No rotativo, porque o juro dele é o que mais cresce", "Guarda os R$ 500 e ignora as duas"], 2],
+  ["Intermediário", "Nome limpo é ferramenta de trabalho", "Seu nome é sua ferramenta: nome sujo trava crédito, financiamento do seu próprio bem e até oportunidade de crescimento. Pague contas em dia, não empreste o nome pra ninguém, confira seu CPF de vez em quando e trate limite de cartão como teto de emergência, não como salário. Quem vende conquista pro cliente tem que cuidar da própria.", "Um primo pede pra financiar uma moto no seu nome, 'ele paga certinho'. Qual a resposta de quem cuida do nome?", ["Aceitar, família é família", "Aceitar só se ele der uma entrada", "Não emprestar o nome: se ele atrasar, quem fica sujo e sem crédito é você", "Financiar no nome de outro vendedor"], 2],
+  ["Intermediário", "Meta financeira ligada à meta de vendas", "Sonho sem número e prazo é só vontade. Transforme: quanto custa, até quando, quanto guardar por ciclo. Ligue com a meta de vendas: 'batendo R$ 350 mil no ciclo, guardo tanto; batendo R$ 500 mil, tanto'. Quem sabe pra onde o dinheiro vai corre atrás da meta com outro sangue — e a premiação vira degrau do sonho, não gasto da semana.", "Vendedor quer uma moto de R$ 18.000 em 12 meses. Qual o plano organizado?", ["Esperar um mês de pico e financiar o resto", "Guardar R$ 1.500 por mês, ligando o valor à meta de vendas de cada ciclo", "Pedir emprestado e pagar com a comissão futura", "Comprar uma mais cara agora, porque motivação ajuda a vender"], 1],
+  ["Avançado", "Investir o básico, sem milagre", "Depois da reserva pronta e sem dívida cara, o básico bem feito vence: renda fixa com liquidez e segurança pra objetivos de curto prazo, e estudo antes de qualquer risco maior. Desconfie de promessa de rentabilidade garantida e alta — retorno garantido muito acima do mercado é sinal de golpe. Ninguém aqui promete ganho: investir é construir devagar, com dinheiro que não faz falta no mês.", "Aparece um 'investimento' prometendo 5% ao mês garantido, sem risco. Qual a leitura certa?", ["É oportunidade rara, entra rápido", "Garantia de retorno alto não existe: é sinal de golpe", "Testa com a reserva inteira pra ver", "Se um conhecido ganhou, é seguro"], 1],
+  ["Avançado", "Impostos e formalização", "Crescendo na empresa, sua renda cresce — e a parte de imposto e formalização precisa acompanhar. Guarde uma parte de cada comissão pras obrigações, não misture tudo como se fosse salário líquido e, quando fizer sentido pro seu caso (MEI, autônomo, empresa), procure um contador pra decidir com número na mão. Regra fiscal muda e cada caso é um caso: quem decide é o contador, não o grupo de WhatsApp.", "Vendedor passou a ganhar bem todo mês e nunca separou nada pra imposto. Qual o passo certo?", ["Continuar assim, imposto é só pra empresa grande", "Separar uma parte de cada comissão e procurar um contador pra formalizar do jeito certo", "Colocar tudo no nome de um parente", "Gastar rápido antes que 'peguem' o dinheiro"], 1],
+  ["Avançado", "Mentalidade de construção", "Mentalidade de escassez gasta pra provar que venceu; mentalidade de construção guarda pra vencer de verdade. Celebrar é cultura da SS — roleta, premiação, destaque — mas premiação inteligente vira reserva ou degrau da meta, não só festa. Salário em dia e comissão são pra construir patrimônio: casa, terra, reserva, liberdade. Quem constrói, um dia vira representante e master.", "Vendedor girou a roleta e ganhou um vale de R$ 500 no Pix. Qual uso combina com mentalidade de construção?", ["Torrar no mesmo dia pra comemorar direito", "Jogar na reserva ou na meta do sonho — e comemorar sem torrar", "Emprestar pra quem pediu primeiro", "Comprar roupa de marca pra postar"], 1],
+  ["Avançado", "Prova final: seu plano de 90 dias", "Monte seu plano de 90 dias e escreva ele: 1) contas separadas; 2) custo essencial do mês fraco; 3) percentual que guarda de cada comissão antes de gastar; 4) meta da reserva e quanto falta; 5) dívida cara que vai atacar primeiro (se tiver); 6) sonho com valor e prazo ligado à sua meta de vendas. Plano escrito e revisado toda semana vale mais que intenção boa.", "Qual plano de 90 dias está completo e organizado?", ["'Vou vender muito e guardar o que sobrar'", "Contas separadas, guardar 15% de cada comissão antes de gastar, reserva até 3 meses do essencial, quitar o rotativo e juntar pra entrada da casa em 12 meses", "'Vou investir em algo que dobre rápido e resolver tudo'", "'Mês que vem eu começo, quando a comissão for boa'"], 1],
+];
 const TRAIN_VIDEOS = [
   "Erros de linguagem corporal", "Postura de confiança ao falar em público",
   "O que fazer com as mãos ao apresentar", "Contato visual em apresentações",
@@ -4743,6 +4762,7 @@ function trainItemHtml(id, title, body, done, locked, extra) {
 const TRAIN_CATALOG = [
   { id: "vendas", icon: "🦅", title: "Treinamento de Vendas", desc: "Método SS etapa por etapa: bem primeiro, crédito antes da casa, antecipação de compra e fechamento na baia.", total: () => TRAIN_VENDAS.length + " etapas com quiz + simulação de clientes", progress: (done) => Object.keys(done).filter((k) => k.startsWith("vendas-")).length + "/" + TRAIN_VENDAS.length },
   { id: "oratoria", icon: "🎤", title: "Oratória", desc: "Básico, intermediário e avançado, com prática falada, negociação e posicionamento, e videoaulas de postura, gestos e movimentação.", total: () => TRAIN_ORATORIA.length + " etapas + " + TRAIN_VIDEOS.length + " videoaulas", progress: (done) => Object.keys(done).filter((k) => k.startsWith("oratoria-")).length + "/" + TRAIN_ORATORIA.length + " · vídeos " + Object.keys(done).filter((k) => k.startsWith("video-")).length + "/" + TRAIN_VIDEOS.length },
+  { id: "financas", icon: "💰", title: "Organização Financeira", desc: "Comissão irregular sem quebrar: contas separadas, orçamento pelo mês fraco, reserva, sair das dívidas e construir patrimônio.", total: () => TRAIN_FINANCAS.length + " etapas com quiz", progress: (done) => Object.keys(done).filter((k) => k.startsWith("financas-")).length + "/" + TRAIN_FINANCAS.length },
 ];
 function trainCatalogHtml(done, locked) {
   return `<div class="train-catalog">` + TRAIN_CATALOG.map((t, i) => `
@@ -4808,7 +4828,7 @@ function viewTreinamentos() {
     const pctDone = Math.min(100, data.goal ? Math.round(data.currentTotal / data.goal * 100) : 0);
     return `<section class="card train-hero">
       <h3>🔒 Treinamentos — bônus de quem bate a meta</h3>
-      <p>Olá, <strong>${esc(data.name)}</strong>. Treinamento de Vendas e Oratória são o prêmio de quem bate
+      <p>Olá, <strong>${esc(data.name)}</strong>. Treinamento de Vendas, Oratória e Organização Financeira são o prêmio de quem bate
       <strong>${fmtMoney(data.goal)}</strong> vendidos no ciclo. Bateu a meta, o CRM abre esta aba pra você automaticamente.</p>
       <p>Você já vendeu <strong>${fmtMoney(data.currentTotal)}</strong> neste ciclo (só venda aprovada conta).
       Faltam <strong>${fmtMoney(data.missing)}</strong>. Bora vender, águia! 🦅</p>
@@ -4818,27 +4838,37 @@ function viewTreinamentos() {
   const done = trainDoneMap(data);
   const celebrate = data.unlock && !data.unlock.celebratedAt && !data.unlock.gestor
     ? `<section class="card train-celebrate"><h3>🎉 Parabéns, ${esc(data.name)}!</h3>
-       <p>Você bateu a meta e <strong>liberou a aba Treinamentos</strong>: Treinamento de Vendas e Oratória são seus.
+       <p>Você bateu a meta e <strong>liberou a aba Treinamentos</strong>: Treinamento de Vendas, Oratória e Organização Financeira são seus.
        Faça bom proveito — quem treina, vende mais! 🏆</p>
        <button class="btn btn-gold btn-sm" data-action="train-celebrate">Bora treinar! 🚀</button></section>` : "";
   const desafioIdx = Math.floor(Date.now() / 86400000) % TRAIN_DESAFIOS.length;
   const desafioId = "desafio-" + todaySP();
-  const vendas = TRAIN_VENDAS.map((v, i) => {
-    const id = "vendas-" + String(i + 1).padStart(2, "0");
-    const prev = i === 0 || done["vendas-" + String(i).padStart(2, "0")];
-    /* Alternativas embaralhadas a cada abertura (pedido do Flavio,
-       2026-12-28): a certa varia entre A, B, C e D pra ninguém
-       decorar posição. O índice certo acompanha o embaralhamento. */
-    const ordem = v[3].map((opt, j) => ({ opt, certa: j === v[4] }));
+  /* Quiz com alternativas embaralhadas a cada abertura (pedido do
+     Flavio, 2026-12-28): a certa varia entre A, B, C e D pra ninguém
+     decorar posição. O índice certo acompanha o embaralhamento.
+     Vale para Vendas e Organização Financeira. */
+  const trainQuizHtml = (id, pergunta, opcoes, certaIdx) => {
+    const ordem = opcoes.map((opt, j) => ({ opt, certa: j === certaIdx }));
     for (let k = ordem.length - 1; k > 0; k--) {
       const r = Math.floor(Math.random() * (k + 1));
       [ordem[k], ordem[r]] = [ordem[r], ordem[k]];
     }
     const certaPos = ordem.findIndex((o) => o.certa);
-    const quiz = `<p><strong>${esc(v[2])}</strong></p>` + ordem.map((o, j) =>
+    return `<p><strong>${esc(pergunta)}</strong></p>` + ordem.map((o, j) =>
       `<label class="train-opt"><input type="radio" name="quiz-${id}" value="${j}"> <strong>${"ABCD"[j]})</strong> ${esc(o.opt)}</label>`).join("")
       + `<button class="btn btn-gold btn-sm" data-action="train-quiz" data-item="${id}" data-correct="${certaPos}">Responder e concluir etapa</button>`;
-    return trainItemHtml(id, (i + 1) + ". " + v[0], v[1], done[id], !prev, done[id] ? "" : quiz);
+  };
+  const vendas = TRAIN_VENDAS.map((v, i) => {
+    const id = "vendas-" + String(i + 1).padStart(2, "0");
+    const prev = i === 0 || done["vendas-" + String(i).padStart(2, "0")];
+    return trainItemHtml(id, (i + 1) + ". " + v[0], v[1], done[id], !prev,
+      done[id] ? "" : trainQuizHtml(id, v[2], v[3], v[4]));
+  }).join("");
+  const financas = TRAIN_FINANCAS.map((f, i) => {
+    const id = "financas-" + String(i + 1).padStart(2, "0");
+    const prev = i === 0 || done["financas-" + String(i).padStart(2, "0")];
+    return trainItemHtml(id, (i + 1) + ". [" + f[0] + "] " + f[1], f[2], done[id], !prev,
+      done[id] ? "" : trainQuizHtml(id, f[3], f[4], f[5]));
   }).join("");
   const oratoriaId = (o, i) => o[3] || "oratoria-" + String(i + 1).padStart(2, "0");
   const oratoria = TRAIN_ORATORIA.map((o, i) => {
@@ -4870,14 +4900,14 @@ function viewTreinamentos() {
     <button class="btn btn-gold btn-sm" data-action="train-goal-save">Salvar meta</button></p>
     <div class="train-table">${data.sellers.map((s) => `<div class="train-row">
       <span><strong>${esc(s.name)}</strong><small>${s.unlocked ? "Liberado" + (s.cycle ? " · ciclo " + esc(s.cycle) : "") + (s.manual ? " (manual)" : "") : "Travado · vendeu " + fmtMoney(s.currentTotal) + " no ciclo"}</small></span>
-      <span>Vendas ${s.vendas}/10 · Simulações ${s.sims || 0}${s.simAvg != null ? " (média " + String(s.simAvg).replace(".", ",") + ")" : ""} · Oratória ${s.oratoria}/${TRAIN_ORATORIA.length} · Vídeos ${s.videos}/11${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
+      <span>Vendas ${s.vendas}/10 · Simulações ${s.sims || 0}${s.simAvg != null ? " (média " + String(s.simAvg).replace(".", ",") + ")" : ""} · Oratória ${s.oratoria}/${TRAIN_ORATORIA.length} · Vídeos ${s.videos}/11 · Finanças ${s.financas || 0}/${TRAIN_FINANCAS.length}${s.avgScore != null ? " · média " + String(s.avgScore).replace(".", ",") : ""}</span>
       <button class="btn btn-ghost btn-sm" data-action="train-unlock" data-seller="${esc(s.sellerId)}" data-unlocked="${s.unlocked && s.manual ? "0" : "1"}">${s.unlocked && s.manual ? "Retirar liberação manual" : "Liberar manualmente"}</button>
     </div>`).join("") || "<p class='hint'>Nenhum vendedor cadastrado.</p>"}</div></section>` : "";
   const hero = `<section class="card train-hero">
     <h3>🎓 Treinamentos — bônus de quem bate a meta</h3>
     <p>Olá, <strong>${esc(data.name)}</strong>! Escolha um treinamento da lista:</p>
     ${trainCatalogHtml(done, false)}
-    <p>${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")} ${certBtn("oratoria", "Oratória", TRAIN_ORATORIA.length, "oratoria-")}</p>
+    <p>${certBtn("vendas", "Treinamento de Vendas", 10, "vendas-")} ${certBtn("oratoria", "Oratória", TRAIN_ORATORIA.length, "oratoria-")} ${certBtn("financas", "Organização Financeira", TRAIN_FINANCAS.length, "financas-")}</p>
     <h4>🔥 Desafio do dia</h4><p>${esc(TRAIN_DESAFIOS[desafioIdx])}</p>
     ${done[desafioId] ? `<p class="hint">✅ Desafio de hoje feito. Amanhã tem tema novo!</p>`
       : `<textarea id="practice-${desafioId}" rows="3" placeholder="Sua fala do desafio…" style="width:100%"></textarea>
@@ -4896,6 +4926,10 @@ function viewTreinamentos() {
     return celebrate + back + `<section class="card"><h3>2. 🎤 Oratória — básico, intermediário e avançado</h3>
       <p class="hint">Progresso ${count("oratoria-", TRAIN_ORATORIA.length)} · ${certBtn("oratoria", "Oratória", TRAIN_ORATORIA.length, "oratoria-")}</p>${oratoria}</section>
       <section class="card" style="margin-top:16px"><h3>📺 Videoaulas de postura, gestos e movimentação</h3>${videos}</section>`;
+  if (S.trainOpen === "financas")
+    return celebrate + back + `<section class="card"><h3>3. 💰 Organização Financeira — básico, intermediário e avançado</h3>
+      <p class="hint">Progresso ${count("financas-", TRAIN_FINANCAS.length)} · ${certBtn("financas", "Organização Financeira", TRAIN_FINANCAS.length, "financas-")}</p>
+      <p class="hint">Educação financeira pra quem vive de comissão: sem promessa de rentabilidade garantida e sem recomendação de investimento como certeza. Imposto e formalização, decida com um contador.</p>${financas}</section>`;
   return celebrate + hero + gestor;
 }
 
@@ -9012,7 +9046,7 @@ function bindScreen() {
                assinaturas dos representantes para assinar à mão (sem
                rubrica inventada). Sem carga horária inventada: o
                texto não afirma horas que o CRM não mede. Vale para
-               Vendas e Oratória; imprime em A4 paisagem. */
+               Vendas, Oratória e Organização Financeira; imprime em A4 paisagem. */
             const logoUrl = new URL(brandLogoUrl(), window.location.href).href;
             const hoje = new Date().toLocaleDateString("pt-BR",
               { day: "numeric", month: "long", year: "numeric" });

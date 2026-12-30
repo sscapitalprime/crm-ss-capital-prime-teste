@@ -775,14 +775,14 @@ document.addEventListener("input", (e) => {
     if (c) c.textContent = e.target.value.length;
   }
   if (e.target && e.target.id === "roulette-spinner") {
-    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "", durationSec: 20 };
     rouletteDraft.spinnerName = e.target.value;
     $$("[data-roulette-spinner]").forEach((el) => {
       el.textContent = e.target.value.trim() || "Quem vai girar?";
     });
   }
   if (e.target && e.target.id === "roulette-reason") {
-    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "", durationSec: 20 };
     rouletteDraft.reason = e.target.value;
     $$("[data-roulette-reason]").forEach((el) => {
       el.textContent = "🏆 " + (e.target.value.trim() || ROULETTE_DEFAULT_REASON);
@@ -792,8 +792,12 @@ document.addEventListener("input", (e) => {
         && e.target.value.trim() !== ROULETTE_DEFAULT_REASON;
     });
   }
+  if (e.target && e.target.id === "roulette-duration") {
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "", durationSec: 20 };
+    rouletteDraft.durationSec = e.target.value;
+  }
   if (e.target && e.target.dataset && e.target.dataset.roulettePrize != null) {
-    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
+    if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "", durationSec: 20 };
     rouletteDraft.prizes[Number(e.target.dataset.roulettePrize)] = e.target.value;
   }
 });
@@ -844,8 +848,8 @@ function celebrationFxPlan(big, width, lite) {
      engasgando muito"): na smart TV modesta a festa da revelação
      é curta e enxuta — poucos confetes/fagulhas, DPR 1 — p/ a
      caixa abrir lisa. Notebook/celular seguem com a festa cheia. */
-  if (lite) return { durationMs: 4200, maxConfetti: 64, maxSparks: 110,
-    rocketEveryMs: 1100, dprCap: 1, lite: true };
+  if (lite) return { durationMs: 4500, maxConfetti: 70, maxSparks: 120,
+    rocketEveryMs: 900, dprCap: 1, lite: true };
   const mobile = Number(width) > 0 && Number(width) < 640;
   return {
     durationMs: big ? CELEBRATION_FX.bigMs : CELEBRATION_FX.saleMs,
@@ -935,7 +939,7 @@ function celebrate(big, opts) {
     const dt = dtMs / 1000;
     const raining = elapsed < plan.durationMs - 2200;
     if (raining) {
-      confettiAcc += dt * (plan.lite ? 13 : big ? 46 : 34);
+      confettiAcc += dt * (plan.lite ? 16 : big ? 46 : 34);
       while (confettiAcc >= 1) { confettiAcc -= 1; spawnConfetti(false); }
     }
     if (elapsed >= nextRocket && elapsed < plan.durationMs - 1800) {
@@ -3000,17 +3004,38 @@ function tvPublicationsHtml() {
    tela anima sincronizada pelo relógio do servidor. Nenhuma fatia
    mostra premiação — só caixinha com "?" e nome de suspense; o
    prêmio secreto só sai quando a caixa abre, no fim do giro.
-   Giro de 20 segundos cravados em qualquer aparelho: o ajuste
-   "reduzir movimento" acalma a decoração, NUNCA encurta o giro
-   (bug que o Flavio pegou na prévia fora do CRM).
+   Tempo de giro editável pelo gestor (padrão 20 s, 5 a 60 s),
+   cravado em qualquer aparelho: o ajuste "reduzir movimento"
+   acalma a decoração, NUNCA encurta o giro (bug que o Flavio
+   pegou na prévia fora do CRM).
    ============================================================ */
 /* [roulette-math:start] */
+/* Tempo de giro editável pelo gestor (Flavio, 2026-12-30): padrão
+   20 s, de 5 a 60 s. Cada giro grava a sua duração no servidor e
+   notebook/TV animam esse tempo — cronômetro, frases, sons e
+   desaceleração acompanham, encaixando na fatia sorteada. */
 const ROULETTE_DURATION_MS = 20000;
+const ROULETTE_MIN_DURATION_MS = 5000;
+const ROULETTE_MAX_DURATION_MS = 60000;
 const ROULETTE_TURNS = 22;
 const ROULETTE_SUSPENSE = ["Caixa Misteriosa", "Prêmio Misterioso",
   "O Que Será?", "Surpresa da SS", "Caixa Surpresa", "Prêmio Secreto",
   "Mistério", "Revelação"];
-function rouletteFinalAngle(sliceCount, prizeIndex, landingOffset) {
+function rouletteDurationMs(value) {
+  const ms = Number(value && typeof value === "object"
+    ? value.durationMs : value);
+  if (!Number.isFinite(ms) || ms <= 0) return ROULETTE_DURATION_MS;
+  return Math.max(ROULETTE_MIN_DURATION_MS,
+    Math.min(ROULETTE_MAX_DURATION_MS, Math.round(ms / 1000) * 1000));
+}
+function rouletteTurns(durationMs) {
+  /* Voltas proporcionais ao tempo (22 nos 20 s aprovados): giro
+     curto não vira borrão e giro longo não fica lento demais. */
+  return Math.max(6, Math.min(40,
+    Math.round(ROULETTE_TURNS * rouletteDurationMs(durationMs)
+      / ROULETTE_DURATION_MS)));
+}
+function rouletteFinalAngle(sliceCount, prizeIndex, landingOffset, durationMs) {
   const n = Math.max(4, Math.min(16, Number(sliceCount) || 8));
   const seg = 360 / n;
   const idx = Math.max(0, Math.min(n - 1, Number(prizeIndex) || 0));
@@ -3018,15 +3043,24 @@ function rouletteFinalAngle(sliceCount, prizeIndex, landingOffset) {
   /* Fatias desenhadas a partir do topo, no sentido horário; o
      ponteiro fica no topo. A rotação final alinha o centro da
      fatia sorteada (com folga do encaixe) exatamente no ponteiro. */
-  return ROULETTE_TURNS * 360 - ((idx + 0.5 + off) * seg);
+  return rouletteTurns(durationMs) * 360 - ((idx + 0.5 + off) * seg);
 }
-function rouletteAngleAt(elapsedMs, sliceCount, prizeIndex, landingOffset) {
-  const finalAngle = rouletteFinalAngle(sliceCount, prizeIndex, landingOffset);
-  const p = Math.max(0, Math.min(1, (Number(elapsedMs) || 0) / ROULETTE_DURATION_MS));
+function rouletteAngleAt(elapsedMs, sliceCount, prizeIndex, landingOffset,
+    durationMs) {
+  const duration = rouletteDurationMs(durationMs);
+  const finalAngle = rouletteFinalAngle(sliceCount, prizeIndex,
+    landingOffset, duration);
+  const p = Math.max(0, Math.min(1, (Number(elapsedMs) || 0) / duration));
   /* Sai extremamente rápido e desacelera gradual: nos últimos
      segundos rasteja prêmio por prêmio até encaixar. */
   const eased = 1 - Math.pow(1 - p, 2.6);
   return finalAngle * eased;
+}
+/* Reta final (torcida/tambores/frase): 5,5 s nos 20 s aprovados,
+   proporcionalmente menor em giro curto. */
+function rouletteFinalMs(durationMs) {
+  return Math.min(5500,
+    Math.max(1500, rouletteDurationMs(durationMs) * 0.275));
 }
 /* [roulette-math:end] */
 const ROULETTE_DEFAULT_REASON = "Melhor vendedor do ciclo";
@@ -3084,7 +3118,8 @@ function applyRouletteState(data, manager) {
     rouletteManager = data;
     if (!rouletteDraft) {
       rouletteDraft = { prizes: (data.prizes || []).slice(),
-        spinnerName: data.spinnerName || "", reason: data.reason || "" };
+        spinnerName: data.spinnerName || "", reason: data.reason || "",
+        durationSec: Math.round(rouletteDurationMs(data) / 1000) };
     }
   } else roulettePublic = data;
   const spin = data.spin || null;
@@ -3484,12 +3519,19 @@ function rouletteStageHtml(opts) {
   const particles = Array.from({ length: 14 }, (_, i) =>
     `<span class="roulette-particle" style="left:${(6 + (i * 67) % 88)}%;`
     + `animation-delay:${(i * 0.7).toFixed(1)}s;animation-duration:${(7 + (i % 5))}s"></span>`).join("");
+  /* Brilhos da TV (2026-12-30, "ficou muito simples"): 10 pontos
+     parados piscando só por opacidade em passos — vida visual sem
+     camada grande animando nem confete durante o giro. */
+  const sparkles = Array.from({ length: 10 }, (_, i) =>
+    `<span class="roulette-sparkle" style="left:${(5 + (i * 89) % 90)}%;`
+    + `top:${(7 + (i * 37) % 80)}%;animation-delay:${(i * 0.45).toFixed(2)}s"></span>`).join("");
   const weak = (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2)
     || (navigator.deviceMemory && navigator.deviceMemory <= 2);
   return `<section class="roulette-stage${tv ? " roulette-tv" : ""}${weak ? " roulette-lite" : ""}" `
     + `data-roulette-root aria-label="Roleta de premiação — caixa misteriosa">
-    ${tv ? "" : `<div class="roulette-beams" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-    <div class="roulette-particles" aria-hidden="true">${particles}</div>`}
+    <div class="roulette-beams" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    ${tv ? `<div class="roulette-sparkles" aria-hidden="true">${sparkles}</div>`
+      : `<div class="roulette-particles" aria-hidden="true">${particles}</div>`}
     <header class="roulette-head">
       ${tv ? "" : brandLogoHtml("roulette-logo", { static: true })}
       <div class="roulette-title-wrap">
@@ -3534,14 +3576,14 @@ function rouletteEditorHtml() {
     return `<section class="card roulette-editor">
       <p class="hint" role="status">Carregando os prêmios secretos da roleta…</p></section>`;
   }
-  const draft = rouletteDraft || { prizes: [], spinnerName: "", reason: "" };
+  const draft = rouletteDraft || { prizes: [], spinnerName: "", reason: "", durationSec: 20 };
   const busy = rouletteSpinning();
   const sellers = (D() && D().sellers || []).filter((s) => s.active !== false);
   return `<section class="card roulette-editor" data-roulette-editor
       ${busy ? "hidden" : ""}>
     <h3>🎁 Prêmios secretos da caixa misteriosa <span class="badge badge-gold">Só gestores</span></h3>
     <p class="hint">A equipe não vê estes nomes: na roleta só aparecem caixinhas com “?”.
-      O prêmio só sai quando a caixa abre, no fim do giro de 20 segundos — aqui e ao vivo na TV da sala.</p>
+      O prêmio só sai quando a caixa abre, no fim do giro — aqui e ao vivo na TV da sala.</p>
     <label class="field"><span>Motivo da premiação (aparece na placa e na TV)</span>
       <input type="text" id="roulette-reason" list="roulette-reasons" maxlength="100"
         value="${esc(draft.reason || "")}" placeholder="Melhor vendedor do ciclo" ${busy ? "disabled" : ""}>
@@ -3559,6 +3601,12 @@ function rouletteEditorHtml() {
         value="${esc(draft.spinnerName)}" placeholder="Nome de quem vai girar a roleta" ${busy ? "disabled" : ""}>
       <datalist id="roulette-sellers">${sellers.map((s) =>
         `<option value="${esc(s.name)}"></option>`).join("")}</datalist>
+    </label>
+    <label class="field"><span>Tempo de giro (segundos)</span>
+      <input type="number" id="roulette-duration" min="5" max="60" step="1"
+        inputmode="numeric" value="${esc(draft.durationSec == null ? 20 : draft.durationSec)}"
+        aria-label="Tempo de giro da roleta em segundos" ${busy ? "disabled" : ""}>
+      <small class="hint">De 5 a 60 segundos (padrão 20). Vale aqui no notebook e ao vivo na TV.</small>
     </label>
     <div class="roulette-prize-list">
       ${draft.prizes.map((prize, i) => `<div class="roulette-prize-row">
@@ -3601,10 +3649,13 @@ function rouletteHistoryHtml() {
     </div>`).join("")}</div>`;
 }
 /* ---------- Animação sincronizada ---------- */
-function roulettePhaseText(remainingMs) {
-  if (remainingMs > 15000) return "Girando! A galera torcendo…";
-  if (remainingMs > 9000) return "Segura a torcida: em qual caixa vai cair?";
-  if (remainingMs > 5500) return "Vai diminuindo… prêmio por prêmio…";
+function roulettePhaseText(remainingMs, durationMs) {
+  const duration = rouletteDurationMs(durationMs);
+  if (remainingMs > duration * 0.75) return "Girando! A galera torcendo…";
+  if (remainingMs > duration * 0.45)
+    return "Segura a torcida: em qual caixa vai cair?";
+  if (remainingMs > rouletteFinalMs(duration))
+    return "Vai diminuindo… prêmio por prêmio…";
   if (remainingMs > 0) return "Reta final! Vai cair um ou vai cair outro…";
   return "Parou! A caixa misteriosa vai abrir…";
 }
@@ -3685,16 +3736,17 @@ function syncRouletteDom() {
     return;
   }
   const elapsed = now - spin.startedAt;
+  const duration = rouletteDurationMs(spin);
   const angle = rouletteAngleAt(elapsed, spin.sliceCount,
-    spin.prizeIndex, spin.landingOffset);
-  const settle = elapsed > ROULETTE_DURATION_MS
-    ? Math.sin(Math.min(1, (elapsed - ROULETTE_DURATION_MS) / 900) * Math.PI)
-      * 1.6 * Math.max(0, 1 - (elapsed - ROULETTE_DURATION_MS) / 900)
+    spin.prizeIndex, spin.landingOffset, duration);
+  const settle = elapsed > duration
+    ? Math.sin(Math.min(1, (elapsed - duration) / 900) * Math.PI)
+      * 1.6 * Math.max(0, 1 - (elapsed - duration) / 900)
     : 0;
-  const remaining = ROULETTE_DURATION_MS - elapsed;
+  const remaining = duration - elapsed;
   const revealed = now >= spin.revealAt;
   const state = elapsed < 0 ? "countdown"
-    : remaining > 5500 ? "spinning"
+    : remaining > rouletteFinalMs(duration) ? "spinning"
     : remaining > 0 ? "final"
     : revealed ? "revealed" : "stopped";
   const reason = spin.reason || ROULETTE_DEFAULT_REASON;
@@ -3754,7 +3806,7 @@ function syncRouletteDom() {
     }
     rouletteSetText(refs.status, elapsed < 0
       ? "Preparem-se… a roleta vai girar ao vivo!"
-      : revealed ? "Caixa aberta! 🎉" : roulettePhaseText(remaining));
+      : revealed ? "Caixa aberta! 🎉" : roulettePhaseText(remaining, duration));
     rouletteSetHidden(refs.box, remaining > 0);
     if (refs.box && refs.box.classList.contains("is-open") !== revealed)
       refs.box.classList.toggle("is-open", revealed);
@@ -3771,9 +3823,10 @@ function syncRouletteDom() {
         ? `Parabéns, ${spin.spinnerName}! ${reason}` : "");
     }
   });
+  const remainSec = Math.max(0, Math.ceil(remaining / 1000));
   const btnLabel = elapsed < 0 ? "🎡 Preparando…"
     : remaining > 0
-      ? `🎡 Girando… 0:${String(Math.ceil(remaining / 1000)).padStart(2, "0")}`
+      ? `🎡 Girando… ${Math.floor(remainSec / 60)}:${String(remainSec % 60).padStart(2, "0")}`
     : !revealed ? "🎁 Abrindo a caixa…" : "🎡 GIRAR ROLETA";
   const btnKey = btnLabel + "|" + revealed;
   if (cache.btnKey !== btnKey) {
@@ -3807,19 +3860,21 @@ function rouletteSoundFrame(elapsed, remaining, angle) {
     rouletteHumStart();
   }
   if (remaining > 0) {
-    const p = Math.min(1, elapsed / ROULETTE_DURATION_MS);
+    const duration = rouletteDurationMs(spin);
+    const finalMs = rouletteFinalMs(duration);
+    const p = Math.min(1, elapsed / duration);
     const finalAngle = rouletteFinalAngle(spin.sliceCount,
-      spin.prizeIndex, spin.landingOffset);
+      spin.prizeIndex, spin.landingOffset, duration);
     const speed = finalAngle * 2.6 * Math.pow(1 - p, 1.6)
-      / (ROULETTE_DURATION_MS / 1000);
+      / (duration / 1000);
     const nowMs = performance.now();
     /* Zumbido/torcida atualizam ~10x/s, não a cada quadro: o ouvido
        não percebe e a TV agradece (fluidez, 2026-12-30). */
     if (nowMs - (fx.lastHumAt || 0) > 90) {
       fx.lastHumAt = nowMs;
       rouletteHumUpdate(speed);
-      if (remaining <= 5500)
-        rouletteCrowdUpdate(0.03 + (1 - remaining / 5500) * 0.09);
+      if (remaining <= finalMs)
+        rouletteCrowdUpdate(0.03 + (1 - remaining / finalMs) * 0.09);
     }
     const seg = 360 / spin.sliceCount;
     const slice = Math.floor(angle / seg);
@@ -3830,9 +3885,9 @@ function rouletteSoundFrame(elapsed, remaining, angle) {
       if (ctx) rouletteNoise(ctx.currentTime, 0.035,
         Math.min(0.14, 0.04 + speed / 9000), 2600);
     }
-    if (remaining <= 5500) {
+    if (remaining <= finalMs) {
       rouletteCrowdStart();
-      const drumEvery = 90 + (remaining / 5500) * 130;
+      const drumEvery = 90 + (remaining / finalMs) * 130;
       if (nowMs - fx.lastDrumAt > drumEvery) {
         fx.lastDrumAt = nowMs;
         const ctx = rouletteAudio();
@@ -3885,9 +3940,10 @@ function startRouletteAnimator() {
     if (!rouletteSpin) return;
     const now = rouletteNow();
     const elapsed = now - rouletteSpin.startedAt;
-    const remaining = ROULETTE_DURATION_MS - elapsed;
+    const duration = rouletteDurationMs(rouletteSpin);
+    const remaining = duration - elapsed;
     const angle = rouletteAngleAt(elapsed, rouletteSpin.sliceCount,
-      rouletteSpin.prizeIndex, rouletteSpin.landingOffset);
+      rouletteSpin.prizeIndex, rouletteSpin.landingOffset, duration);
     syncRouletteDom();
     rouletteSoundFrame(elapsed, remaining, angle);
     if (now < rouletteSpin.revealAt + 1500) {
@@ -3919,17 +3975,24 @@ function stopRouletteTvPoll() {
   if (roulettePollTimer) { clearInterval(roulettePollTimer); roulettePollTimer = null; }
 }
 async function rouletteSaveConfig() {
-  const draft = rouletteDraft || { prizes: [], spinnerName: "", reason: "" };
+  const draft = rouletteDraft || { prizes: [], spinnerName: "", reason: "", durationSec: 20 };
   const prizes = draft.prizes.map((x) => String(x || "").trim());
   if (prizes.length < 4 || prizes.length > 16 || prizes.some((x) => !x)) {
     toast("A roleta precisa de 4 a 16 prêmios secretos, todos preenchidos.", true);
     return false;
   }
+  const durationSec = Number(draft.durationSec == null ? 20 : draft.durationSec);
+  if (!Number.isFinite(durationSec) || durationSec < 5 || durationSec > 60) {
+    toast("O tempo de giro da roleta precisa ficar entre 5 e 60 segundos.", true);
+    return false;
+  }
   const data = await put("/api/roulette/config",
     { prizes, spinnerName: String(draft.spinnerName || "").trim(),
-      reason: String(draft.reason || "").trim() });
+      reason: String(draft.reason || "").trim(),
+      durationSec: Math.round(durationSec) });
   rouletteDraft = { prizes: data.prizes.slice(), spinnerName: data.spinnerName || "",
-    reason: data.reason || "" };
+    reason: data.reason || "",
+    durationSec: Math.round(rouletteDurationMs(data) / 1000) };
   applyRouletteState(data, true);
   return true;
 }
@@ -9307,7 +9370,7 @@ function bindScreen() {
           }
           break;
         case "roulette-add-prize": {
-          if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "" };
+          if (!rouletteDraft) rouletteDraft = { prizes: [], spinnerName: "", reason: "", durationSec: 20 };
           if (rouletteDraft.prizes.length < 16) {
             rouletteDraft.prizes.push("Prêmio secreto " + (rouletteDraft.prizes.length + 1));
           }

@@ -3197,7 +3197,7 @@ function premiacaoRanking({ sellers, sales, publications, leads, start, end }) {
  * da TV depois do Ranking de Publicações. O gestor gira no notebook
  * e o giro aparece ao vivo na TV: o servidor sorteia o prêmio ANTES,
  * grava início/duração e transmite (SSE + consulta da TV); cada tela
- * anima os mesmos 20 segundos sincronizada pelo relógio do servidor.
+ * anima o mesmo tempo de giro sincronizada pelo relógio do servidor.
  * Caixa misteriosa: a TV NUNCA recebe a lista de prêmios secretos nem
  * o prêmio sorteado antes da revelação — só o índice da fatia (sem a
  * lista, o índice não revela nada) p/ a roleta parar no lugar certo.
@@ -3208,7 +3208,20 @@ const ROULETTE_GOAL = 350000;
  * vendedor destaque etc. Quem escolhe motivo e quem gira é a
  * gestão — nenhuma qualificação automática. */
 const ROULETTE_DEFAULT_REASON = 'Melhor vendedor do ciclo';
-const ROULETTE_DURATION_MS = 20000;
+/* Tempo de giro editável pelo gestor (Flavio, 2026-12-30: "Eu
+ * quero editar quanto tempo roda a roleta"): padrão 20 s, de 5 a
+ * 60 s. O tempo escolhido fica na configuração e cada giro grava
+ * a sua duração — notebook e TV animam o mesmo tempo. */
+const ROULETTE_DEFAULT_DURATION_MS = 20000;
+const ROULETTE_DURATION_MS = ROULETTE_DEFAULT_DURATION_MS;
+const ROULETTE_MIN_DURATION_MS = 5000;
+const ROULETTE_MAX_DURATION_MS = 60000;
+function normalizeRouletteDurationMs(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms)) return ROULETTE_DEFAULT_DURATION_MS;
+  return Math.max(ROULETTE_MIN_DURATION_MS,
+    Math.min(ROULETTE_MAX_DURATION_MS, Math.round(ms / 1000) * 1000));
+}
 const ROULETTE_COUNTDOWN_MS = 4000;
 const ROULETTE_REVEAL_DELAY_MS = 1800;
 /* Presença do gestor na roleta (Flavio, 2026-12-29): enquanto ele
@@ -3249,6 +3262,7 @@ function defaultRoulette() {
   return {
     prizes: ROULETTE_DEFAULT_PRIZES.slice(), spinnerName: '',
     reason: ROULETTE_DEFAULT_REASON,
+    durationMs: ROULETTE_DEFAULT_DURATION_MS,
     goal: ROULETTE_GOAL, seq: 0, spin: null, history: [],
   };
 }
@@ -3262,6 +3276,7 @@ function normalizeRoulette(raw) {
     prizes: prizes.length >= 4 ? prizes : base.prizes,
     spinnerName: str(raw.spinnerName).slice(0, 80),
     reason: str(raw.reason).slice(0, 100) || ROULETTE_DEFAULT_REASON,
+    durationMs: normalizeRouletteDurationMs(raw.durationMs),
     goal: ROULETTE_GOAL,
     seq: Number.isInteger(raw.seq) && raw.seq > 0 ? raw.seq : 0,
     spin: raw.spin && typeof raw.spin === 'object' ? raw.spin : null,
@@ -3294,7 +3309,9 @@ function roulettePublicState(now = Date.now()) {
   const managerActiveUntil = rouletteManagerActiveUntil(now);
   return {
     serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
-    reason: r.reason, sliceCount: r.prizes.length,
+    reason: r.reason, durationMs: r.durationMs,
+    durationSec: Math.round(r.durationMs / 1000),
+    sliceCount: r.prizes.length,
     /* Gestor usando a roleta agora: a TV segura nesta tela. */
     managerActive: managerActiveUntil > now, managerActiveUntil,
     spin: roulettePublicSpin(r.spin, now),
@@ -3305,7 +3322,8 @@ function rouletteManagerState(now = Date.now()) {
   const managerActiveUntil = rouletteManagerActiveUntil(now);
   return {
     serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
-    reason: r.reason,
+    reason: r.reason, durationMs: r.durationMs,
+    durationSec: Math.round(r.durationMs / 1000),
     managerActive: managerActiveUntil > now, managerActiveUntil,
     prizes: r.prizes.slice(), sliceCount: r.prizes.length,
     spin: roulettePublicSpin(r.spin, now),
@@ -4314,13 +4332,27 @@ route('PUT', '/api/roulette/config', (req, res, body) => {
   if (prizes.length < 4 || prizes.length > 16 || prizes.some((x) => !x)) {
     throw bad('A roleta precisa de 4 a 16 prêmios secretos, todos preenchidos.');
   }
+  /* Tempo de giro editável (5 a 60 s): aceita durationSec (tela)
+   * ou durationMs; sem o campo, mantém o tempo já salvo. */
+  let durationMs = r.durationMs;
+  if (body.durationSec != null || body.durationMs != null) {
+    const sec = body.durationSec != null
+      ? Number(body.durationSec) : Number(body.durationMs) / 1000;
+    if (!Number.isFinite(sec) || sec < ROULETTE_MIN_DURATION_MS / 1000
+        || sec > ROULETTE_MAX_DURATION_MS / 1000) {
+      throw bad('O tempo de giro da roleta precisa ficar entre 5 e 60 segundos.');
+    }
+    durationMs = normalizeRouletteDurationMs(sec * 1000);
+  }
   r.prizes = prizes;
   r.spinnerName = str(body.spinnerName).slice(0, 80);
   r.reason = str(body.reason).slice(0, 100) || ROULETTE_DEFAULT_REASON;
+  r.durationMs = durationMs;
   saveDb();
   touchRoulettePresence(user.id + '|' + originTabOf(req));
   audit('roulette.config', user, {
     sliceCount: prizes.length, spinnerName: r.spinnerName, reason: r.reason,
+    durationMs: r.durationMs, durationSec: Math.round(r.durationMs / 1000),
   });
   broadcastRoulette(originTabOf(req));
   return rouletteManagerState();
@@ -4342,13 +4374,16 @@ route('POST', '/api/roulette/spin', (req, res, body) => {
   r.seq += 1;
   const prizeIndex = crypto.randomInt(r.prizes.length);
   const startedAt = now + ROULETTE_COUNTDOWN_MS;
+  /* O giro grava o tempo configurado pelo gestor: notebook e TV
+   * leem durationMs do próprio giro e animam sincronizados. */
+  const durationMs = normalizeRouletteDurationMs(r.durationMs);
   const spin = {
     id: uid(), seq: r.seq, spinnerName, reason,
     sliceCount: r.prizes.length, prizeIndex,
     prize: r.prizes[prizeIndex],
     landingOffset: Math.round((crypto.randomInt(-28, 29) / 100) * 100) / 100,
-    startedAt, durationMs: ROULETTE_DURATION_MS,
-    revealAt: startedAt + ROULETTE_DURATION_MS + ROULETTE_REVEAL_DELAY_MS,
+    startedAt, durationMs,
+    revealAt: startedAt + durationMs + ROULETTE_REVEAL_DELAY_MS,
     byUserId: user.id, byName: user.name, createdAt: nowIso(),
   };
   r.spin = spin;
@@ -4358,6 +4393,7 @@ route('POST', '/api/roulette/spin', (req, res, body) => {
   touchRoulettePresence(user.id + '|' + originTabOf(req));
   audit('roulette.spin', user, {
     seq: spin.seq, spinnerName, reason, prizeIndex, sliceCount: spin.sliceCount,
+    durationMs,
   });
   broadcastRoulette(originTabOf(req));
   return rouletteManagerState(now);
@@ -10396,6 +10432,8 @@ if (require.main !== module) {
     birthdayOccurrence, nextBirthday, secondSunday, commemorativeDates,
     upcomingReminders, premiacaoPeriod, premiacaoRanking, trainingGoal,
     normalizeRoulette, roulettePublicSpin, ROULETTE_DURATION_MS,
+    ROULETTE_DEFAULT_DURATION_MS, ROULETTE_MIN_DURATION_MS,
+    ROULETTE_MAX_DURATION_MS, normalizeRouletteDurationMs,
     ROULETTE_PRESENCE_TTL_MS, rouletteManagerActiveUntil,
     touchRoulettePresence, clearRoulettePresence,
   };

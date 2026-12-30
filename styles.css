@@ -4494,28 +4494,58 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 /* Aparelho fraco / movimento reduzido: decoração calma, giro igual.
    NUNCA encurtar os 20 segundos por causa destas preferências. */
 .roulette-lite .roulette-particles,.roulette-lite .roulette-beams{display:none}
-/* Modo leve da TV (Flavio, 2026-12-30, 2ª rodada: "ainda está
-   engasgando muito, está travando muito" na TCL da loja): na TV a
-   cerimônia é enxuta de verdade — sem feixes/partículas no DOM,
-   disco rasterizado girando como imagem, LEDs estáticos sem
-   sombra, sem sombras/filtros/text-shadow competindo com o giro.
-   Caixa, laço, prêmio pulando, sons e 20 s seguem iguais;
-   notebook mantém o palco completo. */
+/* TV viva sem engasgar (Flavio, 2026-12-30: fluidez aprovada,
+   "mas ficou muito simples"): beleza de custo baixo — fundo com
+   presença e brilhos estáticos (pintam uma vez), feixes parados
+   durante o giro, LEDs em perseguição só por opacidade em passos
+   (sem sombra/blur), aro/hub/placa com degradê estático, ponteiro
+   balançando por transform e festa curta após a caixa abrir.
+   Disco rasterizado e nada de confete no giro seguem iguais. */
 .roulette-disc-img{display:block;width:100%;height:100%}
-.roulette-tv{background:linear-gradient(165deg,#12295e 0%,#0a1c44 55%,#040b21 100%);box-shadow:none}
-.roulette-tv .roulette-beams,.roulette-tv .roulette-particles{display:none}
-.roulette-tv .roulette-rim{background:#c9a227;box-shadow:none}
+.roulette-tv{background:
+  radial-gradient(ellipse 95% 60% at 50% -6%,rgba(47,107,255,.42),transparent 62%),
+  radial-gradient(ellipse 72% 52% at 50% 112%,rgba(212,175,55,.30),transparent 66%),
+  radial-gradient(circle at 12% 18%,rgba(94,231,255,.16),transparent 34%),
+  radial-gradient(circle at 88% 22%,rgba(255,138,226,.14),transparent 34%),
+  linear-gradient(165deg,#16306a 0%,#0a1c44 52%,#040b21 100%);box-shadow:none}
+.roulette-tv::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
+  background-image:radial-gradient(rgba(255,233,168,.5) 1.4px,transparent 1.9px),
+    radial-gradient(rgba(147,197,253,.42) 1.2px,transparent 1.7px);
+  background-size:118px 118px,86px 86px;background-position:12px 20px,44px 58px}
+.roulette-tv .roulette-beams span{animation-duration:9s}
+.roulette-tv.is-countdown .roulette-beams span,
+.roulette-tv.is-spinning .roulette-beams span{animation-play-state:paused;opacity:.34}
+.roulette-tv.is-final .roulette-beams span{opacity:.2}
+.roulette-tv.is-revealed .roulette-beams span{opacity:.9;animation-duration:1.4s}
+.roulette-sparkles{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.roulette-sparkle{position:absolute;width:7px;height:7px;margin:-3.5px;border-radius:50%;
+  background:radial-gradient(circle,#fff 0 22%,#ffe9a8 45%,transparent 72%);opacity:.15;
+  animation:roulette-twinkle 2.7s steps(1,end) infinite}
+@keyframes roulette-twinkle{0%,58%{opacity:.15}62%,86%{opacity:.95}90%,100%{opacity:.15}}
+.roulette-tv.is-spinning .roulette-sparkle{animation-play-state:paused}
+.roulette-tv.is-revealed .roulette-sparkle{animation-duration:1.1s}
+.roulette-tv .roulette-wheel-zone::before{content:"";position:absolute;inset:-17%;
+  border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle,rgba(242,207,92,.34) 0,rgba(212,175,55,.16) 46%,transparent 68%)}
+.roulette-tv .roulette-rim{background:conic-gradient(from 210deg,#8a6d1c,#f6dd8a 12%,#a87f1d 26%,#ffe9a8 40%,#8a6d1c 55%,#f2cf5c 70%,#6e520e 84%,#f6dd8a 100%);box-shadow:none}
 .roulette-tv .roulette-disc{box-shadow:none;overflow:visible}
-.roulette-tv .roulette-led{animation:none;opacity:.9;box-shadow:none}
-.roulette-tv.is-countdown .roulette-led,.roulette-tv.is-spinning .roulette-led{opacity:.5}
+.roulette-tv .roulette-led{box-shadow:none;
+  background:radial-gradient(circle at 38% 34%,#fff 0 18%,var(--led) 46%,transparent 78%)}
 .roulette-tv .roulette-pointer{filter:none}
-.roulette-tv.is-spinning .roulette-pointer{animation:none}
-.roulette-tv .roulette-hub,.roulette-tv .roulette-plaque{box-shadow:none}
-.roulette-tv .roulette-title-wrap h3,.roulette-tv .roulette-status{text-shadow:none}
+.roulette-tv .roulette-hub{box-shadow:none}
+.roulette-tv .roulette-plaque{box-shadow:none;
+  background:linear-gradient(165deg,rgba(18,41,94,.88),rgba(4,11,33,.78));
+  border:1.5px solid rgba(242,207,92,.85)}
+.roulette-tv .roulette-title-wrap h3{text-shadow:none;
+  background:linear-gradient(180deg,#fff6d5,#f2cf5c 58%,#c9a227);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.roulette-tv .roulette-status{text-shadow:none;padding:8px 26px;border-radius:999px;
+  background:rgba(4,11,33,.55);border:1px solid rgba(242,207,92,.4)}
+.roulette-tv.is-spinning .roulette-status{animation:roulette-status-pulse 1.5s ease-in-out infinite alternate}
+@keyframes roulette-status-pulse{from{transform:scale(1)}to{transform:scale(1.035)}}
 .roulette-tv .roulette-countdown{text-shadow:0 4px 18px rgba(0,0,0,.7)}
 .roulette-tv .roulette-slice.is-dim{filter:none}
-.roulette-tv .roulette-slice.is-winner{filter:none;animation:none}
-.roulette-tv .roulette-box-glow{animation:none}
+.roulette-tv .roulette-slice.is-winner{filter:none}
 .roulette-tv .roulette-box-body,.roulette-tv .roulette-box-lid,
 .roulette-tv .roulette-box-prize,.roulette-tv .roulette-reveal{box-shadow:none}
 /* Atrás da TV e no cabeçalho dela, nada anima disputando CPU com
@@ -4525,7 +4555,7 @@ body.tv-open #app *,body.tv-open #app *::before,body.tv-open #app *::after{anima
 .tv-mode.tv-slide-roleta .logo-shine-copy{animation:none}
 .tv-mode.tv-slide-roleta .tv-live-dot{animation:none}
 @media (prefers-reduced-motion:reduce){
-  .roulette-beams span,.roulette-particle,.roulette-countdown,
+  .roulette-beams span,.roulette-particle,.roulette-sparkle,.roulette-countdown,
   .roulette-box,.roulette-box-bow,.roulette-stage.is-spinning .roulette-pointer{animation:none}
   .roulette-box-prize,.roulette-box-lid{transition:none}
   .roulette-led{animation-duration:2.4s}

@@ -4293,7 +4293,11 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
   background:linear-gradient(180deg,rgba(255,138,226,.26),transparent 78%)}
 .roulette-beams span:nth-child(4){right:2%;transform:rotate(-16deg);animation-delay:-1s}
 @keyframes roulette-beam{from{opacity:.28}to{opacity:.72}}
-.roulette-stage.is-spinning .roulette-beams span{animation-duration:2.6s}
+/* Fluidez na TV (2026-12-30): feixes e partículas são camadas
+   enormes; durante o giro eles congelam (continuam visíveis) e
+   a força da TV fica toda p/ o disco, LEDs e ponteiro. */
+.roulette-stage.is-spinning .roulette-beams span,
+.roulette-stage.is-spinning .roulette-particle{animation-play-state:paused}
 .roulette-stage.is-final .roulette-beams span{opacity:.22}
 .roulette-stage.is-revealed .roulette-beams span{opacity:.95;animation-duration:1.1s}
 .roulette-particles{position:absolute;inset:0;pointer-events:none;overflow:hidden}
@@ -4326,22 +4330,23 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
   box-shadow:inset 0 0 0 3px rgba(255,233,168,.75),inset 0 18px 42px rgba(255,255,255,.14),
     inset 0 -30px 54px rgba(0,0,0,.42)}
 .roulette-svg{display:block;width:100%;height:100%}
-.roulette-slice{transition:opacity .45s ease,filter .45s ease}
+.roulette-slice{transition:opacity .45s ease}
 .roulette-slice.is-dim{opacity:.32;filter:saturate(.45)}
-.roulette-slice.is-winner{filter:brightness(1.5) saturate(1.25);
+.roulette-slice.is-winner{filter:brightness(1.55) saturate(1.25);
   animation:roulette-winner-pulse .7s ease-in-out infinite alternate}
-@keyframes roulette-winner-pulse{from{filter:brightness(1.25)}to{filter:brightness(1.75)}}
+@keyframes roulette-winner-pulse{from{opacity:.8}to{opacity:1}}
 .roulette-suspense{fill:#fff;font-weight:800;letter-spacing:.02em;
   paint-order:stroke;stroke:rgba(4,11,33,.72);stroke-width:3.4px}
 .roulette-q{fill:#ffe9a8;font-size:15px;font-weight:900}
 .roulette-leds{position:absolute;inset:-3.4%;pointer-events:none}
 .roulette-led{position:absolute;width:13px;height:13px;margin:-6.5px;border-radius:50%;
-  background:#5a4308;box-shadow:inset 0 1px 2px rgba(255,255,255,.7);
+  background:var(--led);box-shadow:0 0 14px 4px var(--led);opacity:.16;
   animation:roulette-led-chase 1.08s steps(1,end) infinite}
 .roulette-led.led-0{--led:#ffe9a8}.roulette-led.led-1{--led:#5ee7ff}
 .roulette-led.led-2{--led:#ff8ae2}.roulette-led.led-3{--led:#3ddc97}
-@keyframes roulette-led-chase{0%,24%{background:var(--led);
-  box-shadow:0 0 14px 4px var(--led)}25%,100%{background:#4a3808;box-shadow:none}}
+/* LED acende/apaga por opacidade: animar fundo e sombra com blur
+   em 32 LEDs repintava a tela a cada quadro na TV modesta. */
+@keyframes roulette-led-chase{0%,24%{opacity:1}25%,100%{opacity:.16}}
 .roulette-stage.is-spinning .roulette-led{animation-duration:.54s}
 .roulette-stage.is-revealed .roulette-led{animation-duration:.27s}
 .roulette-pointer{position:absolute;left:50%;top:-4.6%;z-index:5;
@@ -4350,7 +4355,8 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
   background:linear-gradient(180deg,#fff3c4,#e9c85e 52%,#a87f1d);
   clip-path:polygon(50% 100%,8% 30%,8% 8%,24% 0,76% 0,92% 8%,92% 30%);
   border-radius:10px}
-.roulette-stage.is-spinning .roulette-pointer{animation:roulette-pointer-tick .18s ease-in-out infinite alternate}
+.roulette-stage.is-spinning .roulette-pointer{filter:none;
+  animation:roulette-pointer-tick .18s ease-in-out infinite alternate}
 @keyframes roulette-pointer-tick{from{transform:translateX(-50%) rotate(-3deg)}
   to{transform:translateX(-50%) rotate(3deg)}}
 .roulette-hub{position:absolute;left:50%;top:50%;z-index:4;width:27%;aspect-ratio:1;
@@ -4365,6 +4371,7 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
 .roulette-countdown{position:absolute;inset:0;z-index:7;display:grid;place-items:center;
   font-size:clamp(110px,24vw,230px);font-weight:900;color:#fff;
   text-shadow:0 0 34px rgba(242,207,92,.95),0 10px 34px rgba(0,0,0,.7);
+  will-change:transform,opacity;
   animation:roulette-count-pop .92s ease-out infinite}
 /* display:grid acima vencia o atributo hidden e o "1" da contagem
    ficava pulsando sobre a roleta já girando (Flavio, 2026-12-29).
@@ -4377,6 +4384,7 @@ body.dark .pub-row,body.dark .pub-summary{background:#10203c}
    expectativa, a tampa voa e a premiação sobe de dentro da caixa. */
 .roulette-box{position:absolute;left:50%;top:54%;z-index:8;width:44%;
   aspect-ratio:1.08;transform:translate(-50%,-50%);transform-origin:50% 92%;
+  will-change:transform;
   animation:roulette-box-shake .34s ease-in-out infinite alternate}
 @keyframes roulette-box-shake{0%{transform:translate(-50%,-50%) rotate(-3.2deg)}
   50%{transform:translate(-50%,-53%) rotate(0deg)}

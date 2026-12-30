@@ -1476,8 +1476,9 @@ function endLocalSession() {
   S.pubPeriod = "dia"; S.pubDetailSeller = ""; S.pubFormSeller = "";
   S.premPeriodo = "mes"; S.premRef = todaySP().slice(0, 7);
   S.premData = null; S.premKey = ""; S.premError = "";
+  stopRoulettePresence(true); /* sair da sessão libera a TV p/ o rodízio */
   rouletteManager = null; roulettePublic = null; rouletteDraft = null;
-  rouletteSpin = null; rouletteHoldUntil = 0;
+  rouletteSpin = null; rouletteHoldUntil = 0; rouletteManagerActiveUntil = 0;
   stopRouletteTvPoll(); rouletteHumStop(); rouletteCrowdStop();
   if (rouletteRaf) { cancelAnimationFrame(rouletteRaf); rouletteRaf = 0; }
   S.pubFormDate = todaySP(); S.pubPauseSeller = ""; S.pubPauseDate = todaySP();
@@ -2239,6 +2240,7 @@ function renderApp() {
   const pendingPre = (d.dashboard && d.dashboard.preCheckPending) || [];
   if ((S.tab === "bordero" || S.tab === "comissoes" || S.tab === "premiacao") && !isGestor()) S.tab = "painel";
   if (!TABS.some(([id]) => id === S.tab)) S.tab = "painel"; /* aba antiga (ex.: Dia a dia) cai no Painel */
+  syncRoulettePresence(); /* gestor na Premiação segura a TV na roleta */
   const visibleTabs = TABS.filter(([id]) =>
     (id !== "bordero" && id !== "comissoes" && id !== "premiacao") || isGestor());
   if (u.role === "administrativo") {
@@ -3034,7 +3036,8 @@ let rouletteSpin = null;      /* giro atual sincronizado */
 let rouletteOffset = 0;       /* serverNow - Date.now() */
 let rouletteRaf = 0;
 let roulettePollTimer = null;
-let rouletteHoldUntil = 0;    /* TV segura a tela da roleta até aqui */
+let rouletteHoldUntil = 0;    /* TV segura a tela da roleta até aqui (giro) */
+let rouletteManagerActiveUntil = 0; /* gestor usando a roleta até aqui (servidor) */
 let rouletteFx = { spinId: "", beeped: {}, vinheta: false, fanfare: false,
   confetti: false, lastClickAt: 0, lastSlice: -1, lastDrumAt: 0 };
 const rouletteNow = () => Date.now() + rouletteOffset;
@@ -3068,6 +3071,8 @@ function rouletteSpinning() {
 function applyRouletteState(data, manager) {
   if (!data) return;
   if (Number.isFinite(data.serverNow)) rouletteOffset = data.serverNow - Date.now();
+  if (Number.isFinite(data.managerActiveUntil))
+    rouletteManagerActiveUntil = data.managerActiveUntil;
   if (manager) {
     rouletteManager = data;
     if (!rouletteDraft) {
@@ -3087,9 +3092,88 @@ function applyRouletteState(data, manager) {
     /* Mesma rodada: só completa o prêmio quando a revelação chega. */
     if (spin.prize) rouletteSpin.prize = spin.prize;
   }
+  /* Gestor usando a roleta no notebook: a TV pula p/ a tela da
+     roleta e segura nela; quando ele para, o prazo zera e o
+     rodízio volta sozinho (tvArmRotation recalcula). */
+  if (tvMode && rouletteManagerActiveUntil > rouletteNow()) tvShowRoulette();
+  else if (tvMode && TV_SLIDES[tvSlide].id === "roleta") tvArmRotation();
   startRouletteAnimator();
   syncRouletteDom();
 }
+/* ---------- Presença do gestor (segura a TV na roleta) ----------
+   Flavio, 2026-12-29: na vez da Roleta ao vivo ela fica mais tempo
+   na TV; enquanto ele usa a roleta no notebook (aba Premiação
+   aberta, mexendo/editando, contagem, giro e revelação), a TV não
+   volta ao rodízio. Parou de usar (saiu da aba ou ~3 min sem
+   mexer), a TV volta sozinha ao rodízio normal. O sinal de vida
+   vai a cada 10 s só com atividade recente; sem sinal, a presença
+   expira no servidor e nada fica travado p/ sempre. */
+const ROULETTE_IDLE_MS = 180000;
+const ROULETTE_PRESENCE_PING_MS = 10000;
+let roulettePresenceTimer = null;
+let roulettePresenceSent = false;
+let roulettePresenceTabOpen = false;
+let rouletteLastActivityAt = 0;
+function rouletteManagerUsing() {
+  return !!(S.user && isGestor() && S.tab === "premiacao" && !tvMode);
+}
+function sendRoulettePresence(active) {
+  if (!S.user || !isGestor()) return;
+  post("/api/roulette/presence", { active, tab: CRM_TAB_ID })
+    .catch(() => { /* sem rede: o próximo sinal tenta; presença expira sozinha */ });
+}
+function noteRouletteActivity() {
+  if (!rouletteManagerUsing()) return;
+  rouletteLastActivityAt = Date.now();
+  if (!roulettePresenceSent) {
+    roulettePresenceSent = true;
+    sendRoulettePresence(true);
+  }
+  if (!roulettePresenceTimer) {
+    roulettePresenceTimer = setInterval(() => {
+      if (!rouletteManagerUsing()) return;
+      if (Date.now() - rouletteLastActivityAt > ROULETTE_IDLE_MS) {
+        if (roulettePresenceSent) {
+          roulettePresenceSent = false;
+          sendRoulettePresence(false); /* inatividade: TV volta ao rodízio */
+        }
+        return;
+      }
+      roulettePresenceSent = true;
+      sendRoulettePresence(true);
+    }, ROULETTE_PRESENCE_PING_MS);
+  }
+}
+function stopRoulettePresence(notify) {
+  if (roulettePresenceTimer) {
+    clearInterval(roulettePresenceTimer);
+    roulettePresenceTimer = null;
+  }
+  roulettePresenceTabOpen = false;
+  if (notify && roulettePresenceSent) sendRoulettePresence(false);
+  roulettePresenceSent = false;
+}
+function syncRoulettePresence() {
+  const using = rouletteManagerUsing();
+  if (using && !roulettePresenceTabOpen) {
+    roulettePresenceTabOpen = true;
+    noteRouletteActivity(); /* abrir a aba já é começar a usar */
+  } else if (!using && roulettePresenceTabOpen) {
+    stopRoulettePresence(true); /* saiu da aba: TV volta ao rodízio */
+  }
+}
+["pointerdown", "keydown", "input", "wheel", "touchstart"].forEach((ev) =>
+  document.addEventListener(ev, noteRouletteActivity, { passive: true }));
+window.addEventListener("pagehide", () => {
+  if (!roulettePresenceSent || !S.user || !isGestor()) return;
+  roulettePresenceSent = false;
+  try {
+    navigator.sendBeacon("/api/roulette/presence",
+      new Blob([JSON.stringify({ active: false, tab: CRM_TAB_ID })],
+        { type: "application/json" }));
+  } catch (e) { /* presença expira sozinha no servidor */ }
+});
+window.addEventListener("pageshow", syncRoulettePresence);
 let rouletteManagerLoading = false;
 function ensureRouletteManager() {
   if (!isGestor() || rouletteManager || rouletteManagerLoading) return;
@@ -3663,7 +3747,7 @@ function tvShowRoulette() {
   if (!tvMode) return;
   const idx = TV_SLIDES.findIndex((s) => s.id === "roleta");
   if (idx >= 0 && tvSlide !== idx) {
-    tvSlide = idx;
+    tvSetSlide(idx);
     tvLastSlideHtml = null;
     renderTvSlide();
   }
@@ -3712,9 +3796,11 @@ async function rouletteSpinNow() {
    MODO TV — sala de reunião
    Tela cheia sem menu/barra, letras gigantes, alternando a cada
    15 s: Dashboard do Ciclo → Top 3 do Ciclo → Corrida da Meta
-   → Ranking de Publicações do ciclo → Roleta ao vivo. Quando o
-   gestor gira a roleta na aba Premiação, a TV pula sozinha para
-   a tela da roleta e segura nela até a caixa abrir.
+   → Ranking de Publicações do ciclo → Roleta ao vivo (esta fica
+   60 s na vez dela). Enquanto o gestor usa a roleta na aba
+   Premiação do notebook, a TV pula sozinha para a tela da roleta
+   e segura nela; quando ele para (sai da aba ou fica sem mexer),
+   o rodízio normal volta sozinho.
    Overlay fora do #app: a comemoração ao vivo (z-index maior)
    estoura por cima, com som se o aparelho já desbloqueou áudio.
    Dados atualizam sozinhos (festa ao vivo + recarga a cada 60 s
@@ -3730,15 +3816,34 @@ const TV_SLIDES = [
   { id: "roleta", label: "Roleta ao vivo" }
 ];
 const TV_ROTATE_MS = 15000;
+/* Na vez da Roleta ao vivo ela fica bem mais tempo que as outras
+   telas (Flavio, 2026-12-29): tempo generoso p/ a cerimônia. E
+   enquanto o gestor usa a roleta no notebook, a TV segura nela
+   até ele parar (presença) — sem interromper contagem, giro nem
+   revelação (hold do giro). */
+const TV_ROULETTE_ROTATE_MS = 60000;
 const TV_REFRESH_MS = 60000;
 function tvNextSlideIndex(current, total) {
   const n = Number(total) || 0;
   if (n <= 0) return 0;
   return ((Number(current) || 0) + 1) % n;
 }
+function tvSlideDurationMs(id) {
+  return id === "roleta" ? TV_ROULETTE_ROTATE_MS : TV_ROTATE_MS;
+}
+function tvRouletteHoldRemainingMs(now, spinHoldUntil, managerActiveUntil) {
+  return Math.max(0,
+    Math.max(Number(spinHoldUntil) || 0, Number(managerActiveUntil) || 0)
+    - (Number(now) || 0));
+}
 /* [tv-mode:end] */
 let tvMode = false;
 let tvSlide = 0;
+let tvSlideDeadline = 0; /* quando a tela atual vence no rodízio */
+function tvSetSlide(idx) {
+  tvSlide = idx;
+  tvSlideDeadline = Date.now() + tvSlideDurationMs(TV_SLIDES[tvSlide].id);
+}
 let tvRotateTimer = null;
 let tvRefreshTimer = null;
 let tvClockTimer = null;
@@ -3792,29 +3897,41 @@ function renderTvSlide() {
   if (month) month.textContent = monthLabel(S.month);
   syncRouletteDom();
 }
+function tvRouletteHoldMs() {
+  return tvRouletteHoldRemainingMs(rouletteNow(),
+    rouletteHoldUntil, rouletteManagerActiveUntil);
+}
 function tvAdvance(step) {
-  /* Giro ao vivo: a TV não sai da tela da roleta até a caixa abrir. */
-  if (TV_SLIDES[tvSlide].id === "roleta" && rouletteNow() < rouletteHoldUntil) {
+  /* Roleta em uso (gestor no notebook) ou giro ao vivo: a TV não
+     sai da tela da roleta até ele parar / a caixa abrir. */
+  if (TV_SLIDES[tvSlide].id === "roleta" && tvRouletteHoldMs() > 0) {
     tvArmRotation(); return;
   }
-  tvSlide = step < 0
+  tvSetSlide(step < 0
     ? (tvSlide - 1 + TV_SLIDES.length) % TV_SLIDES.length
-    : tvNextSlideIndex(tvSlide, TV_SLIDES.length);
+    : tvNextSlideIndex(tvSlide, TV_SLIDES.length));
   renderTvSlide();
   tvArmRotation();
 }
 function tvArmRotation() {
   if (tvRotateTimer) clearTimeout(tvRotateTimer);
   if (!tvMode) return;
-  const holdMs = TV_SLIDES[tvSlide].id === "roleta"
-    ? Math.max(0, rouletteHoldUntil - rouletteNow()) : 0;
+  const slideMs = tvSlideDeadline - Date.now();
+  const holdMs = TV_SLIDES[tvSlide].id === "roleta" ? tvRouletteHoldMs() : 0;
+  /* A tela vence no maior dos dois prazos: o tempo dela no rodízio
+     (roleta = 60 s) ou a segura da cerimônia (gestor usando /
+     giro + revelação). Teto de 30 s p/ reconferir: se o gestor
+     parar antes, a consulta da TV recalcula e o rodízio volta. */
+  const delay = Math.min(30000, Math.max(400, slideMs, holdMs + 400));
   tvRotateTimer = setTimeout(() => {
     /* Festa na tela: segura o slide até a comemoração fechar. */
     if (document.querySelector(".celebration-overlay")) { tvArmRotation(); return; }
-    if (TV_SLIDES[tvSlide].id === "roleta"
-      && rouletteNow() < rouletteHoldUntil) { tvArmRotation(); return; }
+    if (TV_SLIDES[tvSlide].id === "roleta" && tvRouletteHoldMs() > 0) {
+      tvArmRotation(); return;
+    }
+    if (Date.now() < tvSlideDeadline) { tvArmRotation(); return; }
     tvAdvance(1);
-  }, holdMs > 0 ? Math.min(holdMs + 400, 45000) : TV_ROTATE_MS);
+  }, delay);
 }
 async function tvRefreshData() {
   if (!tvMode || !S.user) return;
@@ -3911,7 +4028,8 @@ async function enterTvMode() {
   if (generation !== sessionGeneration || !S.user || S.user.id !== userId || !S.data)
     return;
   tvMode = true;
-  tvSlide = 0;
+  tvSetSlide(0);
+  syncRoulettePresence(); /* entrou na TV neste aparelho: não é uso no notebook */
   tvLastSlideHtml = null;
   tvReturnFocus = document.activeElement;
   const overlay = document.createElement("div");
@@ -3938,7 +4056,7 @@ async function enterTvMode() {
         ${TV_SLIDES.map((slide, i) => `<button type="button" class="tv-dot" data-tv-slide="${i}" aria-label="${esc(slide.label)}"><span>${esc(slide.label)}</span></button>`).join("")}
       </div>
       <button type="button" class="tv-nav" data-tv-next aria-label="Próxima tela">›</button>
-      <span class="tv-hint">Troca sozinho a cada 15 segundos · Esc para sair</span>
+      <span class="tv-hint">Troca sozinho · Roleta ao vivo fica mais tempo · Esc para sair</span>
     </footer>`;
   document.body.appendChild(overlay);
   document.body.classList.add("tv-open");
@@ -3951,9 +4069,8 @@ async function enterTvMode() {
   overlay.querySelector("[data-tv-next]").addEventListener("click", () => tvAdvance(1));
   $$("[data-tv-slide]", overlay).forEach((dot) =>
     dot.addEventListener("click", () => {
-      if (TV_SLIDES[tvSlide].id === "roleta"
-        && rouletteNow() < rouletteHoldUntil) return;
-      tvSlide = Number(dot.dataset.tvSlide) || 0;
+      if (TV_SLIDES[tvSlide].id === "roleta" && tvRouletteHoldMs() > 0) return;
+      tvSetSlide(Number(dot.dataset.tvSlide) || 0);
       renderTvSlide(); tvArmRotation();
     }));
   document.addEventListener("keydown", onTvKeydown, true);

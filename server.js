@@ -3209,6 +3209,34 @@ const ROULETTE_DEFAULT_REASON = 'Melhor vendedor do ciclo';
 const ROULETTE_DURATION_MS = 20000;
 const ROULETTE_COUNTDOWN_MS = 4000;
 const ROULETTE_REVEAL_DELAY_MS = 1800;
+/* Presença do gestor na roleta (Flavio, 2026-12-29): enquanto ele
+ * está na aba Premiação mexendo/editando, a TV segura na tela da
+ * roleta em vez de voltar ao rodízio. O notebook manda um sinal de
+ * vida a cada 10 s só enquanto houve atividade recente (o cliente
+ * para de mandar após ~2 min sem mexer); cada sinal vale 75 s aqui
+ * (folga p/ aba em segundo plano com timer estrangulado). Sair da
+ * aba avisa na hora. Sem sinal, a presença expira sozinha e a TV
+ * volta ao rodízio — nunca trava p/ sempre com a aba esquecida.
+ * Estado só em memória: presença não é dado, não vai p/ o banco. */
+const ROULETTE_PRESENCE_TTL_MS = 75000;
+const roulettePresence = new Map(); /* chave gestor+aba -> expira em (ms) */
+function rouletteManagerActiveUntil(now = Date.now()) {
+  let until = 0;
+  for (const [key, expiresAt] of roulettePresence) {
+    if (expiresAt <= now) roulettePresence.delete(key);
+    else if (expiresAt > until) until = expiresAt;
+  }
+  return until;
+}
+function touchRoulettePresence(key, now = Date.now()) {
+  const wasActive = rouletteManagerActiveUntil(now) > now;
+  roulettePresence.set(key, now + ROULETTE_PRESENCE_TTL_MS);
+  return !wasActive; /* true = acabou de ativar (vale avisar a TV) */
+}
+function clearRoulettePresence(key, now = Date.now()) {
+  roulettePresence.delete(key);
+  return rouletteManagerActiveUntil(now) <= now; /* true = ninguém mais usando */
+}
 const ROULETTE_DEFAULT_PRIZES = [
   'Vale de R$ 100 no Pix', 'Almoço por conta da casa',
   'Vale de R$ 50 imediato no Pix', 'Folga premiada',
@@ -3261,17 +3289,22 @@ function roulettePublicSpin(spin, now = Date.now()) {
 }
 function roulettePublicState(now = Date.now()) {
   const r = rouletteState();
+  const managerActiveUntil = rouletteManagerActiveUntil(now);
   return {
     serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
     reason: r.reason, sliceCount: r.prizes.length,
+    /* Gestor usando a roleta agora: a TV segura nesta tela. */
+    managerActive: managerActiveUntil > now, managerActiveUntil,
     spin: roulettePublicSpin(r.spin, now),
   };
 }
 function rouletteManagerState(now = Date.now()) {
   const r = rouletteState();
+  const managerActiveUntil = rouletteManagerActiveUntil(now);
   return {
     serverNow: now, goal: r.goal, spinnerName: r.spinnerName,
     reason: r.reason,
+    managerActive: managerActiveUntil > now, managerActiveUntil,
     prizes: r.prizes.slice(), sliceCount: r.prizes.length,
     spin: roulettePublicSpin(r.spin, now),
     history: r.history.slice(-20).reverse().map((h) => ({
@@ -4250,6 +4283,22 @@ route('GET', '/api/roulette/tv', (req) => {
   requireUser(req);
   return roulettePublicState();
 });
+/* Sinal de vida do gestor na aba Premiação: segura a TV na tela da
+ * roleta enquanto ele usa; sair da aba (active:false) ou parar de
+ * mandar (inatividade) devolve a TV ao rodízio normal. */
+route('POST', '/api/roulette/presence', (req, res, body) => {
+  const user = requireUser(req);
+  requireRole(user, ['gestor'],
+    'A roleta de premiação é só do gestor. Administrativo e vendedor não têm acesso.');
+  /* sendBeacon ao fechar a aba não manda o cabeçalho: a aba vai no corpo. */
+  const key = user.id + '|' + (originTabOf(req) || str(body && body.tab).slice(0, 80));
+  if (body && body.active === false) {
+    if (clearRoulettePresence(key)) broadcastRoulette(originTabOf(req));
+  } else if (touchRoulettePresence(key)) {
+    broadcastRoulette(originTabOf(req)); /* TV pula p/ a roleta já */
+  }
+  return roulettePublicState();
+});
 route('PUT', '/api/roulette/config', (req, res, body) => {
   const user = requireUser(req);
   requireRole(user, ['gestor'],
@@ -4267,6 +4316,7 @@ route('PUT', '/api/roulette/config', (req, res, body) => {
   r.spinnerName = str(body.spinnerName).slice(0, 80);
   r.reason = str(body.reason).slice(0, 100) || ROULETTE_DEFAULT_REASON;
   saveDb();
+  touchRoulettePresence(user.id + '|' + originTabOf(req));
   audit('roulette.config', user, {
     sliceCount: prizes.length, spinnerName: r.spinnerName, reason: r.reason,
   });
@@ -4303,6 +4353,7 @@ route('POST', '/api/roulette/spin', (req, res, body) => {
   r.history.push({ ...spin });
   if (r.history.length > 50) r.history = r.history.slice(-50);
   saveDb();
+  touchRoulettePresence(user.id + '|' + originTabOf(req));
   audit('roulette.spin', user, {
     seq: spin.seq, spinnerName, reason, prizeIndex, sliceCount: spin.sliceCount,
   });
@@ -10327,6 +10378,8 @@ if (require.main !== module) {
     birthdayOccurrence, nextBirthday, secondSunday, commemorativeDates,
     upcomingReminders, premiacaoPeriod, premiacaoRanking, trainingGoal,
     normalizeRoulette, roulettePublicSpin, ROULETTE_DURATION_MS,
+    ROULETTE_PRESENCE_TTL_MS, rouletteManagerActiveUntil,
+    touchRoulettePresence, clearRoulettePresence,
   };
 } else {
 loadDb();

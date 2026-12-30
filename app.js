@@ -3266,23 +3266,40 @@ function rouletteWheelSvg(sliceCount, uidPrefix) {
       + `<stop offset="62%" stop-color="${dark}"/>`
       + `<stop offset="100%" stop-color="#07122e" stop-opacity=".55"/></radialGradient>`;
     const mid = (i + 0.5) * seg;
-    const labelR = r * 0.68;
+    /* Nome de suspense em até duas linhas na parte larga da fatia
+       (perto do aro), caixinha mais perto do centro: nome inteiro
+       numa linha só perto do centro sobrepunha o vizinho (foto do
+       Flavio, 2026-12-29). Fonte calculada pela largura da fatia;
+       com muitas fatias o nome encurta p/ caber sem embaralhar. */
+    const labelR = r * 0.71;
     const lx = cx + labelR * Math.sin(mid);
     const ly = cy - labelR * Math.cos(mid);
     const deg = (mid * 180) / Math.PI;
     const suspense = ROULETTE_SUSPENSE[i % ROULETTE_SUSPENSE.length];
-    const fontSize = n > 12 ? 12.5 : n > 9 ? 14 : 15.5;
+    const words = suspense.split(" ");
+    let lines;
+    if (n >= 13) lines = [suspense === "O Que Será?" ? "Será?" : words[0]];
+    else if (words.length > 2) lines = [words.slice(0, -1).join(" "), words[words.length - 1]];
+    else lines = words;
+    const longest = Math.max(...lines.map((line) => line.length));
+    const sliceWidth = 2 * (labelR + 8) * Math.sin(seg / 2) * 0.94;
+    const fontSize = Math.max(9, Math.min(15.5, sliceWidth / (longest * 0.6)));
+    const giftScale = n >= 13 ? 0.82 : 1;
+    const lineHeight = fontSize * 1.18;
+    const firstLineY = lines.length > 1 ? -4 - lineHeight : -6;
+    const textLines = lines.map((line, li) =>
+      `<text y="${(firstLineY + li * lineHeight).toFixed(1)}" text-anchor="middle" `
+      + `class="roulette-suspense" font-size="${fontSize.toFixed(1)}">${esc(line)}</text>`).join("");
     slices += `<path class="roulette-slice" data-slice="${i}" `
       + `d="${rouletteSlicePath(cx, cy, r, i * seg, (i + 1) * seg)}" `
       + `fill="url(#${uidPrefix}-g${i})" stroke="rgba(255,233,168,.85)" stroke-width="2"/>`
       + `<g transform="translate(${lx.toFixed(1)} ${ly.toFixed(1)}) rotate(${deg.toFixed(1)})">`
-      + `<g class="roulette-gift" transform="translate(0 -26)">`
+      + textLines
+      + `<g class="roulette-gift" transform="translate(0 24) scale(${giftScale})">`
       + `<rect x="-13" y="-4" width="26" height="20" rx="3" fill="rgba(7,18,46,.72)" stroke="#ffe9a8" stroke-width="1.6"/>`
       + `<rect x="-15" y="-11" width="30" height="8" rx="3" fill="rgba(7,18,46,.85)" stroke="#ffe9a8" stroke-width="1.6"/>`
       + `<rect x="-2.4" y="-11" width="4.8" height="27" fill="#f2cf5c"/>`
-      + `<text y="4" text-anchor="middle" class="roulette-q">?</text></g>`
-      + `<text y="22" text-anchor="middle" class="roulette-suspense" `
-      + `font-size="${fontSize}">${esc(suspense)}</text></g>`;
+      + `<text y="4" text-anchor="middle" class="roulette-q">?</text></g></g>`;
   }
   let pins = "";
   for (let i = 0; i < n; i++) {
@@ -5009,11 +5026,9 @@ function leadCardHtml(l, prePending) {
   const missingDocs = missingRequiredDocs(l.id);
   const msg = `Olá, ${String(l.name || "").split(" ")[0]}! Aqui é da SS Capital Prime. Podemos conversar sobre o seu consórcio?`;
   return `<article class="record lead-record">
-    <div class="record-head">${avatarHtml({ name: l.name }, "md")}
-      <div class="who"><strong>${esc(l.name)}</strong>
+    <div class="lead-line lead-line-main">${avatarHtml({ name: l.name })}
+      <div class="who"><strong title="${esc(l.name)}">${esc(l.name)}</strong>
         <small>${esc(maskPhone(l.phone) || "sem telefone")}${l.email ? " · " + esc(l.email) : ""}</small></div>
-      ${l.credit ? `<span class="money-big" title="Crédito desejado: ${fmtMoney(l.credit)}"><small class="muted" style="display:block;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;text-align:right">Crédito desejado</small>${fmtMoney(l.credit)}</span>` : ""}
-    </div>
     <div class="record-meta">
       <span class="badge badge-royal">${esc(SEGMENTS[l.segment] || l.segment || "Segmento a definir")}</span>
       ${l.maritalStatus && MARITAL[l.maritalStatus] ? `<span class="badge badge-gray">${esc(MARITAL[l.maritalStatus])}</span>` : ""}
@@ -5029,8 +5044,10 @@ function leadCardHtml(l, prePending) {
       ${l.nextContact ? `<span class="badge badge-gray">Retorno: ${fmtDate(l.nextContact)}</span>` : ""}
       <span class="badge badge-gray">${icon("atividades")} ${plural(activityCount, "atividade", "atividades")}</span>
     </div>
-    ${l.notes ? `<p class="small muted" style="margin:11px 0 0">${esc(l.notes)}</p>` : ""}
-    <div class="record-actions">
+      ${l.credit ? `<span class="money-big lead-credit" title="Crédito desejado: ${fmtMoney(l.credit)}"><small class="lead-credit-label">Crédito desejado</small> ${fmtMoney(l.credit)}</span>` : ""}
+    </div>
+    ${l.notes ? `<p class="small muted lead-notes" title="${esc(l.notes)}">${esc(l.notes)}</p>` : ""}
+    <div class="record-actions lead-line lead-line-actions">
       ${canWrite() ? `<label class="small muted" for="stage-${esc(l.id)}">Etapa:</label>
       <select class="stage-select" id="stage-${esc(l.id)}" data-stage-for="${esc(l.id)}" aria-label="Etapa de ${esc(l.name)}">
         ${optionsHtml(STAGES, l.stage)}</select>`
